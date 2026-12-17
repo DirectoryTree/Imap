@@ -29,68 +29,10 @@ class Str
      */
     public static function fromImapUtf7(string $string): string
     {
-        // If the string doesn't contain any '&' character, it's not UTF-7 encoded.
-        if (! str_contains($string, '&')) {
-            return $string;
-        }
-
-        // Handle the special case of '&-' which represents '&' in UTF-7.
-        if ($string === '&-') {
-            return '&';
-        }
-
-        // Direct implementation of IMAP's modified UTF-7 decoding.
-        return preg_replace_callback('/&([^-]*)-?/', function (array $matches) {
-            /** @var array{0: string, 1: string, 2?: string} $matches */
-            // If it's just an ampersand.
-            if ($matches[1] === '') {
-                return '&';
-            }
-
-            // If it's the special case for ampersand.
-            if ($matches[1] === '-') {
-                return '&';
-            }
-
-            // Convert modified base64 to standard base64.
-            $base64 = strtr($matches[1], ',', '/');
-
-            // Add padding if necessary.
-            switch (strlen($base64) % 4) {
-                case 1: $base64 .= '===';
-                    break;
-                case 2: $base64 .= '==';
-                    break;
-                case 3: $base64 .= '=';
-                    break;
-            }
-
-            // Decode base64 to binary.
-            $binary = base64_decode($base64, true);
-
-            if ($binary === false) {
-                // If decoding fails, return the original string.
-                return '&'.$matches[1].($matches[2] ?? '');
-            }
-
-            $result = '';
-
-            // Convert binary UTF-16BE to UTF-8.
-            for ($i = 0; $i < strlen($binary); $i += 2) {
-                if (isset($binary[$i + 1])) {
-                    $char = (ord($binary[$i]) << 8) | ord($binary[$i + 1]);
-
-                    if ($char < 0x80) {
-                        $result .= chr($char);
-                    } elseif ($char < 0x800) {
-                        $result .= chr(0xC0 | ($char >> 6)).chr(0x80 | ($char & 0x3F));
-                    } else {
-                        $result .= chr(0xE0 | ($char >> 12)).chr(0x80 | (($char >> 6) & 0x3F)).chr(0x80 | ($char & 0x3F));
-                    }
-                }
-            }
-
-            return $result;
+        return preg_replace_callback('/&[A-Za-z0-9+,]*-/', function (array $matches): string {
+            return mb_check_encoding($matches[0], 'UTF7-IMAP')
+                ? mb_convert_encoding($matches[0], 'UTF-8', 'UTF7-IMAP')
+                : $matches[0];
         }, $string);
     }
 
@@ -99,54 +41,6 @@ class Str
      */
     public static function toImapUtf7(string $string): string
     {
-        $result = '';
-        $buffer = '';
-
-        // Iterate over each character in the UTF-8 string.
-        for ($i = 0; $i < mb_strlen($string, 'UTF-8'); $i++) {
-            $char = mb_substr($string, $i, 1, 'UTF-8');
-
-            // Convert character to its UTF-16BE code unit (for deciding if ASCII).
-            $ord = unpack('n', mb_convert_encoding($char, 'UTF-16BE', 'UTF-8'))[1];
-
-            // Handle printable ASCII characters (0x20 - 0x7E) except '&'
-            if ($ord >= 0x20 && $ord <= 0x7E && $char !== '&') {
-                // If there is any buffered non-ASCII content, flush it as a base64 section.
-                if ($buffer !== '') {
-                    // Encode the buffer to UTF-16BE, then to base64, swap '/' for ',', trim '=' padding, and wrap with '&' and '-'.
-                    $result .= '&'.rtrim(strtr(base64_encode(mb_convert_encoding($buffer, 'UTF-16BE', 'UTF-8')), '/', ','), '=').'-';
-                    $buffer = '';
-                }
-
-                // Append the ASCII character as-is.
-                $result .= $char;
-
-                continue;
-            }
-
-            // Special handling for literal '&' which becomes '&-'
-            if ($char === '&') {
-                // Flush any buffered non-ASCII content first.
-                if ($buffer !== '') {
-                    $result .= '&'.rtrim(strtr(base64_encode(mb_convert_encoding($buffer, 'UTF-16BE', 'UTF-8')), '/', ','), '=').'-';
-                    $buffer = '';
-                }
-
-                // '&' is encoded as '&-'
-                $result .= '&-';
-
-                continue;
-            }
-
-            // Buffer non-ASCII characters for later base64 encoding.
-            $buffer .= $char;
-        }
-
-        // After the loop, flush any remaining buffered non-ASCII content.
-        if ($buffer !== '') {
-            $result .= '&'.rtrim(strtr(base64_encode(mb_convert_encoding($buffer, 'UTF-16BE', 'UTF-8')), '/', ','), '=').'-';
-        }
-
-        return $result;
+        return mb_convert_encoding($string, 'UTF7-IMAP', 'UTF-8');
     }
 }
