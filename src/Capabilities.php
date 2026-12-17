@@ -124,6 +124,32 @@ readonly class Capabilities
     }
 
     /**
+     * Get the requested capabilities that still need to be enabled.
+     *
+     * @return list<string>
+     *
+     * @throws ImapCapabilityException
+     */
+    public function toEnable(string ...$capabilities): array
+    {
+        $requested = [];
+
+        foreach (array_unique(array_map('strtoupper', $capabilities)) as $capability) {
+            if (! $this->has($capability)) {
+                throw new ImapCapabilityException(
+                    "Unable to enable capability [$capability]. IMAP server does not support it."
+                );
+            }
+
+            if (! $this->enabled($capability)) {
+                $requested[] = $capability;
+            }
+        }
+
+        return $requested;
+    }
+
+    /**
      * Determine if the IMAP version or another extension implies support.
      *
      * @see https://www.rfc-editor.org/rfc/rfc7162#section-3.2.2

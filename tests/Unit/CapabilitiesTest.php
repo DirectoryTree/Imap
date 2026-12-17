@@ -2,6 +2,7 @@
 
 use DirectoryTree\Imap\Capabilities;
 use DirectoryTree\Imap\Capability;
+use DirectoryTree\Imap\Exceptions\ImapCapabilityException;
 
 test('it creates readonly capabilities through a factory', function () {
     $capability = Capability::make('qresync', enabled: true);
@@ -82,6 +83,29 @@ test('it determines enabled capabilities', function () {
     $items['QRESYNC'] = Capability::make('QRESYNC', enabled: true);
 
     expect($capabilities->enabled('QRESYNC'))->toBeFalse();
+});
+
+test('it returns only distinct capabilities that still need enabling in request order', function (): void {
+    $capabilities = Capabilities::from(
+        Capability::make('QRESYNC'),
+        Capability::make('UTF8=ACCEPT'),
+        Capability::make('CONDSTORE', enabled: true),
+    );
+
+    expect($capabilities->toEnable('condstore', 'utf8=accept', 'qresync', 'UTF8=ACCEPT'))
+        ->toBe(['UTF8=ACCEPT', 'QRESYNC']);
+    expect($capabilities->enabled('QRESYNC'))->toBeFalse();
+    expect($capabilities->toEnable('CONDSTORE'))->toBe([]);
+    expect($capabilities->toEnable())->toBe([]);
+});
+
+test('it requires an exact advertisement even when support is implied', function (): void {
+    $capabilities = Capabilities::from(Capability::make('QRESYNC'));
+
+    expect(fn (): array => $capabilities->toEnable('qresync', 'condstore'))->toThrow(
+        ImapCapabilityException::class,
+        'Unable to enable capability [CONDSTORE]. IMAP server does not support it.',
+    );
 });
 
 test('it accepts only capability instances', function () {
