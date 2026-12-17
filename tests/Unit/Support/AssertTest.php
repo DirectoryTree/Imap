@@ -23,13 +23,3 @@ test('isValidFlag rejects invalid atoms', function (string $flag) {
     'foo\\bar', '\\\\Seen', 'Seen]', "Seen\0", "Seen\t", "Seen\r", "Seen\n", "Seen\x7F", 'é',
     "Seen)\r\nX1 NOOP (",
 ]);
-
-test('isValidSequenceSet accepts message numbers and ranges', function (string $set) {
-    expect(fn () => Assert::isValidSequenceSet($set))->not->toThrow(InvalidArgumentException::class);
-})->with(['1', '*', '1:*', '*:4', '9:3', '1,3:5,*']);
-
-test('isValidSequenceSet rejects invalid sequence sets', function (string $set) {
-    expect(fn () => Assert::isValidSequenceSet($set))->toThrow(InvalidArgumentException::class);
-})->with([
-    "1\r\nX1 NOOP", '1e2', '01', '1 ALL', '1,,2', '1:2:3', '', '0', '-1', '1.5',
-]);

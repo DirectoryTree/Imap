@@ -69,14 +69,4 @@ class Assert
     {
         return $value !== '' && ! preg_match('/[^\x21-\x7E]/', $value) && strpbrk($value, '(){%*"\\]') === false;
     }
-
-    /**
-     * Ensure a sequence set contains valid message numbers and ranges.
-     */
-    public static function isValidSequenceSet(string $set): void
-    {
-        if (! preg_match('/\A(?:[1-9][0-9]*|\*)(?::(?:[1-9][0-9]*|\*))?(?:,(?:[1-9][0-9]*|\*)(?::(?:[1-9][0-9]*|\*))?)*\z/', $set)) {
-            throw new InvalidArgumentException('Invalid IMAP sequence set.');
-        }
-    }
 }
