@@ -1,13 +1,13 @@
 <?php
 
 use DirectoryTree\Imap\Connection\ImapConnection;
-use DirectoryTree\Imap\Connection\Responses\SearchResponseParser;
 use DirectoryTree\Imap\Connection\Streams\FakeStream;
 use DirectoryTree\Imap\Enums\ImapIdentifier;
 use DirectoryTree\Imap\Enums\ImapSortKey;
 use DirectoryTree\Imap\Exceptions\ImapCommandException;
 use DirectoryTree\Imap\Exceptions\ImapConnectionClosedException;
 use DirectoryTree\Imap\ImapSort;
+use DirectoryTree\Imap\SearchResult;
 use DirectoryTree\Imap\SortCriterion;
 use DirectoryTree\Imap\Store\ModifierInterface;
 use DirectoryTree\Imap\Store\UnchangedSince;
@@ -152,10 +152,12 @@ test('search supports both identifier types without changing search criteria', f
     $connection = new ImapConnection($stream);
     $connection->connect('imap.example.com');
 
-    $response = $connection->search(['UID 7:9'], identifier: $identifier);
+    $result = $connection->search(['UID 7:9'], identifier: $identifier);
 
     $stream->assertWritten("TAG1 $command UID 7:9");
-    expect((string) $response)->toBe('* SEARCH 2 3');
+    expect($result)->toBeInstanceOf(SearchResult::class)
+        ->and($result->identifiers()->all())->toBe([2, 3])
+        ->and((string) $result->response())->toBe('* SEARCH 2 3');
 })->with([
     [ImapIdentifier::Uid, 'UID SEARCH'],
     [ImapIdentifier::MessageNumber, 'SEARCH'],
@@ -172,15 +174,51 @@ test('search returns the ESEARCH response for its command tag and identifier typ
     ]);
     $connection->connect('localhost');
 
-    $response = $connection->search(['ALL'], identifier: $identifier);
+    $result = $connection->search(['ALL'], identifier: $identifier);
 
-    expect((string) $response)->toBe($expected);
-    expect(SearchResponseParser::identifiers($response)->all())->toBe($ids);
+    expect((string) $result->response())->toBe($expected)
+        ->and($result->identifiers()->all())->toBe($ids);
+
     $connection->disconnect();
 })->with([
     [ImapIdentifier::Uid, '* ESEARCH (TAG "TAG1") UID ALL 7:9', [7, 8, 9]],
     [ImapIdentifier::MessageNumber, '* ESEARCH (TAG "TAG1") ALL 1:3', [1, 2, 3]],
 ]);
+
+test('extended search reads identifiers only from the top-level ALL item', function (string $reply, array $expected): void {
+    $connection = ImapConnection::fake([
+        '* OK Welcome',
+        $reply,
+        'TAG1 OK SEARCH completed',
+    ]);
+    $connection->connect('localhost');
+
+    $result = $connection->search(['ALL']);
+
+    expect($result->identifiers()->all())->toBe($expected);
+
+    $connection->disconnect();
+})->with([
+    'no matches' => ['* ESEARCH (TAG "TAG1") UID', []],
+    'count only' => ['* ESEARCH (TAG "TAG1") UID COUNT 0', []],
+    'mixed case and ranges' => ['* esearch (tag "TAG1") uid count 3 all 12,5:4 max 12', [12, 5, 4]],
+    'nested extension' => ['* ESEARCH (TAG "TAG1") UID X-INFO (ALL 99) ALL 7:8', [7, 8]],
+]);
+
+test('extended search keeps ranges compact until the identifiers are read', function (): void {
+    $connection = ImapConnection::fake([
+        '* OK Welcome',
+        '* ESEARCH (TAG "TAG1") UID ALL 1:4294967295 MODSEQ 1236',
+        'TAG1 OK SEARCH completed',
+    ]);
+    $connection->connect('localhost');
+
+    $result = $connection->search(['MODSEQ 1234']);
+
+    expect(unserialize(serialize($result))->identifiers()->take(3)->all())->toBe([1, 2, 3]);
+
+    $connection->disconnect();
+});
 
 test('sort supports both identifier types', function (ImapIdentifier $identifier, string $command) {
     $stream = new FakeStream;
@@ -194,14 +232,40 @@ test('sort supports both identifier types', function (ImapIdentifier $identifier
     $connection->connect('imap.example.com');
     $sort = new ImapSort(new SortCriterion(ImapSortKey::Arrival));
 
-    $response = $connection->sort($sort, ['ALL'], identifier: $identifier);
+    $result = $connection->sort($sort, ['ALL'], identifier: $identifier);
 
     $stream->assertWritten("TAG1 $command (ARRIVAL) UTF-8 ALL");
-    expect((string) $response)->toBe('* SORT 3 2');
+    expect($result)->toBeInstanceOf(SearchResult::class)
+        ->and($result->identifiers()->all())->toBe([3, 2])
+        ->and((string) $result->response())->toBe('* SORT 3 2');
 })->with([
     [ImapIdentifier::Uid, 'UID SORT'],
     [ImapIdentifier::MessageNumber, 'SORT'],
 ]);
+
+test('search results keep the modification sequence separate from identifiers', function (string $command): void {
+    $connection = ImapConnection::fake([
+        '* OK Welcome',
+        '* 5 EXISTS',
+        "* $command 42 7 (MODSEQ 1236)",
+        "TAG1 OK $command completed",
+    ]);
+    $connection->connect('localhost');
+
+    $result = $command === 'SEARCH'
+        ? $connection->search(['MODSEQ 1234'])
+        : $connection->sort(new ImapSort(new SortCriterion(ImapSortKey::Date)), ['MODSEQ 1234']);
+
+    expect($result->identifiers()->all())->toBe([42, 7])
+        ->and((string) $result->response())->toBe("* $command 42 7 (MODSEQ 1236)")
+        ->and($result->responses()->toArray())->toBe([
+            ['*', '5', 'EXISTS'],
+            ['*', $command, '42', '7', ['MODSEQ', '1236']],
+            ['TAG1', 'OK', $command, 'completed'],
+        ]);
+
+    $connection->disconnect();
+})->with(['SEARCH', 'SORT']);
 
 test('copy and move support both identifier types', function (string $method, ImapIdentifier $identifier, string $command) {
     $stream = new FakeStream;

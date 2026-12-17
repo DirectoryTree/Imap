@@ -16,6 +16,7 @@ use DirectoryTree\Imap\ExpungeResult;
 use DirectoryTree\Imap\Fetch\ModifierInterface as FetchModifierInterface;
 use DirectoryTree\Imap\FetchResult;
 use DirectoryTree\Imap\ImapSort;
+use DirectoryTree\Imap\SearchResult;
 use DirectoryTree\Imap\Selection\OptionInterface;
 use DirectoryTree\Imap\Selection\Result as SelectionResult;
 use DirectoryTree\Imap\Store\ModifierInterface as StoreModifierInterface;
@@ -146,7 +147,7 @@ interface ConnectionInterface
     /**
      * Send a "SEARCH" command.
      *
-     * Return the server's SEARCH or ESEARCH response, using UIDs by default.
+     * Get the search results using UIDs by default.
      * The charset is omitted by default and must remain omitted after enabling UTF8=ACCEPT.
      *
      * @param  array<string|array{string, string}|ImapCommandArgument>  $criteria
@@ -154,7 +155,7 @@ interface ConnectionInterface
      * @see https://datatracker.ietf.org/doc/html/rfc9051#name-search-command
      * @see https://www.rfc-editor.org/rfc/rfc9051#section-7.3.4
      */
-    public function search(array $criteria, ?string $charset = null, ImapIdentifier $identifier = ImapIdentifier::Uid): UntaggedResponse;
+    public function search(array $criteria, ?string $charset = null, ImapIdentifier $identifier = ImapIdentifier::Uid): SearchResult;
 
     /**
      * Send a "SORT" command.
@@ -165,7 +166,7 @@ interface ConnectionInterface
      *
      * @see https://datatracker.ietf.org/doc/html/rfc5256
      */
-    public function sort(ImapSort $sort, array $criteria, string $charset = 'UTF-8', ImapIdentifier $identifier = ImapIdentifier::Uid): UntaggedResponse;
+    public function sort(ImapSort $sort, array $criteria, string $charset = 'UTF-8', ImapIdentifier $identifier = ImapIdentifier::Uid): SearchResult;
 
     /**
      * Send an "ID" command.

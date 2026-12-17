@@ -8,7 +8,6 @@ use DirectoryTree\Imap\Connection\CommandArgument;
 use DirectoryTree\Imap\Connection\ImapConnection;
 use DirectoryTree\Imap\Connection\Loggers\LoggerInterface;
 use DirectoryTree\Imap\Connection\Responses\Response;
-use DirectoryTree\Imap\Connection\Responses\SearchResponseParser;
 use DirectoryTree\Imap\Connection\Responses\UntaggedResponse;
 use DirectoryTree\Imap\Connection\Streams\FakeStream;
 use DirectoryTree\Imap\Connection\Streams\ImapStream;
@@ -983,7 +982,7 @@ test('a UID search can retrieve the original message bytes with peek', function 
     $connection->login('user', 'password');
     $connection->select('INBOX');
 
-    $uid = SearchResponseParser::identifiers($connection->search(['ALL']))->sole();
+    $uid = $connection->search(['ALL'])->identifiers()->sole();
     $message = $connection->fetch($uid, 'BODY.PEEK[]')->messages()->sole();
 
     $connection->logout();
@@ -1111,10 +1110,11 @@ test('search', function () {
     $connection = new ImapConnection($stream);
     $connection->connect('imap.example.com');
 
-    $response = $connection->search(['ALL']);
+    $result = $connection->search(['ALL']);
     $stream->assertWritten('TAG1 UID SEARCH ALL');
 
-    expect($response->type()->is('SEARCH'))->toBeTrue();
+    expect($result->response()->type()->is('SEARCH'))->toBeTrue();
+    expect($result->identifiers()->all())->toBe([1, 2, 3]);
 });
 
 test('capability', function () {

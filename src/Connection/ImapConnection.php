@@ -9,7 +9,6 @@ use DirectoryTree\Imap\Connection\Loggers\LoggerInterface;
 use DirectoryTree\Imap\Connection\Responses\ContinuationResponse;
 use DirectoryTree\Imap\Connection\Responses\Data\Data;
 use DirectoryTree\Imap\Connection\Responses\Response;
-use DirectoryTree\Imap\Connection\Responses\SearchResponseParser;
 use DirectoryTree\Imap\Connection\Responses\TaggedResponse;
 use DirectoryTree\Imap\Connection\Responses\UntaggedResponse;
 use DirectoryTree\Imap\Connection\Streams\FakeStream;
@@ -28,6 +27,7 @@ use DirectoryTree\Imap\Fetch\ModifierInterface as FetchModifierInterface;
 use DirectoryTree\Imap\FetchedResponse;
 use DirectoryTree\Imap\FetchResult;
 use DirectoryTree\Imap\ImapSort;
+use DirectoryTree\Imap\SearchResult;
 use DirectoryTree\Imap\Selection\OptionInterface;
 use DirectoryTree\Imap\Selection\Result as SelectionResult;
 use DirectoryTree\Imap\Store\ModifierInterface as StoreModifierInterface;
@@ -586,7 +586,7 @@ class ImapConnection implements ConnectionInterface
     /**
      * {@inheritDoc}
      */
-    public function search(array $criteria, ?string $charset = null, ImapIdentifier $identifier = ImapIdentifier::Uid): UntaggedResponse
+    public function search(array $criteria, ?string $charset = null, ImapIdentifier $identifier = ImapIdentifier::Uid): SearchResult
     {
         if (! $criteria) {
             throw new InvalidArgumentException('At least one search criterion is required.');
@@ -598,13 +598,13 @@ class ImapConnection implements ConnectionInterface
 
         $this->assertTaggedResponse($tag);
 
-        return SearchResponseParser::findOrFail($this->result->responses(), $tag, $identifier);
+        return SearchResult::fromSearch($this->result->responses(), $tag, $identifier);
     }
 
     /**
      * {@inheritDoc}
      */
-    public function sort(ImapSort $sort, array $criteria, string $charset = 'UTF-8', ImapIdentifier $identifier = ImapIdentifier::Uid): UntaggedResponse
+    public function sort(ImapSort $sort, array $criteria, string $charset = 'UTF-8', ImapIdentifier $identifier = ImapIdentifier::Uid): SearchResult
     {
         if (! $criteria) {
             throw new InvalidArgumentException('At least one search criterion is required.');
@@ -614,7 +614,7 @@ class ImapConnection implements ConnectionInterface
 
         $this->assertTaggedResponse($tag);
 
-        return $this->result->responses()->untagged('SORT')->firstOrFail();
+        return SearchResult::fromSort($this->result->responses());
     }
 
     /**
