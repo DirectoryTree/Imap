@@ -1,0 +1,170 @@
+<?php
+
+use DirectoryTree\Imap\Connection\ImapParser;
+use DirectoryTree\Imap\Connection\ImapTokenizer;
+use DirectoryTree\Imap\Connection\Responses\Data\ListData;
+use DirectoryTree\Imap\Connection\Responses\Data\ResponseCodeData;
+use DirectoryTree\Imap\Connection\Responses\UntaggedResponse;
+use DirectoryTree\Imap\Connection\Streams\FakeStream;
+use DirectoryTree\Imap\Connection\Tokens\Atom;
+use DirectoryTree\Imap\Connection\Tokens\Literal;
+use DirectoryTree\Imap\Connection\Tokens\Number;
+use DirectoryTree\Imap\FetchedMessageData;
+use DirectoryTree\Imap\MessageData\FetchItemInterface;
+
+test('custom fetch items use their case-insensitive response key and preserve explicit nulls', function () {
+    $item = new class implements FetchItemInterface
+    {
+        public function key(): string
+        {
+            return 'threadid';
+        }
+
+        public function toImap(): string
+        {
+            return 'THREADID';
+        }
+    };
+
+    $data = new FetchedMessageData(['THREADID' => null]);
+
+    expect($data->has($item))->toBeTrue();
+    expect($data->get($item, 'missing'))->toBeNull();
+});
+
+test('it preserves multiple body sections and partial offsets', function () {
+    $stream = new FakeStream;
+    $stream->open();
+    $stream->feed('* 1 FETCH (UID 7 BODY[1.2] "complete" BODY[1.2]<0> "first" BODY[1.2]<5> "second" BODY[HEADER.FIELDS (SUBJECT FROM)] "headers" BODY[] "raw message" BODY ("TEXT" "PLAIN") BINARY.SIZE[1.2] 100)');
+
+    $response = (new ImapParser(new ImapTokenizer($stream)))->next();
+    $data = FetchedMessageData::fromResponse($response);
+
+    expect($data->get('body[1.2]'))->toBe('complete');
+    expect($data->get('BODY[1.2]<0>'))->toBe('first');
+    expect($data->get('BODY[1.2]<5>'))->toBe('second');
+    expect($data->get('BODY[HEADER.FIELDS (SUBJECT FROM)]'))->toBe('headers');
+    expect($data->get('BODY[]'))->toBe('raw message');
+    expect($data->get('BODY'))->toBe(['TEXT', 'PLAIN']);
+    expect($data->get('BINARY.SIZE[1.2]'))->toBe(100);
+});
+
+test('it preserves binary literal content', function () {
+    $stream = new FakeStream;
+    $stream->open();
+    $stream->feed([
+        '* 1 FETCH (UID 7 BINARY[1] ~{3}',
+        "a\0b)",
+    ]);
+
+    $response = (new ImapParser(new ImapTokenizer($stream)))->next();
+    $data = FetchedMessageData::fromResponse($response);
+
+    expect($data->get('BINARY[1]'))->toBe("a\0b");
+});
+
+test('it distinguishes omitted attributes from empty or nil attributes', function () {
+    $stream = new FakeStream;
+    $stream->open();
+    $stream->feed([
+        '* 1 FETCH (UID 7 MODSEQ (42))',
+        '* 1 FETCH (UID 7 FLAGS () BODY[TEXT] "" THREADID NIL)',
+    ]);
+
+    $parser = new ImapParser(new ImapTokenizer($stream));
+    $omitted = FetchedMessageData::fromResponse($parser->next());
+    $empty = FetchedMessageData::fromResponse($parser->next());
+
+    expect($omitted->has('FLAGS'))->toBeFalse();
+    expect($omitted->flags())->toBe([]);
+    expect($omitted->has('BODY[TEXT]'))->toBeFalse();
+    expect($empty->has('FLAGS'))->toBeTrue();
+    expect($empty->flags())->toBe([]);
+    expect($empty->has('BODY[TEXT]'))->toBeTrue();
+    expect($empty->body())->toBe('');
+    expect($empty->has('THREADID'))->toBeTrue();
+    expect($empty->get('THREADID'))->toBeNull();
+});
+
+test('merging partial updates preserves omitted attributes without mutating the original', function () {
+    $original = new FetchedMessageData(
+        [
+            'UID' => 7,
+            'FLAGS' => ['\\Seen'],
+            'BODY[TEXT]' => 'Existing content',
+            'THREADID' => ['T123'],
+        ],
+        sequenceNumber: 5,
+    );
+    $changes = new FetchedMessageData(['FLAGS' => [], 'MODSEQ' => [43], 'THREADID' => null], sequenceNumber: 4);
+
+    $merged = $original->merge($changes)->merge(['emailid' => ['M123']]);
+
+    expect($merged->uid())->toBe(7);
+    expect($merged->sequenceNumber())->toBe(4);
+    expect($merged->flags())->toBe([]);
+    expect($merged->body())->toBe('Existing content');
+    expect($merged->modSequence())->toBe(43);
+    expect($merged->has('THREADID'))->toBeTrue();
+    expect($merged->get('THREADID'))->toBeNull();
+    expect($merged->get('EMAILID'))->toBe(['M123']);
+    expect($original->sequenceNumber())->toBe(5);
+    expect($original->flags())->toBe(['\\Seen']);
+    expect($original->has('MODSEQ'))->toBeFalse();
+});
+
+test('merging numeric attributes preserves nulls and custom identifiers', function (): void {
+    $data = new FetchedMessageData(['uid' => '7', 'X-ID' => '00042']);
+
+    $merged = $data->merge(['RFC822.SIZE' => null, 'MODSEQ' => ['43']]);
+
+    expect($data->get('RFC822.SIZE', 'missing'))->toBe('missing');
+    expect($merged->get('RFC822.SIZE', 'missing'))->toBeNull();
+    expect($merged->toArray())->toBe([
+        'UID' => 7,
+        'X-ID' => '00042',
+        'RFC822.SIZE' => null,
+        'MODSEQ' => [43],
+    ]);
+});
+
+test('it compares message content using only the headers and text body', function () {
+    $data = new FetchedMessageData([
+        'BODY[HEADER]' => 'Subject: Weekly report',
+        'BODY[TEXT]' => 'Meeting at noon',
+    ]);
+
+    expect($data->hasSameContentAs($data->merge(['FLAGS' => ['\\Seen']])))->toBeTrue();
+    expect($data->hasSameContentAs($data->merge(['BODY[HEADER]' => 'Subject: Update'])))->toBeFalse();
+    expect($data->hasSameContentAs($data->merge(['BODY[TEXT]' => ''])))->toBeFalse();
+});
+
+test('fetch extracts fields without stringifying literals or nested lists', function () {
+    $literal = new class('message body') extends Literal
+    {
+        public function __toString(): string
+        {
+            throw new RuntimeException('Literal contents should not be stringified during field extraction.');
+        }
+    };
+
+    $nested = new class([new Atom('UID'), new Number('99')]) extends ListData
+    {
+        public function __toString(): string
+        {
+            throw new RuntimeException('Nested lists should not be stringified during field extraction.');
+        }
+    };
+
+    $message = FetchedMessageData::fromResponse(new UntaggedResponse([
+        new Atom('*'), new Number('1'), new Atom('FETCH'),
+        new ListData([
+            new Atom('X-EXTENSION'), $nested,
+            new Atom('BODY'), new ResponseCodeData([new Atom('TEXT')]), $literal,
+            new Atom('UID'), new Number('42'),
+        ]),
+    ]));
+
+    expect($message->uid())->toBe(42);
+    expect($message->body())->toBe('message body');
+});

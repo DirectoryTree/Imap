@@ -1,0 +1,41 @@
+{
+    "name": "directorytree/imap",
+    "type": "library",
+    "description": "A native PHP client for the IMAP protocol",
+    "keywords": [
+        "imap",
+        "mail",
+        "client"
+    ],
+    "license": "MIT",
+    "authors": [
+        {
+            "name": "Steve Bauman",
+            "email": "steven_bauman@outlook.com",
+            "role": "Developer"
+        }
+    ],
+    "require": {
+        "php": "^8.2",
+        "php-64bit": "*",
+        "ext-ctype": "*",
+        "ext-mbstring": "*",
+        "illuminate/collections": "^9.0|^10.0|^11.0|^12.0|^13.0"
+    },
+    "require-dev": {
+        "pestphp/pest": "^3.0|^4.0"
+    },
+    "suggest": {
+        "spatie/ray": "Required to log IMAP traffic with the Ray logger."
+    },
+    "autoload": {
+        "psr-4": {
+            "DirectoryTree\\Imap\\": "src/"
+        }
+    },
+    "config": {
+        "allow-plugins": {
+            "pestphp/pest-plugin": true
+        }
+    }
+}
