@@ -1,4 +1,4 @@
-<h1 align="center">Imap</h1>
+<h1 align="center">IMAP</h1>
 
 <p align="center">Manage IMAP mailboxes, search by UID and fetch raw messages in native PHP.</p>
 
