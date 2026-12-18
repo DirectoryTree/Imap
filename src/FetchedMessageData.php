@@ -98,6 +98,19 @@ class FetchedMessageData
     }
 
     /**
+     * Keep only the requested attributes and the message sequence number.
+     */
+    public function only(FetchItemInterface|string ...$keys): static
+    {
+        $keys = array_map($this->normalizeKey(...), $keys);
+
+        $copy = clone $this;
+        $copy->attributes = array_intersect_key($this->attributes, array_flip($keys));
+
+        return $copy;
+    }
+
+    /**
      * Create a copy containing the given attributes, leaving omitted values intact.
      */
     public function merge(array|self $attributes): static
