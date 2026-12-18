@@ -6,6 +6,7 @@ use DirectoryTree\Imap\Collections\FetchedResponseCollection;
 use DirectoryTree\Imap\Collections\MessageCollection;
 use DirectoryTree\Imap\Collections\ResponseCollection;
 use DirectoryTree\Imap\Collections\VanishedCollection;
+use DirectoryTree\Imap\Enums\ImapIdentifier;
 
 class FetchResult
 {
@@ -17,6 +18,28 @@ class FetchResult
         protected VanishedCollection $vanished = new VanishedCollection,
         protected ResponseCollection $responses = new ResponseCollection,
     ) {}
+
+    /**
+     * Collect the data for each message before filtering on the requested items.
+     *
+     * @param  list<string>  $items
+     */
+    public static function fromCommand(
+        ResponseCollection $responses,
+        string $set,
+        array $items,
+        ImapIdentifier $identifier,
+    ): static {
+        $fetches = static::groupByMessage($responses, $identifier)
+            ->forMessageSet($set, $identifier)
+            ->withItems($items);
+
+        return static::fromResponses(
+            $responses,
+            $fetches,
+            Vanished::collect($responses)->forMessageSet($set),
+        );
+    }
 
     /**
      * Create a fetch result from IMAP responses and selected fetched responses.
@@ -66,5 +89,50 @@ class FetchResult
     public function responses(): ResponseCollection
     {
         return $this->responses;
+    }
+
+    /**
+     * A server may send a message's flags or MODSEQ in a separate FETCH
+     * without repeating its UID. Only live removals invalidate sequence numbers.
+     *
+     * @see https://www.rfc-editor.org/rfc/rfc7162#section-3.2.10
+     */
+    protected static function groupByMessage(ResponseCollection $responses, ImapIdentifier $identifier): FetchedResponseCollection
+    {
+        $fetches = [];
+        $keysBySequence = [];
+
+        foreach ($responses->untagged('FETCH', 'EXPUNGE', 'VANISHED') as $response) {
+            if ($response->name() !== 'FETCH') {
+                if ($response->name() === 'EXPUNGE' || ! Vanished::fromResponse($response)->earlier()) {
+                    $keysBySequence = [];
+                }
+
+                continue;
+            }
+
+            $data = FetchedMessageData::fromResponse($response);
+            $sequence = $data->sequenceNumber();
+
+            if ($identifier === ImapIdentifier::MessageNumber) {
+                $keysBySequence[$sequence] ??= count($fetches);
+            } elseif ($data->has('UID')) {
+                $keysBySequence[$sequence] = $data->uid();
+            }
+
+            if (! isset($keysBySequence[$sequence])) {
+                continue;
+            }
+
+            $key = $keysBySequence[$sequence];
+
+            if (isset($fetches[$key])) {
+                $data = $fetches[$key]->data()->merge($data);
+            }
+
+            $fetches[$key] = new FetchedResponse($response, $data);
+        }
+
+        return new FetchedResponseCollection($fetches);
     }
 }

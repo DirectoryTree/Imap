@@ -30,6 +30,31 @@ test('custom fetch items use their case-insensitive response key and preserve ex
 
     expect($data->has($item))->toBeTrue();
     expect($data->get($item, 'missing'))->toBeNull();
+    expect($data->only($item)->toArray())->toBe(['THREADID' => null]);
+});
+
+test('only keeps the requested attributes and sequence number without changing the original', function (): void {
+    $data = new FetchedMessageData([
+        'UID' => 7,
+        'BODY[TEXT]<0>' => 'abc',
+        'FLAGS' => [],
+        'MODSEQ' => ['6'],
+    ], sequenceNumber: 2);
+
+    $updates = $data->only('flags', 'MODSEQ', 'missing');
+
+    expect($updates->toArray())->toBe(['FLAGS' => [], 'MODSEQ' => [6]])
+        ->and($updates->sequenceNumber())->toBe(2)
+        ->and($data->only('body.peek[text]<0.3>')->toArray())->toBe(['BODY[TEXT]<0>' => 'abc'])
+        ->and($data->only()->toArray())->toBe([])
+        ->and($data->uid())->toBe(7);
+});
+
+test('only preserves the original body structure tokens', function (): void {
+    $structure = new ListData([new Atom('TEXT'), new Atom('PLAIN')]);
+    $data = new FetchedMessageData(['UID' => 7, 'BODYSTRUCTURE' => $structure]);
+
+    expect($data->only('BODYSTRUCTURE')->bodyStructure())->toBe($structure);
 });
 
 test('it preserves multiple body sections and partial offsets', function () {
