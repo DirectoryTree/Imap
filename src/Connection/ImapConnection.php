@@ -576,7 +576,7 @@ class ImapConnection implements ConnectionInterface
 
         $result = StoreResult::fromResponses($responses, $response, $fetches);
 
-        if ($response->status()->is('BAD') || ($response->failed() && $result->modified()->isEmpty())) {
+        if ($response->hasStatus('BAD') || ($response->hasStatus('NO') && $result->modified()->isEmpty())) {
             throw ImapCommandException::make($this->result->command(), $response);
         }
 

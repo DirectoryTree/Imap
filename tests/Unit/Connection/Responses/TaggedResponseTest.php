@@ -25,6 +25,16 @@ test('status', function () {
     expect($response->status())->toEqual(new Atom('OK'));
 });
 
+test('status comparisons ignore case while tags remain case sensitive', function (): void {
+    $response = new TaggedResponse([new Atom('TAG1'), new Atom('bAd')]);
+
+    expect($response->hasStatus('bad'))->toBeTrue()
+        ->and($response->hasStatus('NO'))->toBeFalse()
+        ->and($response->failed())->toBeTrue()
+        ->and($response->status()->value)->toBe('bAd')
+        ->and($response->tag()->is('tag1'))->toBeFalse();
+});
+
 test('data', function () {
     $response = new TaggedResponse([
         new Atom('TAG1'),

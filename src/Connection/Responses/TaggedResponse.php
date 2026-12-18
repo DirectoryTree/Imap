@@ -24,11 +24,19 @@ class TaggedResponse extends Response
     }
 
     /**
+     * Determine if the response has the given status.
+     */
+    public function hasStatus(string $status): bool
+    {
+        return strcasecmp($this->status()->value, $status) === 0;
+    }
+
+    /**
      * Determine if the response was successful.
      */
     public function successful(): bool
     {
-        return strtoupper($this->status()->value) === 'OK';
+        return $this->hasStatus('OK');
     }
 
     /**
@@ -36,6 +44,6 @@ class TaggedResponse extends Response
      */
     public function failed(): bool
     {
-        return in_array(strtoupper($this->status()->value), ['NO', 'BAD']);
+        return $this->hasStatus('NO') || $this->hasStatus('BAD');
     }
 }

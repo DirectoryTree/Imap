@@ -113,8 +113,10 @@ test('store rejects failures that are not conditional conflicts', function (stri
         ->toThrow(ImapCommandException::class);
 })->with([
     'TAG1 NO Permission denied',
+    'TAG1 nO Permission denied',
     'TAG1 BAD Invalid arguments',
     'TAG1 BAD [MODIFIED 7] Invalid arguments',
+    'TAG1 bAd [MODIFIED 7] Invalid arguments',
 ]);
 
 test('store combines modifiers in one list and preserves a zero checkpoint', function () {
