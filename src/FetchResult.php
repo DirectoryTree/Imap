@@ -3,6 +3,7 @@
 namespace DirectoryTree\Imap;
 
 use DirectoryTree\Imap\Collections\FetchedResponseCollection;
+use DirectoryTree\Imap\Collections\MessageCollection;
 use DirectoryTree\Imap\Collections\ResponseCollection;
 use DirectoryTree\Imap\Collections\VanishedCollection;
 
@@ -10,11 +11,9 @@ class FetchResult
 {
     /**
      * Constructor.
-     *
-     * @param  list<FetchedMessageData>  $messages
      */
     public function __construct(
-        protected array $messages = [],
+        protected MessageCollection $messages = new MessageCollection,
         protected VanishedCollection $vanished = new VanishedCollection,
         protected ResponseCollection $responses = new ResponseCollection,
     ) {}
@@ -39,10 +38,8 @@ class FetchResult
 
     /**
      * Get the fetched messages.
-     *
-     * @return list<FetchedMessageData>
      */
-    public function messages(): array
+    public function messages(): MessageCollection
     {
         return $this->messages;
     }

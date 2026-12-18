@@ -8,19 +8,16 @@ use DirectoryTree\Imap\Connection\Responses\Response;
 class Result
 {
     /**
-     * @var array<array-key, Response>
+     * @var list<Response>
      */
-    protected array $responses;
+    protected array $responses = [];
 
     /**
      * Constructor.
      */
     public function __construct(
         protected ImapCommand $command,
-        ResponseCollection $responses = new ResponseCollection,
-    ) {
-        $this->responses = $responses->all();
-    }
+    ) {}
 
     /**
      * Get the executed command.

@@ -3,7 +3,6 @@
 namespace DirectoryTree\Imap\Collections;
 
 use DirectoryTree\Imap\Enums\ImapIdentifier;
-use DirectoryTree\Imap\FetchedMessageData;
 use DirectoryTree\Imap\FetchedResponse;
 use DirectoryTree\Imap\Support\MessageSetMatcher;
 
@@ -50,10 +49,8 @@ class FetchedResponseCollection extends Collection
 
     /**
      * Get the fetched message data.
-     *
-     * @return list<FetchedMessageData>
      */
-    public function messages(): array
+    public function messages(): MessageCollection
     {
         $messages = [];
 
@@ -61,6 +58,6 @@ class FetchedResponseCollection extends Collection
             $messages[] = $fetch->data();
         }
 
-        return $messages;
+        return new MessageCollection($messages);
     }
 }

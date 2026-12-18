@@ -3,6 +3,7 @@
 namespace DirectoryTree\Imap;
 
 use DirectoryTree\Imap\Collections\FetchedResponseCollection;
+use DirectoryTree\Imap\Collections\MessageCollection;
 use DirectoryTree\Imap\Collections\ResponseCollection;
 use DirectoryTree\Imap\Connection\Responses\TaggedResponse;
 use DirectoryTree\Imap\Support\SequenceSet;
@@ -11,12 +12,10 @@ class StoreResult
 {
     /**
      * Constructor.
-     *
-     * @param  list<FetchedMessageData>  $messages
      */
     public function __construct(
         protected TaggedResponse $response,
-        protected array $messages = [],
+        protected MessageCollection $messages = new MessageCollection,
         protected string $modified = '',
         protected ResponseCollection $responses = new ResponseCollection,
     ) {}
@@ -43,10 +42,8 @@ class StoreResult
 
     /**
      * Get the messages whose flags were changed.
-     *
-     * @return list<FetchedMessageData>
      */
-    public function messages(): array
+    public function messages(): MessageCollection
     {
         return $this->messages;
     }
