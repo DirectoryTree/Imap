@@ -19,6 +19,7 @@ use DirectoryTree\Imap\Fetch\ChangedSince;
 use DirectoryTree\Imap\Fetch\ModifierInterface;
 use DirectoryTree\Imap\FetchResult;
 use DirectoryTree\Imap\StoreResult;
+use Illuminate\Support\ItemNotFoundException;
 
 use function PHPUnit\Framework\fail;
 
@@ -583,6 +584,18 @@ test('status folder', function () {
     $stream->assertWritten('TAG1 STATUS "INBOX" (MESSAGES UNSEEN UIDNEXT UIDVALIDITY)');
 
     expect($response->type()->is('STATUS'))->toBeTrue();
+});
+
+test('status requires an untagged STATUS response even when the command succeeds', function (): void {
+    $connection = ImapConnection::fake([
+        '* OK Welcome to IMAP',
+        '* 3 EXISTS',
+        'TAG1 OK STATUS completed',
+    ]);
+
+    $connection->connect('imap.example.com');
+
+    expect(fn (): UntaggedResponse => $connection->status())->toThrow(ItemNotFoundException::class);
 });
 
 test('create folder', function () {

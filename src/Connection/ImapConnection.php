@@ -384,7 +384,7 @@ class ImapConnection implements ConnectionInterface
 
         $this->assertTaggedResponse($tag);
 
-        return $this->result->responses()->untagged('STATUS')->first();
+        return $this->result->responses()->untagged('STATUS')->firstOrFail();
     }
 
     /**
