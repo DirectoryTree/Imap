@@ -2,7 +2,8 @@
 
 namespace DirectoryTree\Imap\Support;
 
-use Illuminate\Support\LazyCollection;
+use DirectoryTree\Imap\Identifiers;
+use Generator;
 use InvalidArgumentException;
 
 class SequenceSet
@@ -108,16 +109,14 @@ class SequenceSet
 
     /**
      * Parse a numeric IMAP sequence set without expanding its ranges in memory.
-     *
-     * @return LazyCollection<int, int>
      */
-    public static function parse(string $set): LazyCollection
+    public static function parse(string $set): Identifiers
     {
-        if ($set === '') {
-            return new LazyCollection;
-        }
+        return new Identifiers(static function () use ($set): Generator {
+            if ($set === '') {
+                return;
+            }
 
-        return new LazyCollection(function () use ($set) {
             foreach (explode(',', $set) as $sequence) {
                 if (! str_contains($sequence, ':')) {
                     yield (int) $sequence;

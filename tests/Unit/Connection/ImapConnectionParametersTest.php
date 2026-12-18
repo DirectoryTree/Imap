@@ -154,7 +154,9 @@ test('sequence fetch accepts both request and response keys for peek and partial
 
     $stream->assertWritten("TAG1 FETCH 1 ($request)");
 
-    $message = $result->messages()->sole();
+    $messages = $result->messages();
+    expect($messages)->toHaveCount(1);
+    $message = $messages[0];
 
     expect($message->has($request))->toBeTrue();
     expect($message->get($request))->toBe('hello');

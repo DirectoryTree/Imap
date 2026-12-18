@@ -4,7 +4,6 @@ namespace DirectoryTree\Imap\Selection;
 
 use DirectoryTree\Imap\Collections\ResponseCollection;
 use DirectoryTree\Imap\Connection\Responses\Data\ListData;
-use DirectoryTree\Imap\Connection\Responses\Response;
 use DirectoryTree\Imap\Connection\Responses\UntaggedResponse;
 use DirectoryTree\Imap\FetchResult;
 
@@ -80,13 +79,17 @@ class Result
      */
     protected static function forSelectedFolder(ResponseCollection $responses): ResponseCollection
     {
-        $closed = $responses->values()->search(
-            fn (Response $response) => $response instanceof UntaggedResponse
-                && $response->isOk()
-                && $response->code()?->name() === 'CLOSED'
-        );
+        $offset = 0;
 
-        return $closed === false ? $responses : $responses->slice($closed + 1)->values();
+        foreach ($responses as $response) {
+            $offset++;
+
+            if ($response instanceof UntaggedResponse && $response->isOk() && $response->code()?->name() === 'CLOSED') {
+                return new ResponseCollection(array_slice($responses->all(), $offset));
+            }
+        }
+
+        return $responses;
     }
 
     /**

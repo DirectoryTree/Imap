@@ -6,7 +6,6 @@ use DirectoryTree\Imap\Enums\ImapIdentifier;
 use DirectoryTree\Imap\FetchedMessageData;
 use DirectoryTree\Imap\FetchedResponse;
 use DirectoryTree\Imap\Support\MessageSetMatcher;
-use Illuminate\Support\Collection;
 
 /**
  * @extends Collection<int, FetchedResponse>
@@ -20,7 +19,7 @@ class FetchedResponseCollection extends Collection
     {
         $matcher = new MessageSetMatcher($set);
 
-        return $this->filter(function (FetchedResponse $fetch) use ($matcher, $identifier) {
+        return $this->filter(function (FetchedResponse $fetch) use ($matcher, $identifier): bool {
             if ($identifier === ImapIdentifier::Uid && ! $fetch->data()->has('UID')) {
                 return false;
             }
@@ -52,12 +51,16 @@ class FetchedResponseCollection extends Collection
     /**
      * Get the fetched message data.
      *
-     * @return Collection<int, FetchedMessageData>
+     * @return list<FetchedMessageData>
      */
-    public function messages(): Collection
+    public function messages(): array
     {
-        return $this->toBase()->map(
-            fn (FetchedResponse $fetch) => $fetch->data()
-        )->values();
+        $messages = [];
+
+        foreach ($this as $fetch) {
+            $messages[] = $fetch->data();
+        }
+
+        return $messages;
     }
 }

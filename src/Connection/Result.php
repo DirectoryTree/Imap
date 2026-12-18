@@ -8,13 +8,18 @@ use DirectoryTree\Imap\Connection\Responses\Response;
 class Result
 {
     /**
+     * @var array<array-key, Response>
+     */
+    protected array $responses;
+
+    /**
      * Constructor.
      */
     public function __construct(
         protected ImapCommand $command,
-        protected ResponseCollection $responses = new ResponseCollection,
+        ResponseCollection $responses = new ResponseCollection,
     ) {
-        $this->responses = clone $responses;
+        $this->responses = $responses->all();
     }
 
     /**
@@ -30,7 +35,7 @@ class Result
      */
     public function addResponse(Response $response): void
     {
-        $this->responses->push($response);
+        $this->responses[] = $response;
     }
 
     /**
@@ -38,6 +43,6 @@ class Result
      */
     public function responses(): ResponseCollection
     {
-        return clone $this->responses;
+        return new ResponseCollection($this->responses);
     }
 }

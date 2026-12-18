@@ -1,12 +1,12 @@
 <?php
 
+use DirectoryTree\Imap\Identifiers;
 use DirectoryTree\Imap\Support\SequenceSet;
-use Illuminate\Support\LazyCollection;
 
 test('it parses individual values and ascending and descending ranges', function () {
     $values = SequenceSet::parse('1:3,9:7,5:5,4294967294:4294967295');
 
-    expect($values)->toBeInstanceOf(LazyCollection::class);
+    expect($values)->toBeInstanceOf(Identifiers::class);
     expect($values->all())->toBe([1, 2, 3, 9, 8, 7, 5, 4294967294, 4294967295]);
 });
 
@@ -86,4 +86,14 @@ test('set ignores $to when $from is a single-element array', function () {
 
 test('set ignores $to when $from is a multi-element array', function () {
     expect(SequenceSet::format([5, 6], 10))->toBe('5:6');
+});
+
+test('limiting identifiers preserves lazy and repeatable reads', function (): void {
+    $ids = SequenceSet::parse('1:4294967295')->take(2);
+
+    expect($ids->isEmpty())->toBeFalse()
+        ->and($ids->all())->toBe([1, 2])
+        ->and($ids->all())->toBe([1, 2])
+        ->and($ids->take(0)->isEmpty())->toBeTrue()
+        ->and(SequenceSet::parse('')->isEmpty())->toBeTrue();
 });

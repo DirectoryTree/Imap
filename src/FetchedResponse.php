@@ -29,11 +29,13 @@ class FetchedResponse
      */
     public static function collect(ResponseCollection $responses): FetchedResponseCollection
     {
-        return new FetchedResponseCollection(
-            $responses->fetches()
-                ->map(fn (UntaggedResponse $response) => static::fromResponse($response))
-                ->values()
-        );
+        $items = [];
+
+        foreach ($responses->fetches() as $response) {
+            $items[] = static::fromResponse($response);
+        }
+
+        return new FetchedResponseCollection($items);
     }
 
     /**

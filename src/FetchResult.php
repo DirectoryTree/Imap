@@ -5,18 +5,16 @@ namespace DirectoryTree\Imap;
 use DirectoryTree\Imap\Collections\FetchedResponseCollection;
 use DirectoryTree\Imap\Collections\ResponseCollection;
 use DirectoryTree\Imap\Collections\VanishedCollection;
-use Illuminate\Support\Collection;
-use Illuminate\Support\LazyCollection;
 
 class FetchResult
 {
     /**
      * Constructor.
      *
-     * @param  Collection<int, FetchedMessageData>  $messages
+     * @param  list<FetchedMessageData>  $messages
      */
     public function __construct(
-        protected Collection $messages = new Collection,
+        protected array $messages = [],
         protected VanishedCollection $vanished = new VanishedCollection,
         protected ResponseCollection $responses = new ResponseCollection,
     ) {}
@@ -42,9 +40,9 @@ class FetchResult
     /**
      * Get the fetched messages.
      *
-     * @return Collection<int, FetchedMessageData>
+     * @return list<FetchedMessageData>
      */
-    public function messages(): Collection
+    public function messages(): array
     {
         return $this->messages;
     }
@@ -59,10 +57,8 @@ class FetchResult
 
     /**
      * Get all unique vanished message UIDs.
-     *
-     * @return LazyCollection<int, int>
      */
-    public function vanishedUids(): LazyCollection
+    public function vanishedUids(): Identifiers
     {
         return $this->vanished->uids();
     }

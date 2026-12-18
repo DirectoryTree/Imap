@@ -9,7 +9,6 @@ use DirectoryTree\Imap\Connection\Tokens\Token;
 use DirectoryTree\Imap\Enums\ImapIdentifier;
 use DirectoryTree\Imap\Support\SequenceSet;
 use Generator;
-use Illuminate\Support\LazyCollection;
 
 /**
  * @see https://www.rfc-editor.org/rfc/rfc9051#section-7.3.4
@@ -56,16 +55,14 @@ class SearchResult
 
     /**
      * Get UIDs or message numbers in the order returned by the server.
-     *
-     * @return LazyCollection<int, int>
      */
-    public function identifiers(): LazyCollection
+    public function identifiers(): Identifiers
     {
         if ($this->response->name() === 'ESEARCH') {
             return SequenceSet::parse($this->sequenceSet());
         }
 
-        return new LazyCollection(function (): Generator {
+        return new Identifiers(function (): Generator {
             foreach ($this->response->data() as $token) {
                 if ($token instanceof Token && ctype_digit($token->value)) {
                     yield (int) $token->value;

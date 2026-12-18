@@ -708,12 +708,7 @@ class ImapConnection implements ConnectionInterface
             throw new InvalidArgumentException('At least one fetch item is required.');
         }
 
-        $items = collect($items)->flatMap(fn (string $item): array => match (strtoupper($item)) {
-            'ALL' => ['FLAGS', 'INTERNALDATE', 'RFC822.SIZE', 'ENVELOPE'],
-            'FAST' => ['FLAGS', 'INTERNALDATE', 'RFC822.SIZE'],
-            'FULL' => ['FLAGS', 'INTERNALDATE', 'RFC822.SIZE', 'ENVELOPE', 'BODY'],
-            default => [$item],
-        })->all();
+        $items = $this->expandFetchItems((array) $items);
 
         $tokens = [
             SequenceSet::format($set),
@@ -744,6 +739,29 @@ class ImapConnection implements ConnectionInterface
         $vanished = Vanished::collect($responses)->forMessageSet($tokens[0]);
 
         return FetchResult::fromResponses($responses, $fetches, $vanished);
+    }
+
+    /**
+     * Expand FETCH macros into individual message attributes.
+     *
+     * @return list<string>
+     */
+    protected function expandFetchItems(array $items): array
+    {
+        $expanded = [];
+
+        foreach ($items as $item) {
+            $attributes = match (strtoupper($item)) {
+                'ALL' => ['FLAGS', 'INTERNALDATE', 'RFC822.SIZE', 'ENVELOPE'],
+                'FAST' => ['FLAGS', 'INTERNALDATE', 'RFC822.SIZE'],
+                'FULL' => ['FLAGS', 'INTERNALDATE', 'RFC822.SIZE', 'ENVELOPE', 'BODY'],
+                default => [$item],
+            };
+
+            array_push($expanded, ...$attributes);
+        }
+
+        return $expanded;
     }
 
     /**

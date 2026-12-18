@@ -6,19 +6,17 @@ use DirectoryTree\Imap\Collections\FetchedResponseCollection;
 use DirectoryTree\Imap\Collections\ResponseCollection;
 use DirectoryTree\Imap\Connection\Responses\TaggedResponse;
 use DirectoryTree\Imap\Support\SequenceSet;
-use Illuminate\Support\Collection;
-use Illuminate\Support\LazyCollection;
 
 class StoreResult
 {
     /**
      * Constructor.
      *
-     * @param  Collection<int, FetchedMessageData>  $messages
+     * @param  list<FetchedMessageData>  $messages
      */
     public function __construct(
         protected TaggedResponse $response,
-        protected Collection $messages = new Collection,
+        protected array $messages = [],
         protected string $modified = '',
         protected ResponseCollection $responses = new ResponseCollection,
     ) {}
@@ -46,19 +44,17 @@ class StoreResult
     /**
      * Get the messages whose flags were changed.
      *
-     * @return Collection<int, FetchedMessageData>
+     * @return list<FetchedMessageData>
      */
-    public function messages(): Collection
+    public function messages(): array
     {
         return $this->messages;
     }
 
     /**
      * Get the UIDs or message numbers rejected because they changed after the checkpoint.
-     *
-     * @return LazyCollection<int, int>
      */
-    public function modified(): LazyCollection
+    public function modified(): Identifiers
     {
         return SequenceSet::parse($this->modified);
     }

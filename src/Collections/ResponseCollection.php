@@ -6,17 +6,34 @@ use DirectoryTree\Imap\Connection\Responses\ContinuationResponse;
 use DirectoryTree\Imap\Connection\Responses\Response;
 use DirectoryTree\Imap\Connection\Responses\TaggedResponse;
 use DirectoryTree\Imap\Connection\Responses\UntaggedResponse;
-use Illuminate\Support\Collection;
+use DirectoryTree\Imap\Exceptions\ImapResponseException;
 
 /**
  * @template TKey of array-key
+ * @template TValue of Response
  *
- * @template-covariant TValue
- *
- * @extends Collection<array-key, TValue>
+ * @extends Collection<TKey, TValue>
  */
 class ResponseCollection extends Collection
 {
+    /**
+     * Require a matching response from the server.
+     *
+     * @return TValue
+     */
+    public function firstOrFail(?callable $matches = null): Response
+    {
+        return $this->first($matches) ?? throw new ImapResponseException('Expected response missing from server reply.');
+    }
+
+    /**
+     * Convert each server response to its token values.
+     */
+    public function toArray(): array
+    {
+        return array_map(fn (Response $response): array => $response->toArray(), $this->items);
+    }
+
     /**
      * Filter the collection to only tagged responses.
      *
@@ -24,7 +41,7 @@ class ResponseCollection extends Collection
      */
     public function tagged(): self
     {
-        return $this->whereInstanceOf(TaggedResponse::class);
+        return $this->filter(fn (Response $response): bool => $response instanceof TaggedResponse);
     }
 
     /**
@@ -37,7 +54,7 @@ class ResponseCollection extends Collection
         $names = array_map('strtoupper', $names);
 
         return $this->filter(
-            fn (Response $response) => $response instanceof UntaggedResponse
+            fn (Response $response): bool => $response instanceof UntaggedResponse
                 && (! $names || in_array($response->name(), $names, true))
         );
     }
@@ -49,7 +66,7 @@ class ResponseCollection extends Collection
      */
     public function continuation(): self
     {
-        return $this->whereInstanceOf(ContinuationResponse::class);
+        return $this->filter(fn (Response $response): bool => $response instanceof ContinuationResponse);
     }
 
     /**

@@ -5,10 +5,9 @@ namespace DirectoryTree\Imap\Connection\Responses;
 use DirectoryTree\Imap\Connection\Responses\Data\Data;
 use DirectoryTree\Imap\Connection\Responses\Data\ResponseCodeData;
 use DirectoryTree\Imap\Connection\Tokens\Token;
-use Illuminate\Contracts\Support\Arrayable;
 use Stringable;
 
-class Response implements Arrayable, Stringable
+class Response implements Stringable
 {
     use HasTokens;
 

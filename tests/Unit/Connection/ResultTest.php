@@ -13,12 +13,9 @@ test('response collections remain snapshots as the result receives more response
     $result = new Result(new ImapCommand('TAG1', 'NOOP'), $responses);
     $snapshot = $result->responses();
 
-    $responses->pop();
     $result->addResponse($second);
 
     expect($snapshot->all())->toBe([$first]);
-
-    $snapshot->pop();
-
+    expect($responses->all())->toBe([$first]);
     expect($result->responses()->all())->toBe([$first, $second]);
 });

@@ -4,19 +4,16 @@ namespace DirectoryTree\Imap;
 
 use DirectoryTree\Imap\Collections\ResponseCollection;
 use DirectoryTree\Imap\Collections\VanishedCollection;
-use DirectoryTree\Imap\Connection\Responses\UntaggedResponse;
-use Illuminate\Support\Collection;
-use Illuminate\Support\LazyCollection;
 
 class ExpungeResult
 {
     /**
      * Constructor.
      *
-     * @param  Collection<int, int>  $sequenceNumbers
+     * @param  list<int>  $sequenceNumbers
      */
     public function __construct(
-        protected Collection $sequenceNumbers = new Collection,
+        protected array $sequenceNumbers = [],
         protected VanishedCollection $vanished = new VanishedCollection,
         protected ResponseCollection $responses = new ResponseCollection,
     ) {}
@@ -26,20 +23,23 @@ class ExpungeResult
      */
     public static function fromResponses(ResponseCollection $responses): static
     {
-        $numbers = $responses->untagged('EXPUNGE')
-            ->map(fn (UntaggedResponse $response) => $response->number())
-            ->whereNotNull()
-            ->values();
+        $numbers = [];
 
-        return new static($numbers->toBase(), Vanished::collect($responses), $responses);
+        foreach ($responses->untagged('EXPUNGE') as $response) {
+            if (($number = $response->number()) !== null) {
+                $numbers[] = $number;
+            }
+        }
+
+        return new static($numbers, Vanished::collect($responses), $responses);
     }
 
     /**
      * Get expunged sequence numbers in server order, including repeated positions.
      *
-     * @return Collection<int, int>
+     * @return list<int>
      */
-    public function sequenceNumbers(): Collection
+    public function sequenceNumbers(): array
     {
         return $this->sequenceNumbers;
     }
@@ -54,10 +54,8 @@ class ExpungeResult
 
     /**
      * Get unique vanished UIDs without mixing them with sequence numbers.
-     *
-     * @return LazyCollection<int, int>
      */
-    public function vanishedUids(): LazyCollection
+    public function vanishedUids(): Identifiers
     {
         return $this->vanished->uids();
     }

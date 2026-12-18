@@ -8,7 +8,6 @@ use DirectoryTree\Imap\Connection\Responses\Data\ListData;
 use DirectoryTree\Imap\Connection\Responses\UntaggedResponse;
 use DirectoryTree\Imap\Support\MessageSetMatcher;
 use DirectoryTree\Imap\Support\SequenceSet;
-use Illuminate\Support\LazyCollection;
 
 class Vanished
 {
@@ -38,11 +37,13 @@ class Vanished
      */
     public static function collect(ResponseCollection $responses): VanishedCollection
     {
-        return new VanishedCollection(
-            $responses->vanished()
-                ->map(fn (UntaggedResponse $response) => static::fromResponse($response))
-                ->values()
-        );
+        $items = [];
+
+        foreach ($responses->vanished() as $response) {
+            $items[] = static::fromResponse($response);
+        }
+
+        return new VanishedCollection($items);
     }
 
     /**
@@ -55,10 +56,8 @@ class Vanished
 
     /**
      * Get the vanished message UIDs.
-     *
-     * @return LazyCollection<int, int>
      */
-    public function uids(): LazyCollection
+    public function uids(): Identifiers
     {
         return SequenceSet::parse($this->uids);
     }

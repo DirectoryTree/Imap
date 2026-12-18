@@ -2,11 +2,10 @@
 
 namespace DirectoryTree\Imap\Collections;
 
+use DirectoryTree\Imap\Identifiers;
 use DirectoryTree\Imap\Support\MessageSetMatcher;
 use DirectoryTree\Imap\Vanished;
 use Generator;
-use Illuminate\Support\Collection;
-use Illuminate\Support\LazyCollection;
 
 /**
  * @extends Collection<int, Vanished>
@@ -20,23 +19,27 @@ class VanishedCollection extends Collection
     {
         $matcher = new MessageSetMatcher($set);
 
-        return $this->map(
-            fn (Vanished $vanished) => $vanished->forMessageSet($matcher)
-        )->reject(
-            fn (Vanished $vanished) => $vanished->uids()->isEmpty()
-        )->values();
+        $groups = [];
+
+        foreach ($this as $group) {
+            $filtered = $group->forMessageSet($matcher);
+
+            if (! $filtered->uids()->isEmpty()) {
+                $groups[] = $filtered;
+            }
+        }
+
+        return new static($groups);
     }
 
     /**
      * Get each vanished UID once, in the order it first appeared.
-     *
-     * @return LazyCollection<int, int>
      */
-    public function uids(): LazyCollection
+    public function uids(): Identifiers
     {
-        $groups = $this->all();
+        $groups = $this->items;
 
-        return new LazyCollection(static function () use ($groups): Generator {
+        return new Identifiers(static function () use ($groups): Generator {
             $seen = [];
 
             foreach ($groups as $group) {

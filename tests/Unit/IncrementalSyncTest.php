@@ -135,7 +135,9 @@ test('quick resync only applies changes after the previous folder closes', funct
     $result = $connection->select('Archive', new QuickResync(222, 9, [3, 7]));
 
     expect($result->changes()->vanishedUids()->all())->toBe([3]);
-    expect($result->changes()->messages()->sole()->uid())->toBe(7);
+    $messages = $result->changes()->messages();
+    expect($messages)->toHaveCount(1);
+    expect($messages[0]->uid())->toBe(7);
     expect((string) $result->changes()->responses()->first())->toBe('* 1 EXISTS');
     expect($result->exists())->toBe(1);
     expect($result->recent())->toBeNull();
@@ -144,7 +146,7 @@ test('quick resync only applies changes after the previous folder closes', funct
 
     expect($result->responses()->fetches())->toHaveCount(2);
     expect($result->responses()->vanished())->toHaveCount(2);
-    expect((string) $result->responses()->get(3))->toBe('* OK [CLOSED] Previous folder closed');
+    expect((string) $result->responses()[3])->toBe('* OK [CLOSED] Previous folder closed');
     expect((string) $result->responses()->last())->toBe('TAG3 OK SELECT completed');
     $connection->disconnect();
 });

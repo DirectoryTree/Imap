@@ -16,13 +16,13 @@ use DirectoryTree\Imap\Connection\Streams\ImapStream;
 use DirectoryTree\Imap\Enums\ImapIdentifier;
 use DirectoryTree\Imap\Exceptions\ImapCommandException;
 use DirectoryTree\Imap\Exceptions\ImapConnectionFailedException;
+use DirectoryTree\Imap\Exceptions\ImapResponseException;
 use DirectoryTree\Imap\Exceptions\ImapStreamException;
 use DirectoryTree\Imap\ExpungeResult;
 use DirectoryTree\Imap\Fetch\ChangedSince;
 use DirectoryTree\Imap\Fetch\ModifierInterface;
 use DirectoryTree\Imap\FetchResult;
 use DirectoryTree\Imap\StoreResult;
-use Illuminate\Support\ItemNotFoundException;
 
 use function PHPUnit\Framework\fail;
 
@@ -644,7 +644,7 @@ test('status requires an untagged STATUS response even when the command succeeds
 
     $connection->connect('imap.example.com');
 
-    expect(fn (): UntaggedResponse => $connection->status())->toThrow(ItemNotFoundException::class);
+    expect(fn (): UntaggedResponse => $connection->status())->toThrow(ImapResponseException::class);
 });
 
 test('create folder', function () {
@@ -1062,8 +1062,12 @@ test('a UID search can retrieve the original message bytes with peek', function 
     $connection->login('user', 'password');
     $connection->select('INBOX');
 
-    $uid = $connection->search(['ALL'])->identifiers()->sole();
-    $message = $connection->fetch($uid, 'BODY.PEEK[]')->messages()->sole();
+    $ids = $connection->search(['ALL'])->identifiers()->all();
+    expect($ids)->toHaveCount(1);
+    $uid = $ids[0];
+    $messages = $connection->fetch($uid, 'BODY.PEEK[]')->messages();
+    expect($messages)->toHaveCount(1);
+    $message = $messages[0];
 
     $connection->logout();
 
@@ -1300,7 +1304,7 @@ test('expunge preserves repeated sequence numbers and the complete server respon
     $connection->stream()->assertWritten("TAG1 EXPUNGE\r\n");
 
     expect($result)->toBeInstanceOf(ExpungeResult::class);
-    expect($result->sequenceNumbers()->all())->toBe([3, 3]);
+    expect($result->sequenceNumbers())->toBe([3, 3]);
     expect($result->vanished())->toBeEmpty();
     expect($result->responses()->untagged('EXISTS'))->toHaveCount(1);
     expect((string) $result->responses()->last())->toBe('TAG1 OK EXPUNGE completed');
@@ -1336,7 +1340,8 @@ test('expunge can succeed without removing any messages', function (): void {
 
     expect($result->sequenceNumbers())->toBeEmpty();
     expect($result->vanished())->toBeEmpty();
-    expect((string) $result->responses()->sole())->toBe('TAG1 OK EXPUNGE completed');
+    expect($result->responses())->toHaveCount(1);
+    expect((string) $result->responses()->first())->toBe('TAG1 OK EXPUNGE completed');
 });
 
 test('expunge throws when the server rejects the command', function (): void {
@@ -1475,7 +1480,7 @@ test('fetch preserves raw responses while filtering unsolicited message data', f
     expect($result->vanished()[0]->earlier())->toBeTrue();
     expect($result->vanished()[1]->earlier())->toBeFalse();
     expect($result->vanishedUids()->all())->toBe([1, 2, 4]);
-    expect($result->responses()->contains(fn (Response $response) => (string) $response === '* VANISHED 2,4,99'))->toBeTrue();
+    expect($result->responses()->first(fn (Response $response): bool => (string) $response === '* VANISHED 2,4,99'))->not->toBeNull();
     expect($result->responses())->toHaveCount(6);
     expect((string) $result->responses()->untagged()->first())->toBe('* 4 EXISTS');
 });
@@ -1551,8 +1556,8 @@ test('fetch intersects huge vanished ranges before expanding uids', function (st
     expect($result->vanishedUids()->all())->toBe($expected);
     expect($result->vanished())->toHaveCount($expected ? 1 : 0);
     if ($expected) {
-        expect($result->vanished()->first()->earlier())->toBeTrue();
-        expect($result->vanished()->forMessageSet('4294967294')->first()->uids()->all())->toBe([4294967294]);
+        expect($result->vanished()[0]->earlier())->toBeTrue();
+        expect($result->vanished()->forMessageSet('4294967294')[0]->uids()->all())->toBe([4294967294]);
     }
     expect((string) $result->responses()->vanished()->first())->toBe('* VANISHED (EARLIER) 1:4294967294');
     $connection->disconnect();

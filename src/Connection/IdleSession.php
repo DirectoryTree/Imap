@@ -143,17 +143,17 @@ class IdleSession
                 $this->connection->write('DONE');
             }
 
-            $responses = new ResponseCollection($this->pending);
+            $responses = $this->pending;
 
             $this->pending = [];
 
             while ($this->active) {
                 if (($response = $this->receive()) instanceof UntaggedResponse) {
-                    $responses->push($response);
+                    $responses[] = $response;
                 }
             }
 
-            return $responses;
+            return new ResponseCollection($responses);
         } catch (ImapConnectionTimedOutException $e) {
             // A missing acknowledgement leaves the connection unusable.
             $this->connection->disconnect();
