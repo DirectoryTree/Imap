@@ -1,6 +1,7 @@
 <?php
 
 use DirectoryTree\Imap\Connection\ImapConnection;
+use DirectoryTree\Imap\Connection\Responses\TaggedResponse;
 use DirectoryTree\Imap\Connection\Streams\FakeStream;
 use DirectoryTree\Imap\Enums\ImapIdentifier;
 use DirectoryTree\Imap\Enums\ImapSortKey;
@@ -98,6 +99,24 @@ test('conditional store returns conflicting message numbers', function (string $
     expect($result->messages()[0]->modSequence())->toBe(44);
     expect($result->response()->successful())->toBe($status === 'OK');
 })->with(['OK', 'NO']);
+
+test('the command after a conditional store conflict still requires an OK response', function (): void {
+    $connection = ImapConnection::fake([
+        '* OK Ready',
+        'tag1 BAD Unrelated command',
+        'TAG1 NO [MODIFIED 7] Message changed',
+        'TAG2 NO Permission denied',
+    ]);
+    $connection->connect('localhost');
+
+    $result = $connection->store(7, '\\Seen', modifiers: new UnchangedSince(43));
+
+    expect($result->modified()->all())->toBe([7]);
+    expect(fn (): TaggedResponse => $connection->noop())
+        ->toThrow(ImapCommandException::class, 'TAG2 NO Permission denied');
+
+    $connection->disconnect();
+});
 
 test('store rejects failures that are not conditional conflicts', function (string $response) {
     $stream = new FakeStream;

@@ -536,7 +536,7 @@ class ImapConnection implements ConnectionInterface
 
         $this->send($identifier->command('STORE'), $tokens, $tag);
 
-        $response = $this->assertTaggedResponse($tag, assertion: true);
+        $response = $this->assertTaggedResponse($tag, strict: false);
         $responses = $this->result->responses();
         $fetches = FetchedResponse::collect($responses)->forMessageSet($tokens[0], $identifier);
 
@@ -795,26 +795,19 @@ class ImapConnection implements ConnectionInterface
     }
 
     /**
-     * Assert the next response is tagged and passes the given assertion.
+     * Read the matching tagged response, requiring an OK status in strict mode.
      */
-    protected function assertTaggedResponse(string $tag, callable|true|null $assertion = null): TaggedResponse
+    protected function assertTaggedResponse(string $tag, bool $strict = true): TaggedResponse
     {
-        $assertion ??= fn (TaggedResponse $response) => $response->successful();
-
-        /** @var TaggedResponse $response */
-        $response = $this->assertNextResponse(
-            fn (Response $response) => (
+        return $this->assertNextResponse(
+            fn (Response $response): bool => (
                 $response instanceof TaggedResponse && $response->tag()->is($tag)
             ),
-            fn (TaggedResponse $response) => (
-                $assertion === true || $assertion($response)
-            ),
-            fn (TaggedResponse $response) => (
+            fn (TaggedResponse $response): bool => ! $strict || $response->successful(),
+            fn (TaggedResponse $response): ImapCommandException => (
                 ImapCommandException::make($this->result->command(), $response)
             ),
         );
-
-        return $response;
     }
 
     /**
