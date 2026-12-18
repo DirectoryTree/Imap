@@ -58,6 +58,17 @@ test('rev2 requires partially incorporated extensions to be advertised separatel
     expect($capabilities->supports($name))->toBeTrue();
 })->with(['BINARY', 'LIST-EXTENDED', 'SPECIAL-USE']);
 
+test('it determines whether the session uses UTF-8', function (bool $expected, Capability ...$capabilities): void {
+    expect(Capabilities::from(...$capabilities)->usesUtf8())->toBe($expected);
+})->with([
+    'rev1' => [false, Capability::make('IMAP4rev1')],
+    'UTF-8 advertised' => [false, Capability::make('IMAP4rev1'), Capability::make('UTF8=ACCEPT')],
+    'UTF-8 enabled' => [true, Capability::make('IMAP4rev1'), Capability::make('UTF8=ACCEPT', enabled: true)],
+    'rev2 only' => [true, Capability::make('IMAP4rev2')],
+    'dual-version server' => [false, Capability::make('IMAP4rev1'), Capability::make('IMAP4rev2')],
+    'rev2 enabled' => [true, Capability::make('IMAP4rev1'), Capability::make('IMAP4rev2', enabled: true)],
+]);
+
 test('qresync implies condstore support without advertising or enabling it separately', function (): void {
     $capabilities = Capabilities::from(Capability::make('QRESYNC'));
 

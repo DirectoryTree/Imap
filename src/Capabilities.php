@@ -116,6 +116,16 @@ readonly class Capabilities
     }
 
     /**
+     * Determine if the current session uses UTF-8.
+     *
+     * @see https://www.rfc-editor.org/rfc/rfc6855#section-3
+     */
+    public function usesUtf8(): bool
+    {
+        return $this->enabled('UTF8=ACCEPT') || $this->usesImap4Rev2();
+    }
+
+    /**
      * Determine if the capability was explicitly enabled.
      */
     public function enabled(string $capability): bool
