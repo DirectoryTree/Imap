@@ -6,14 +6,17 @@ use DirectoryTree\Imap\Authentication\External;
 use DirectoryTree\Imap\Authentication\XOAuth2;
 use DirectoryTree\Imap\Connection\CommandArgument;
 use DirectoryTree\Imap\Connection\ImapConnection;
+use DirectoryTree\Imap\Connection\Loggers\FakeLogger;
 use DirectoryTree\Imap\Connection\Loggers\LoggerInterface;
 use DirectoryTree\Imap\Connection\Responses\Response;
+use DirectoryTree\Imap\Connection\Responses\TaggedResponse;
 use DirectoryTree\Imap\Connection\Responses\UntaggedResponse;
 use DirectoryTree\Imap\Connection\Streams\FakeStream;
 use DirectoryTree\Imap\Connection\Streams\ImapStream;
 use DirectoryTree\Imap\Enums\ImapIdentifier;
 use DirectoryTree\Imap\Exceptions\ImapCommandException;
 use DirectoryTree\Imap\Exceptions\ImapConnectionFailedException;
+use DirectoryTree\Imap\Exceptions\ImapStreamException;
 use DirectoryTree\Imap\ExpungeResult;
 use DirectoryTree\Imap\Fetch\ChangedSince;
 use DirectoryTree\Imap\Fetch\ModifierInterface;
@@ -124,6 +127,51 @@ test('connection reads parsed replies and logs protocol lines with optional reda
     $stream->assertWritten("secret\r\n");
     $connection->disconnect();
 });
+
+test('partial writes preserve the complete APPEND command and message literal', function (): void {
+    $stream = new class extends FakeStream
+    {
+        public array $written = [];
+
+        public function fwrite(string $data): int|false
+        {
+            return parent::fwrite(substr($data, 0, 2));
+        }
+    };
+    $stream->feed(['* OK Ready', '+ Ready for message', 'TAG1 OK APPEND completed']);
+
+    $logger = new FakeLogger;
+    $connection = new ImapConnection($stream, $logger);
+    $connection->connect('localhost');
+    $connection->append('INBOX', 'Café');
+
+    $command = 'TAG1 APPEND "INBOX" {5}';
+
+    expect(implode('', $stream->written))->toBe($command."\r\nCafé\r\n");
+    $logger->assertSent($command);
+    $logger->assertSent('Café');
+});
+
+test('a failed write closes the connection without logging the incomplete command', function (int|false $result): void {
+    $stream = new class([3, $result]) extends FakeStream
+    {
+        public function __construct(protected array $writes) {}
+
+        public function fwrite(string $data): int|false
+        {
+            return array_shift($this->writes);
+        }
+    };
+    $stream->feed(['* OK Ready', 'TAG1 OK NOOP completed']);
+
+    $logger = new FakeLogger;
+    $connection = new ImapConnection($stream, $logger);
+    $connection->connect('localhost');
+
+    expect(fn (): TaggedResponse => $connection->noop())->toThrow(ImapStreamException::class);
+    expect($connection->connected())->toBeFalse();
+    $logger->assertNotSent('TAG1 NOOP');
+})->with([0, false]);
 
 test('connection exposes its underlying stream for transport settings', function (bool $result) {
     $stream = new class($result) extends FakeStream

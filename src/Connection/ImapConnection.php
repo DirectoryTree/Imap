@@ -720,8 +720,21 @@ class ImapConnection implements ConnectionInterface
      */
     public function write(#[SensitiveParameter] string $data, bool $sensitive = false): void
     {
-        if ($this->stream->fwrite($data."\r\n") === false) {
-            throw new ImapStreamException('Failed to write data to stream');
+        $line = $data."\r\n";
+        $offset = 0;
+
+        while ($offset < strlen($line)) {
+            // Limit retries to avoid repeatedly copying the rest of a large literal.
+            $chunk = $offset === 0 ? $line : substr($line, $offset, 8192);
+            $written = $this->stream->fwrite($chunk);
+
+            if ($written === false || $written === 0) {
+                $this->disconnect();
+
+                throw new ImapStreamException('Failed to write data to stream');
+            }
+
+            $offset += $written;
         }
 
         $this->logger?->sent($sensitive ? '[redacted]' : $data);
