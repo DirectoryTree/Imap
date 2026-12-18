@@ -23,11 +23,15 @@ class FetchedMessageData implements Arrayable
         protected array $attributes = [],
         protected ?int $sequenceNumber = null,
     ) {
-        $this->attributes = array_change_key_case($attributes, CASE_UPPER);
+        $normalized = [];
 
-        foreach ($this->attributes as $key => $value) {
-            $this->attributes[$key] = $this->castAttribute($key, $value);
+        foreach ($attributes as $key => $value) {
+            $key = $this->normalizeKey($key);
+
+            $normalized[$key] = $this->castAttribute($key, $value);
         }
+
+        $this->attributes = $normalized;
     }
 
     /**
@@ -199,7 +203,18 @@ class FetchedMessageData implements Arrayable
      */
     protected function normalizeKey(FetchItemInterface|string $key): string
     {
-        return strtoupper($key instanceof FetchItemInterface ? $key->key() : $key);
+        $key = strtoupper($key instanceof FetchItemInterface ? $key->key() : $key);
+
+        // Responses omit PEEK and the requested length, keeping only the offset.
+        if (str_contains($key, '.PEEK[')) {
+            $key = preg_replace('/^(BODY|BINARY)\.PEEK\[/', '$1[', $key);
+        }
+
+        if (str_starts_with($key, 'BODY[') || str_starts_with($key, 'BINARY[')) {
+            return preg_replace('/<(\d+)\.\d+>$/', '<$1>', $key);
+        }
+
+        return $key;
     }
 
     /**

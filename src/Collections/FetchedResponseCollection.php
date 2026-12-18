@@ -38,12 +38,9 @@ class FetchedResponseCollection extends Collection
      */
     public function withItems(array $items): static
     {
-        return $this->filter(function (FetchedResponse $fetch) use ($items) {
+        return $this->filter(function (FetchedResponse $fetch) use ($items): bool {
             foreach ($items as $item) {
-                $key = str_replace(['BODY.PEEK[', 'BINARY.PEEK['], ['BODY[', 'BINARY['], strtoupper($item));
-                $key = preg_replace('/<(\d+)\.\d+>$/', '<$1>', $key);
-
-                if (! $fetch->data()->has($key)) {
+                if (! $fetch->data()->has($item)) {
                     return false;
                 }
             }

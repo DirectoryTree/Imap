@@ -49,6 +49,25 @@ test('it preserves multiple body sections and partial offsets', function () {
     expect($data->get('BINARY.SIZE[1.2]'))->toBe(100);
 });
 
+test('merging fetch requests keeps one response key per section and offset', function (): void {
+    $data = new FetchedMessageData([
+        'body.peek[1]' => 'complete',
+        'BODY[1]<0>' => 'first',
+        'BODY[1]<5>' => 'second',
+    ]);
+
+    $merged = $data->merge(['BODY.PEEK[1]<0.5>' => null]);
+
+    expect($merged->has('BODY.PEEK[1]<0.5>'))->toBeTrue();
+    expect($merged->get('BODY.PEEK[1]<0.5>', 'missing'))->toBeNull();
+    expect($merged->get('BODY.PEEK[1]<10.5>', 'missing'))->toBe('missing');
+    expect($merged->toArray())->toBe([
+        'BODY[1]' => 'complete',
+        'BODY[1]<0>' => null,
+        'BODY[1]<5>' => 'second',
+    ]);
+});
+
 test('it preserves binary literal content', function () {
     $stream = new FakeStream;
     $stream->open();

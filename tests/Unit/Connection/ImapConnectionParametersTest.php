@@ -137,7 +137,7 @@ test('fetch expands macros into valid data item lists', function (string $macro,
     ['FULL', 'FLAGS INTERNALDATE RFC822.SIZE ENVELOPE BODY', ' ENVELOPE NIL BODY NIL'],
 ]);
 
-test('sequence fetch matches response attributes for peek and partial requests', function (string $request, string $attribute) {
+test('sequence fetch accepts both request and response keys for peek and partial requests', function (string $request, string $attribute): void {
     $stream = new FakeStream;
     $stream->feed([
         '* OK Ready',
@@ -152,9 +152,15 @@ test('sequence fetch matches response attributes for peek and partial requests',
     $result = $connection->fetch(1, $request, identifier: ImapIdentifier::MessageNumber);
 
     $stream->assertWritten("TAG1 FETCH 1 ($request)");
-    expect($result->messages())->toHaveCount(1);
-    expect($result->messages()[0]->get($attribute))->toBe('hello');
+
+    $message = $result->messages()->sole();
+
+    expect($message->has($request))->toBeTrue();
+    expect($message->get($request))->toBe('hello');
+    expect($message->get($attribute))->toBe('hello');
+    expect($message->toArray())->toBe([$attribute => 'hello']);
 })->with([
+    ['BODY.PEEK[]', 'BODY[]'],
     ['BODY.PEEK[TEXT]', 'BODY[TEXT]'],
     ['body.peek[header]', 'BODY[HEADER]'],
     ['BODY.PEEK[TEXT]<0.5>', 'BODY[TEXT]<0>'],
