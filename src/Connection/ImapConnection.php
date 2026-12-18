@@ -505,7 +505,7 @@ class ImapConnection implements ConnectionInterface
      */
     protected function copyOrMove(string $command, array|int|string $set, string $folder, ImapIdentifier $identifier): TransferResult
     {
-        $response = $this->execute($identifier === ImapIdentifier::Uid ? "UID $command" : $command, [
+        $response = $this->execute($identifier->command($command), [
             SequenceSet::format($set),
             CommandArgument::literal($folder),
         ]);
@@ -534,7 +534,7 @@ class ImapConnection implements ConnectionInterface
         $tokens[] = $mode.'FLAGS'.($silent ? '.SILENT' : '');
         $tokens[] = CommandArgument::list(array_map([CommandArgument::class, 'flag'], (array) $flags));
 
-        $this->send($identifier === ImapIdentifier::Uid ? 'UID STORE' : 'STORE', $tokens, $tag);
+        $this->send($identifier->command('STORE'), $tokens, $tag);
 
         $response = $this->assertTaggedResponse($tag, assertion: true);
         $responses = $this->result->responses();
@@ -560,7 +560,7 @@ class ImapConnection implements ConnectionInterface
 
         $tokens = $charset === null ? $criteria : ['CHARSET', CommandArgument::charset($charset), ...$criteria];
 
-        $response = $this->execute($identifier === ImapIdentifier::Uid ? 'UID SEARCH' : 'SEARCH', $tokens);
+        $response = $this->execute($identifier->command('SEARCH'), $tokens);
 
         return SearchResult::fromSearch($this->result->responses(), $response->tag()->value, $identifier);
     }
@@ -574,7 +574,7 @@ class ImapConnection implements ConnectionInterface
             throw new InvalidArgumentException('At least one search criterion is required.');
         }
 
-        $this->execute($identifier === ImapIdentifier::Uid ? 'UID SORT' : 'SORT', [
+        $this->execute($identifier->command('SORT'), [
             "({$sort->toImap()})",
             CommandArgument::charset($charset),
             ...$criteria,
@@ -706,8 +706,6 @@ class ImapConnection implements ConnectionInterface
             throw new InvalidArgumentException('At least one fetch item is required.');
         }
 
-        $prefix = ($identifier === ImapIdentifier::Uid) ? 'UID' : '';
-
         $items = array_merge(...array_map(fn (string $item) => match (strtoupper($item)) {
             'ALL' => ['FLAGS', 'INTERNALDATE', 'RFC822.SIZE', 'ENVELOPE'],
             'FAST' => ['FLAGS', 'INTERNALDATE', 'RFC822.SIZE'],
@@ -727,7 +725,7 @@ class ImapConnection implements ConnectionInterface
             ));
         }
 
-        $this->execute(trim($prefix.' FETCH'), $tokens);
+        $this->execute($identifier->command('FETCH'), $tokens);
 
         // Some IMAP servers can send unsolicited untagged responses along with fetch
         // requests. We'll need to filter these out so that we can return only the
