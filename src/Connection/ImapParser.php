@@ -23,8 +23,6 @@ class ImapParser
 {
     /**
      * The current token being parsed.
-     *
-     * Expected to be an associative array with keys like "type" and "value".
      */
     protected ?Token $currentToken = null;
 
@@ -40,122 +38,37 @@ class ImapParser
      */
     public function next(): Data|Token|Response|null
     {
-        // Attempt to load the first token.
         if (! $this->currentToken) {
             $this->advance();
         }
 
-        // No token was found, return null.
-        if (! $this->currentToken) {
-            return null;
-        }
-
-        // If the token indicates the beginning of a list, parse it.
-        if ($this->currentToken instanceof ListOpen) {
-            return $this->parseList();
-        }
-
-        // If the token is an Atom or Number, check its value for special markers.
         if ($this->currentToken instanceof Atom || $this->currentToken instanceof Number) {
-            // '*' marks an untagged response.
-            if ($this->currentToken->value === '*') {
-                return $this->parseUntaggedResponse();
-            }
-
-            // '+' marks a continuation response.
-            if ($this->currentToken->value === '+') {
-                return $this->parseContinuationResponse();
-            }
-
-            // If it's an ATOM and not '*' or '+', it's likely a tagged response.
-            return $this->parseTaggedResponse();
+            return match ($this->currentToken->value) {
+                '*' => new UntaggedResponse($this->parseResponseTokens('untagged')),
+                '+' => new ContinuationResponse($this->parseResponseTokens('continuation')),
+                default => new TaggedResponse($this->parseResponseTokens('tagged')),
+            };
         }
 
         return $this->parseElement();
     }
 
     /**
-     * Parse an untagged response.
+     * Read one response through its line ending without reading ahead.
      *
-     * An untagged response begins with the '*' token. It may contain
-     * multiple elements, including lists and response codes.
+     * @return array<int, Token|Data>
      */
-    protected function parseUntaggedResponse(): UntaggedResponse
+    protected function parseResponseTokens(string $type): array
     {
-        // Capture the initial '*' token.
-        $elements[] = $this->currentToken;
+        $tokens = [];
 
-        $this->advance();
-
-        // Collect all tokens until the end-of-response marker.
-        while ($this->currentToken && ! $this->currentToken instanceof Crlf) {
-            $elements[] = $this->parseElement();
+        while (! $this->currentToken instanceof Crlf) {
+            $tokens[] = $this->parseElement() ?? throw new ImapParserException("Unterminated $type response");
         }
 
-        // If the end-of-response marker (CRLF) is present, consume it.
-        if ($this->currentToken && $this->currentToken instanceof Crlf) {
-            $this->currentToken = null;
-        } else {
-            throw new ImapParserException('Unterminated untagged response');
-        }
+        $this->currentToken = null;
 
-        return new UntaggedResponse($elements);
-    }
-
-    /**
-     * Parse a continuation response.
-     *
-     * A continuation response starts with a '+' token, indicating
-     * that the server expects additional data from the client.
-     */
-    protected function parseContinuationResponse(): ContinuationResponse
-    {
-        // Capture the initial '+' token.
-        $elements[] = $this->currentToken;
-
-        $this->advance();
-
-        // Collect all tokens until the CRLF marker.
-        while ($this->currentToken && ! $this->currentToken instanceof Crlf) {
-            $elements[] = $this->parseElement();
-        }
-
-        // Consume the CRLF marker if present.
-        if ($this->currentToken && $this->currentToken instanceof Crlf) {
-            $this->currentToken = null;
-        } else {
-            throw new ImapParserException('Unterminated continuation response');
-        }
-
-        return new ContinuationResponse($elements);
-    }
-
-    /**
-     * Parse a tagged response.
-     *
-     * A tagged response begins with a tag (which is not '*' or '+')
-     * and is followed by a status and optional data.
-     */
-    protected function parseTaggedResponse(): TaggedResponse
-    {
-        // Capture the initial TAG token.
-        $tokens[] = $this->currentToken;
-
-        $this->advance();
-
-        // Collect tokens until the end-of-response marker is reached.
-        while ($this->currentToken && ! $this->currentToken instanceof Crlf) {
-            $tokens[] = $this->parseElement();
-        }
-
-        // Consume the CRLF marker if present.
-        if ($this->currentToken && $this->currentToken instanceof Crlf) {
-            $this->currentToken = null;
-        } else {
-            throw new ImapParserException('Unterminated tagged response');
-        }
-
-        return new TaggedResponse($tokens);
+        return $tokens;
     }
 
     /**

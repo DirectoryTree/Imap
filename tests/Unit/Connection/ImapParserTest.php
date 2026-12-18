@@ -2,6 +2,7 @@
 
 use DirectoryTree\Imap\Connection\ImapParser;
 use DirectoryTree\Imap\Connection\ImapTokenizer;
+use DirectoryTree\Imap\Connection\Responses\ContinuationResponse;
 use DirectoryTree\Imap\Connection\Responses\Data\ListData;
 use DirectoryTree\Imap\Connection\Responses\TaggedResponse;
 use DirectoryTree\Imap\Connection\Responses\UntaggedResponse;
@@ -9,6 +10,7 @@ use DirectoryTree\Imap\Connection\Streams\FakeStream;
 use DirectoryTree\Imap\Connection\Tokens\Atom;
 use DirectoryTree\Imap\Connection\Tokens\Literal;
 use DirectoryTree\Imap\Connection\Tokens\QuotedString;
+use DirectoryTree\Imap\Exceptions\ImapParserException;
 
 test('parses an untagged response including the asterisk token', function () {
     $stream = new FakeStream;
@@ -491,3 +493,36 @@ test('standalone parsed tokens remain independent as parsing advances', function
     expect($third->value)->toBe('last');
     expect($parser->next())->toBeNull();
 });
+
+test('the parser stops at the end of each response without reading ahead', function (): void {
+    $stream = new FakeStream;
+    $stream->open();
+    $stream->timeoutWhenEmpty();
+
+    $parser = new ImapParser(new ImapTokenizer($stream));
+
+    $stream->feedRaw(["* 2 EXISTS\r", "\n"]);
+    expect($parser->next())->toBeInstanceOf(UntaggedResponse::class);
+
+    $stream->feed('+ Ready for literal data');
+    expect($parser->next())->toBeInstanceOf(ContinuationResponse::class);
+
+    $stream->feed('123 OK Done');
+    expect($parser->next())->toBeInstanceOf(TaggedResponse::class);
+    expect($stream->meta()['timed_out'])->toBeFalse();
+});
+
+test('the parser identifies the kind of response that ended before CRLF', function (string $line, string $type): void {
+    $stream = new FakeStream;
+    $stream->open();
+    $stream->feedRaw($line);
+
+    $parser = new ImapParser(new ImapTokenizer($stream));
+
+    expect(fn () => $parser->next())->toThrow(ImapParserException::class, "Unterminated $type response");
+})->with([
+    ['* OK Welcome', 'untagged'],
+    ['+ Continue', 'continuation'],
+    ['TAG1 OK Done', 'tagged'],
+    ['123 OK Done', 'tagged'],
+]);
