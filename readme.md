@@ -16,3 +16,49 @@
     <span> · </span>
     <a href="https://github.com/DirectoryTree/ImapEngine" title="Fluent queries, MIME parsing and attachments">ImapEngine</a>
 </p>
+
+## Installation
+
+IMAP requires 64-bit PHP 8.2 or later with the `ctype` and `mbstring` extensions.
+
+```bash
+composer require directorytree/imap
+```
+
+## Basic usage
+
+Let's fetch the headers of up to ten unread messages from your inbox without marking them as read.
+
+Set the `IMAP_HOST`, `IMAP_USERNAME` and `IMAP_PASSWORD` environment variables for your account.
+This example connects over TLS on port 993 and uses password authentication.
+
+```php
+use DirectoryTree\Imap\Connection\ImapConnection;
+use DirectoryTree\Imap\Connection\Streams\ImapStream;
+
+$connection = new ImapConnection(new ImapStream);
+
+$connection->connect(getenv('IMAP_HOST'), options: ['encryption' => 'tls']);
+
+try {
+    $connection->login(getenv('IMAP_USERNAME'), getenv('IMAP_PASSWORD'));
+    $connection->select('INBOX');
+
+    $uids = $connection->search(['UNSEEN'])->identifiers()->take(10)->all();
+
+    if ($uids) {
+        $result = $connection->fetch($uids, 'BODY.PEEK[HEADER]');
+
+        foreach ($result->messages() as $message) {
+            echo $message->head(), PHP_EOL;
+        }
+    }
+} finally {
+    $connection->logout();
+}
+```
+
+Both `search()` and `fetch()` use message UIDs by default. The `PEEK` in `BODY.PEEK[HEADER]`
+tells the server to leave the message's read status unchanged.
+
+For fluent queries, MIME parsing and attachment handling, see [ImapEngine](https://imapengine.com).
