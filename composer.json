@@ -25,9 +25,6 @@
     "require-dev": {
         "pestphp/pest": "^3.0|^4.0"
     },
-    "suggest": {
-        "spatie/ray": "Required to log IMAP traffic with the Ray logger."
-    },
     "autoload": {
         "psr-4": {
             "DirectoryTree\\Imap\\": "src/"
