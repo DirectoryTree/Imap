@@ -115,7 +115,7 @@ test('append rejects injected flags before writing', function () {
     $stream->assertNotWritten('TAG1');
 });
 
-test('fetch expands macros into valid data item lists', function (string $macro, string $items, string $extra) {
+test('fetch expands macros into valid data item lists', function (array|string $request, string $items, string $extra): void {
     $stream = new FakeStream;
     $stream->feed([
         '* OK Ready',
@@ -126,7 +126,7 @@ test('fetch expands macros into valid data item lists', function (string $macro,
 
     $connection = new ImapConnection($stream);
     $connection->connect('imap.example.com');
-    $result = $connection->fetch('1:*', $macro, identifier: ImapIdentifier::MessageNumber);
+    $result = $connection->fetch('1:*', $request, identifier: ImapIdentifier::MessageNumber);
 
     $stream->assertWritten("TAG1 FETCH 1:* ($items)");
     expect($result->messages())->toHaveCount(1);
@@ -135,6 +135,7 @@ test('fetch expands macros into valid data item lists', function (string $macro,
     ['ALL', 'FLAGS INTERNALDATE RFC822.SIZE ENVELOPE', ' ENVELOPE NIL'],
     ['fast', 'FLAGS INTERNALDATE RFC822.SIZE', ''],
     ['FULL', 'FLAGS INTERNALDATE RFC822.SIZE ENVELOPE BODY', ' ENVELOPE NIL BODY NIL'],
+    [['macro' => 'FAST', 'identifier' => 'UID'], 'FLAGS INTERNALDATE RFC822.SIZE UID', ' UID 42'],
 ]);
 
 test('sequence fetch accepts both request and response keys for peek and partial requests', function (string $request, string $attribute): void {

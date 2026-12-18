@@ -537,7 +537,9 @@ class ImapConnection implements ConnectionInterface
         $this->send($identifier->command('STORE'), $tokens, $tag);
 
         $response = $this->assertTaggedResponse($tag, strict: false);
+
         $responses = $this->result->responses();
+
         $fetches = FetchedResponse::collect($responses)->forMessageSet($tokens[0], $identifier);
 
         $result = StoreResult::fromResponses($responses, $response, $fetches);
@@ -706,12 +708,12 @@ class ImapConnection implements ConnectionInterface
             throw new InvalidArgumentException('At least one fetch item is required.');
         }
 
-        $items = array_merge(...array_map(fn (string $item) => match (strtoupper($item)) {
+        $items = collect($items)->flatMap(fn (string $item): array => match (strtoupper($item)) {
             'ALL' => ['FLAGS', 'INTERNALDATE', 'RFC822.SIZE', 'ENVELOPE'],
             'FAST' => ['FLAGS', 'INTERNALDATE', 'RFC822.SIZE'],
             'FULL' => ['FLAGS', 'INTERNALDATE', 'RFC822.SIZE', 'ENVELOPE', 'BODY'],
             default => [$item],
-        }, array_values((array) $items)));
+        })->all();
 
         $tokens = [
             SequenceSet::format($set),
