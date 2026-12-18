@@ -58,7 +58,7 @@ test('rev2 requires partially incorporated extensions to be advertised separatel
     expect($capabilities->supports($name))->toBeTrue();
 })->with(['BINARY', 'LIST-EXTENDED', 'SPECIAL-USE']);
 
-test('it determines whether the session uses UTF-8', function (bool $expected, Capability ...$capabilities): void {
+test('it determines whether the session uses UTF-8', function (bool $expected, Capability ...$capabilities) {
     expect(Capabilities::from(...$capabilities)->usesUtf8())->toBe($expected);
 })->with([
     'rev1' => [false, Capability::make('IMAP4rev1')],
@@ -69,7 +69,7 @@ test('it determines whether the session uses UTF-8', function (bool $expected, C
     'rev2 enabled' => [true, Capability::make('IMAP4rev1'), Capability::make('IMAP4rev2', enabled: true)],
 ]);
 
-test('qresync implies condstore support without advertising or enabling it separately', function (): void {
+test('qresync implies condstore support without advertising or enabling it separately', function () {
     $capabilities = Capabilities::from(Capability::make('QRESYNC'));
 
     expect($capabilities->supports('condstore'))->toBeTrue();
@@ -96,7 +96,7 @@ test('it determines enabled capabilities', function () {
     expect($capabilities->enabled('QRESYNC'))->toBeFalse();
 });
 
-test('it returns only distinct capabilities that still need enabling in request order', function (): void {
+test('it returns only distinct capabilities that still need enabling in request order', function () {
     $capabilities = Capabilities::from(
         Capability::make('QRESYNC'),
         Capability::make('UTF8=ACCEPT'),
@@ -110,7 +110,7 @@ test('it returns only distinct capabilities that still need enabling in request 
     expect($capabilities->toEnable())->toBe([]);
 });
 
-test('it requires an exact advertisement even when support is implied', function (): void {
+test('it requires an exact advertisement even when support is implied', function () {
     $capabilities = Capabilities::from(Capability::make('QRESYNC'));
 
     expect(fn (): array => $capabilities->toEnable('qresync', 'condstore'))->toThrow(

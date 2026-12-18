@@ -128,7 +128,7 @@ test('connection reads parsed replies and logs protocol lines with optional reda
     $connection->disconnect();
 });
 
-test('partial writes preserve the complete APPEND command and message literal', function (): void {
+test('partial writes preserve the complete APPEND command and message literal', function () {
     $stream = new class extends FakeStream
     {
         public array $written = [];
@@ -152,7 +152,7 @@ test('partial writes preserve the complete APPEND command and message literal', 
     $logger->assertSent('Café');
 });
 
-test('a failed write closes the connection without logging the incomplete command', function (int|false $result): void {
+test('a failed write closes the connection without logging the incomplete command', function (int|false $result) {
     $stream = new class([3, $result]) extends FakeStream
     {
         public function __construct(protected array $writes) {}
@@ -310,7 +310,7 @@ test('login redacts credentials when the server rejects a literal', function () 
     $stream->assertNotWritten('café-password');
 });
 
-test('a rejected login literal hides command arguments in the stack trace', function (): void {
+test('a rejected login literal hides command arguments in the stack trace', function () {
     $stream = new FakeStream;
     $stream->open();
     $stream->feed([
@@ -635,7 +635,7 @@ test('status folder', function () {
     expect($response->type()->is('STATUS'))->toBeTrue();
 });
 
-test('status requires an untagged STATUS response even when the command succeeds', function (): void {
+test('status requires an untagged STATUS response even when the command succeeds', function () {
     $connection = ImapConnection::fake([
         '* OK Welcome to IMAP',
         '* 3 EXISTS',
@@ -667,7 +667,7 @@ test('create folder', function () {
     expect($responses->count())->toBeGreaterThan(0);
 });
 
-test('commands wait for their exact tag and leave the next reply unread', function (): void {
+test('commands wait for their exact tag and leave the next reply unread', function () {
     $connection = ImapConnection::fake([
         '* OK Ready',
         '* 3 EXISTS',
@@ -1041,7 +1041,7 @@ test('uid fetch with message number', function () {
     expect($responses->messages()[0]->uid())->toBe(123);
 });
 
-test('a UID search can retrieve the original message bytes with peek', function (): void {
+test('a UID search can retrieve the original message bytes with peek', function () {
     $raw = "Subject: Welcome\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\nOlá, Montréal!\r\n";
 
     $connection = ImapConnection::fake([
@@ -1289,7 +1289,7 @@ test('id escapes special characters to prevent command injection', function () {
     $stream->assertWritten("1.0\r\nLOGOUT".' "vendor" "Test\\\\Vendor")');
 });
 
-test('expunge preserves repeated sequence numbers and the complete server response', function (): void {
+test('expunge preserves repeated sequence numbers and the complete server response', function () {
     $connection = ImapConnection::fake([
         '* OK Ready',
         '* 3 EXPUNGE',
@@ -1310,7 +1310,7 @@ test('expunge preserves repeated sequence numbers and the complete server respon
     expect((string) $result->responses()->last())->toBe('TAG1 OK EXPUNGE completed');
 });
 
-test('uid expunge returns vanished uids separately from sequence numbers', function (): void {
+test('uid expunge returns vanished uids separately from sequence numbers', function () {
     $connection = ImapConnection::fake([
         '* OK Ready',
         '* VANISHED 41:42',
@@ -1329,7 +1329,7 @@ test('uid expunge returns vanished uids separately from sequence numbers', funct
     expect($result->responses())->toHaveCount(3);
 });
 
-test('expunge can succeed without removing any messages', function (): void {
+test('expunge can succeed without removing any messages', function () {
     $connection = ImapConnection::fake([
         '* OK Ready',
         'TAG1 OK EXPUNGE completed',
@@ -1344,7 +1344,7 @@ test('expunge can succeed without removing any messages', function (): void {
     expect((string) $result->responses()->first())->toBe('TAG1 OK EXPUNGE completed');
 });
 
-test('expunge throws when the server rejects the command', function (): void {
+test('expunge throws when the server rejects the command', function () {
     $connection = ImapConnection::fake([
         '* OK Ready',
         'TAG1 NO EXPUNGE denied',

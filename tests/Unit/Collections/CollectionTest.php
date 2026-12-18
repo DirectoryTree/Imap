@@ -4,7 +4,7 @@ use DirectoryTree\Imap\Collections\ResponseCollection;
 use DirectoryTree\Imap\Connection\Responses\UntaggedResponse;
 use DirectoryTree\Imap\Connection\Tokens\Atom;
 
-test('filtered responses retain their original offsets and order', function (): void {
+test('filtered responses retain their original offsets and order', function () {
     $first = new UntaggedResponse([new Atom('*'), new Atom('OK')]);
     $last = new UntaggedResponse([new Atom('*'), new Atom('BYE')]);
     $responses = new ResponseCollection([2 => $first, 9 => $last]);
@@ -24,7 +24,7 @@ test('filtered responses retain their original offsets and order', function (): 
     expect($empty->last())->toBeNull();
 });
 
-test('responses cannot be appended, replaced or removed through array access', function (): void {
+test('responses cannot be appended, replaced or removed through array access', function () {
     $response = new UntaggedResponse([new Atom('*'), new Atom('OK')]);
     $responses = new ResponseCollection([$response]);
 

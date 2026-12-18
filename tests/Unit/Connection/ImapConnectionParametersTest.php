@@ -115,7 +115,7 @@ test('append rejects injected flags before writing', function () {
     $stream->assertNotWritten('TAG1');
 });
 
-test('fetch expands macros into valid data item lists', function (array|string $request, string $items, string $extra): void {
+test('fetch expands macros into valid data item lists', function (array|string $request, string $items, string $extra) {
     $stream = new FakeStream;
     $stream->feed([
         '* OK Ready',
@@ -138,7 +138,7 @@ test('fetch expands macros into valid data item lists', function (array|string $
     [['macro' => 'FAST', 'identifier' => 'UID'], 'FLAGS INTERNALDATE RFC822.SIZE UID', ' UID 42'],
 ]);
 
-test('sequence fetch accepts both request and response keys for peek and partial requests', function (string $request, string $attribute): void {
+test('sequence fetch accepts both request and response keys for peek and partial requests', function (string $request, string $attribute) {
     $stream = new FakeStream;
     $stream->feed([
         '* OK Ready',

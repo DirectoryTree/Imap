@@ -52,7 +52,7 @@ test('it matches sets containing many compact ranges', function () {
     expect($matcher->intersect($reversed))->toBe($reversed);
 });
 
-test('it intersects sparse message numbers in server order', function (): void {
+test('it intersects sparse message numbers in server order', function () {
     $numbers = range(1, 7999, 2);
     $matcher = new MessageSetMatcher(implode(',', $numbers));
 

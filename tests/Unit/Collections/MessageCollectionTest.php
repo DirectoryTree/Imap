@@ -3,7 +3,7 @@
 use DirectoryTree\Imap\Collections\MessageCollection;
 use DirectoryTree\Imap\FetchedMessageData;
 
-test('find returns the first message with the requested UID and skips messages without one', function (): void {
+test('find returns the first message with the requested UID and skips messages without one', function () {
     $first = new FetchedMessageData(['UID' => '42']);
     $messages = new MessageCollection([
         new FetchedMessageData(sequenceNumber: 42),

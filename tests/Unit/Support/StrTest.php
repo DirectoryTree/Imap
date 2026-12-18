@@ -85,12 +85,12 @@ test('toImapUtf7 encodes mixed content correctly', function () {
     expect(Str::toImapUtf7($input))->toBe($expected);
 });
 
-test('modified UTF-7 preserves a folder name containing an emoji', function (): void {
+test('modified UTF-7 preserves a folder name containing an emoji', function () {
     expect(Str::toImapUtf7('Inbox & 📬'))->toBe('Inbox &- &2D3c7A-')
         ->and(Str::fromImapUtf7('Inbox &- &2D3c7A-'))->toBe('Inbox & 📬');
 });
 
-test('only encoded sections of a folder name are converted', function (): void {
+test('only encoded sections of a folder name are converted', function () {
     expect(Str::fromImapUtf7('東京 &- &2D3c7A-'))->toBe('東京 & 📬')
         ->and(Str::fromImapUtf7('R&D'))->toBe('R&D')
         ->and(Str::fromImapUtf7('R&D-2026'))->toBe('R&D-2026');

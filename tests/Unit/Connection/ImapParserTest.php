@@ -494,7 +494,7 @@ test('standalone parsed tokens remain independent as parsing advances', function
     expect($parser->next())->toBeNull();
 });
 
-test('the parser stops at the end of each response without reading ahead', function (): void {
+test('the parser stops at the end of each response without reading ahead', function () {
     $stream = new FakeStream;
     $stream->open();
     $stream->timeoutWhenEmpty();
@@ -512,7 +512,7 @@ test('the parser stops at the end of each response without reading ahead', funct
     expect($stream->meta()['timed_out'])->toBeFalse();
 });
 
-test('the parser identifies the kind of response that ended before CRLF', function (string $line, string $type): void {
+test('the parser identifies the kind of response that ended before CRLF', function (string $line, string $type) {
     $stream = new FakeStream;
     $stream->open();
     $stream->feedRaw($line);

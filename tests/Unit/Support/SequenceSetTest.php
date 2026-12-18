@@ -23,7 +23,7 @@ test('large descending ranges can be read lazily', function () {
     expect($values->take(3)->all())->toBe([4294967295, 4294967294, 4294967293]);
 });
 
-test('it formats message numbers and ranges', function (): void {
+test('it formats message numbers and ranges', function () {
     expect(SequenceSet::format(5, 10))->toBe('5:10');
     expect(SequenceSet::format('5', '10'))->toBe('5:10');
     expect(SequenceSet::format(5, INF))->toBe('5:*');
@@ -33,11 +33,11 @@ test('it formats message numbers and ranges', function (): void {
     expect(SequenceSet::format(5))->toBe('5');
 });
 
-test('it preserves valid sequence set strings', function (string $set): void {
+test('it preserves valid sequence set strings', function (string $set) {
     expect(SequenceSet::format($set))->toBe($set);
 })->with(['1', '*', '$', '1:*', '*:4', '9:3', '1,3:5,*', '4294967295']);
 
-test('it rejects invalid sequence set strings', function (string $set): void {
+test('it rejects invalid sequence set strings', function (string $set) {
     expect(fn (): string => SequenceSet::format($set))->toThrow(InvalidArgumentException::class);
 })->with([
     '', '0', '-1', '01', '1.5', '1e2', '4294967296',
@@ -45,7 +45,7 @@ test('it rejects invalid sequence set strings', function (string $set): void {
     "1\r\nX1 NOOP", "1\r\nTAG2 LOGOUT",
 ]);
 
-test('it validates inputs before and after formatting', function (array|int $from, int|float|string|null $to): void {
+test('it validates inputs before and after formatting', function (array|int $from, int|float|string|null $to) {
     expect(fn (): string => SequenceSet::format($from, $to))->toThrow(InvalidArgumentException::class);
 })->with([
     [0, null],
@@ -71,12 +71,12 @@ test('set converts consecutive values into sequence ranges', function () {
     expect(SequenceSet::format([1, '*']))->toBe('1,*');
 });
 
-test('set starts a new range when the direction changes or a value repeats', function (): void {
+test('set starts a new range when the direction changes or a value repeats', function () {
     expect(SequenceSet::format([1, '2', 3, 2, 1, 1, 2]))->toBe('1:3,2:1,1:2');
     expect(SequenceSet::format([3, 2, 3, 4, 4]))->toBe('3:2,3:4,4');
 });
 
-test('set preserves explicit ranges and wildcards between consecutive values', function (): void {
+test('set preserves explicit ranges and wildcards between consecutive values', function () {
     expect(SequenceSet::format([1, 2, '3:5', 6, 7, '*', 9, 8]))->toBe('1:2,3:5,6:7,*,9:8');
 });
 
@@ -88,7 +88,7 @@ test('set ignores $to when $from is a multi-element array', function () {
     expect(SequenceSet::format([5, 6], 10))->toBe('5:6');
 });
 
-test('limiting identifiers preserves lazy and repeatable reads', function (): void {
+test('limiting identifiers preserves lazy and repeatable reads', function () {
     $ids = SequenceSet::parse('1:4294967295')->take(2);
 
     expect($ids->isEmpty())->toBeFalse()

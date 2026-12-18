@@ -100,7 +100,7 @@ test('conditional store returns conflicting message numbers', function (string $
     expect($result->response()->successful())->toBe($status === 'OK');
 })->with(['OK', 'NO']);
 
-test('the command after a conditional store conflict still requires an OK response', function (): void {
+test('the command after a conditional store conflict still requires an OK response', function () {
     $connection = ImapConnection::fake([
         '* OK Ready',
         'tag1 BAD Unrelated command',
@@ -206,7 +206,7 @@ test('search returns the ESEARCH response for its command tag and identifier typ
     [ImapIdentifier::MessageNumber, '* ESEARCH (TAG "TAG1") ALL 1:3', [1, 2, 3]],
 ]);
 
-test('extended search reads identifiers only from the top-level ALL item', function (string $reply, array $expected): void {
+test('extended search reads identifiers only from the top-level ALL item', function (string $reply, array $expected) {
     $connection = ImapConnection::fake([
         '* OK Welcome',
         $reply,
@@ -226,7 +226,7 @@ test('extended search reads identifiers only from the top-level ALL item', funct
     'nested extension' => ['* ESEARCH (TAG "TAG1") UID X-INFO (ALL 99) ALL 7:8', [7, 8]],
 ]);
 
-test('extended search keeps ranges compact until the identifiers are read', function (): void {
+test('extended search keeps ranges compact until the identifiers are read', function () {
     $connection = ImapConnection::fake([
         '* OK Welcome',
         '* ESEARCH (TAG "TAG1") UID ALL 1:4294967295 MODSEQ 1236',
@@ -264,7 +264,7 @@ test('sort supports both identifier types', function (ImapIdentifier $identifier
     [ImapIdentifier::MessageNumber, 'SORT'],
 ]);
 
-test('search results keep the modification sequence separate from identifiers', function (string $command): void {
+test('search results keep the modification sequence separate from identifiers', function (string $command) {
     $connection = ImapConnection::fake([
         '* OK Welcome',
         '* 5 EXISTS',

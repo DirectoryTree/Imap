@@ -33,7 +33,7 @@ test('custom fetch items use their case-insensitive response key and preserve ex
     expect($data->only($item)->toArray())->toBe(['THREADID' => null]);
 });
 
-test('only keeps the requested attributes and sequence number without changing the original', function (): void {
+test('only keeps the requested attributes and sequence number without changing the original', function () {
     $data = new FetchedMessageData([
         'UID' => 7,
         'BODY[TEXT]<0>' => 'abc',
@@ -50,7 +50,7 @@ test('only keeps the requested attributes and sequence number without changing t
         ->and($data->uid())->toBe(7);
 });
 
-test('only preserves the original body structure tokens', function (): void {
+test('only preserves the original body structure tokens', function () {
     $structure = new ListData([new Atom('TEXT'), new Atom('PLAIN')]);
     $data = new FetchedMessageData(['UID' => 7, 'BODYSTRUCTURE' => $structure]);
 
@@ -74,7 +74,7 @@ test('it preserves multiple body sections and partial offsets', function () {
     expect($data->get('BINARY.SIZE[1.2]'))->toBe(100);
 });
 
-test('merging fetch requests keeps one response key per section and offset', function (): void {
+test('merging fetch requests keeps one response key per section and offset', function () {
     $data = new FetchedMessageData([
         'body.peek[1]' => 'complete',
         'BODY[1]<0>' => 'first',
@@ -157,7 +157,7 @@ test('merging partial updates preserves omitted attributes without mutating the 
     expect($original->has('MODSEQ'))->toBeFalse();
 });
 
-test('merging numeric attributes preserves nulls and custom identifiers', function (): void {
+test('merging numeric attributes preserves nulls and custom identifiers', function () {
     $data = new FetchedMessageData(['uid' => '7', 'X-ID' => '00042']);
 
     $merged = $data->merge(['RFC822.SIZE' => null, 'MODSEQ' => ['43']]);

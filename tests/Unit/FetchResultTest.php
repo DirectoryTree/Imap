@@ -8,7 +8,7 @@ use DirectoryTree\Imap\FetchResult;
 use DirectoryTree\Imap\Identifiers;
 use DirectoryTree\Imap\Vanished;
 
-test('fetch applies later flag and modification sequence updates while preserving the original replies', function (): void {
+test('fetch applies later flag and modification sequence updates while preserving the original replies', function () {
     $connection = ImapConnection::fake([
         '* OK Ready',
         '* 2 FETCH (UID 7 FLAGS (\Seen) MODSEQ (4) BODY[TEXT]<0> "abc")',
@@ -30,7 +30,7 @@ test('fetch applies later flag and modification sequence updates while preservin
         ->and((string) $result->responses()[1])->toBe('* 2 FETCH (MODSEQ (6))');
 });
 
-test('fetch matches requested items across interleaved replies for different messages', function (): void {
+test('fetch matches requested items across interleaved replies for different messages', function () {
     $connection = ImapConnection::fake([
         '* OK Ready',
         '* 1 FETCH (FLAGS (\Deleted))',
@@ -54,7 +54,7 @@ test('fetch matches requested items across interleaved replies for different mes
         ->and($messages[1]->modSequence())->toBe(8);
 });
 
-test('uid fetch stops matching by sequence number after a removal', function (string $removal): void {
+test('uid fetch stops matching by sequence number after a removal', function (string $removal) {
     $connection = ImapConnection::fake([
         '* OK Ready',
         '* 2 FETCH (UID 7 FLAGS (\Seen))',
@@ -71,7 +71,7 @@ test('uid fetch stops matching by sequence number after a removal', function (st
         ->and($message->modSequence())->toBe(6);
 })->with(['* 1 EXPUNGE', '* VANISHED 3']);
 
-test('historical removals leave current fetch sequence numbers intact', function (): void {
+test('historical removals leave current fetch sequence numbers intact', function () {
     $connection = ImapConnection::fake([
         '* OK Ready',
         '* 2 FETCH (UID 7 FLAGS (\Seen))',
@@ -87,7 +87,7 @@ test('historical removals leave current fetch sequence numbers intact', function
         ->and($result->vanishedUids()->all())->toBe([3]);
 });
 
-test('uid fetch follows an explicit uid when its sequence number changes', function (): void {
+test('uid fetch follows an explicit uid when its sequence number changes', function () {
     $connection = ImapConnection::fake([
         '* OK Ready',
         '* 2 FETCH (UID 7 BODY[TEXT] "first")',
@@ -108,7 +108,7 @@ test('uid fetch follows an explicit uid when its sequence number changes', funct
         ->and($messages->find(9)->modSequence())->toBe(8);
 });
 
-test('message number fetch combines split attributes without requiring a uid', function (): void {
+test('message number fetch combines split attributes without requiring a uid', function () {
     $connection = ImapConnection::fake([
         '* OK Ready',
         '* 2 FETCH (FLAGS ())',
@@ -141,7 +141,7 @@ test('vanished uids remain lazy across groups and preserve unique encounter orde
     expect($filtered->uids()->all())->toBe([3, 1, 2, 4294967295]);
 });
 
-test('vanished uids preserve the original groups and the order of overlapping ranges', function (): void {
+test('vanished uids preserve the original groups and the order of overlapping ranges', function () {
     $groups = [
         new Vanished('7:4', earlier: true),
         new Vanished('5:9,4294967295'),
