@@ -1,6 +1,6 @@
 <?php
 
-namespace DirectoryTree\Imap\MessageData;
+namespace DirectoryTree\Imap;
 
 interface FetchItemInterface
 {

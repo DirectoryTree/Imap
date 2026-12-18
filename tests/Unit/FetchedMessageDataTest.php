@@ -10,7 +10,7 @@ use DirectoryTree\Imap\Connection\Tokens\Atom;
 use DirectoryTree\Imap\Connection\Tokens\Literal;
 use DirectoryTree\Imap\Connection\Tokens\Number;
 use DirectoryTree\Imap\FetchedMessageData;
-use DirectoryTree\Imap\MessageData\FetchItemInterface;
+use DirectoryTree\Imap\FetchItemInterface;
 
 test('custom fetch items use their case-insensitive response key and preserve explicit nulls', function () {
     $item = new class implements FetchItemInterface

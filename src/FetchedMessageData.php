@@ -10,7 +10,6 @@ use DirectoryTree\Imap\Connection\Tokens\EmailAddress;
 use DirectoryTree\Imap\Connection\Tokens\Nil;
 use DirectoryTree\Imap\Connection\Tokens\Token;
 use DirectoryTree\Imap\Exceptions\RuntimeException;
-use DirectoryTree\Imap\MessageData\FetchItemInterface;
 use Illuminate\Contracts\Support\Arrayable;
 use LogicException;
 
