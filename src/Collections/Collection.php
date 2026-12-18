@@ -20,7 +20,9 @@ abstract class Collection implements ArrayAccess, Countable, IteratorAggregate
     /**
      * @param  array<TKey, TValue>  $items
      */
-    public function __construct(protected readonly array $items = []) {}
+    public function __construct(
+        protected readonly array $items = []
+    ) {}
 
     /**
      * Get all items with their original keys.
