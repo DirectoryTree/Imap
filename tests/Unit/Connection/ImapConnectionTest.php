@@ -310,7 +310,7 @@ test('login redacts credentials when the server rejects a literal', function () 
     $stream->assertNotWritten('café-password');
 });
 
-test('a rejected login literal hides command arguments in the stack trace', function () {
+test('a rejected login literal hides command arguments in the stack trace', function (): void {
     $stream = new FakeStream;
     $stream->open();
     $stream->feed([
@@ -324,13 +324,14 @@ test('a rejected login literal hides command arguments in the stack trace', func
     $ignoreArgs = ini_set('zend.exception_ignore_args', '0');
 
     try {
-        expect(fn () => $connection->login('username', 'café-password'))
-            ->toThrow(function (ImapCommandException $exception) {
+        expect(fn (): TaggedResponse => $connection->login('username', 'café-password'))
+            ->toThrow(function (ImapCommandException $exception): void {
                 $arguments = array_column($exception->getTrace(), 'args', 'function');
 
                 expect($arguments['make'][0])->toBeInstanceOf(SensitiveParameterValue::class);
                 expect($arguments['assertContinuationResponse'][0])->toBeInstanceOf(SensitiveParameterValue::class);
                 expect($arguments['send'][1])->toBeInstanceOf(SensitiveParameterValue::class);
+                expect($arguments['execute'][1])->toBeInstanceOf(SensitiveParameterValue::class);
             });
     } finally {
         ini_set('zend.exception_ignore_args', $ignoreArgs);
@@ -664,6 +665,24 @@ test('create folder', function () {
     $stream->assertWritten('TAG1 CREATE "NewFolder"');
 
     expect($responses->count())->toBeGreaterThan(0);
+});
+
+test('commands wait for their exact tag and leave the next reply unread', function (): void {
+    $connection = ImapConnection::fake([
+        '* OK Ready',
+        '* 3 EXISTS',
+        'tag1 OK Another command completed',
+        'TAG1 NO Permission denied',
+        'TAG2 OK NOOP completed',
+    ]);
+    $connection->connect('localhost');
+
+    expect(fn (): TaggedResponse => $connection->delete('Archive'))
+        ->toThrow(ImapCommandException::class, 'TAG1 NO Permission denied');
+
+    expect((string) $connection->noop())->toBe('TAG2 OK NOOP completed');
+
+    $connection->disconnect();
 });
 
 test('delete folder', function () {

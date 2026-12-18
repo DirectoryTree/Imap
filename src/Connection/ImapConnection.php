@@ -235,9 +235,7 @@ class ImapConnection implements ConnectionInterface
      */
     public function login(string $user, #[SensitiveParameter] string $password): TaggedResponse
     {
-        $this->send('LOGIN', CommandArgument::literal([$user, $password]), $tag);
-
-        return $this->assertTaggedResponse($tag);
+        return $this->execute('LOGIN', CommandArgument::literal([$user, $password]));
     }
 
     /**
@@ -250,9 +248,7 @@ class ImapConnection implements ConnectionInterface
         }
 
         try {
-            $this->send('LOGOUT', tag: $tag);
-
-            $this->assertTaggedResponse($tag);
+            $this->execute('LOGOUT');
         } finally {
             $this->disconnect();
         }
@@ -304,9 +300,7 @@ class ImapConnection implements ConnectionInterface
      */
     public function startTls(): void
     {
-        $this->send('STARTTLS', tag: $tag);
-
-        $this->assertTaggedResponse($tag);
+        $this->execute('STARTTLS');
 
         if ($this->stream->setSocketSetCrypto(true, STREAM_CRYPTO_METHOD_TLS_CLIENT) !== true) {
             $this->disconnect();
@@ -324,9 +318,7 @@ class ImapConnection implements ConnectionInterface
             throw new InvalidArgumentException('At least one capability is required.');
         }
 
-        $this->send('ENABLE', array_map([CommandArgument::class, 'atom'], $capabilities), $tag);
-
-        $this->assertTaggedResponse($tag);
+        $this->execute('ENABLE', array_map([CommandArgument::class, 'atom'], $capabilities));
 
         return $this->result->responses()->untagged('ENABLED');
     }
@@ -361,9 +353,7 @@ class ImapConnection implements ConnectionInterface
             ));
         }
 
-        $this->send($command, $tokens, $tag);
-
-        $this->assertTaggedResponse($tag);
+        $this->execute($command, $tokens);
 
         return SelectionResult::fromResponses($this->result->responses());
     }
@@ -377,12 +367,10 @@ class ImapConnection implements ConnectionInterface
             throw new InvalidArgumentException('At least one status item is required.');
         }
 
-        $this->send('STATUS', [
+        $this->execute('STATUS', [
             CommandArgument::literal($folder),
             CommandArgument::list(CommandArgument::atoms($items)),
-        ], $tag);
-
-        $this->assertTaggedResponse($tag);
+        ]);
 
         return $this->result->responses()->untagged('STATUS')->firstOrFail();
     }
@@ -392,9 +380,7 @@ class ImapConnection implements ConnectionInterface
      */
     public function create(string $folder): ResponseCollection
     {
-        $this->send('CREATE', [CommandArgument::literal($folder)], $tag);
-
-        $this->assertTaggedResponse($tag);
+        $this->execute('CREATE', [CommandArgument::literal($folder)]);
 
         return $this->result->responses()->untagged('LIST');
     }
@@ -404,9 +390,7 @@ class ImapConnection implements ConnectionInterface
      */
     public function delete(string $folder): TaggedResponse
     {
-        $this->send('DELETE', [CommandArgument::literal($folder)], tag: $tag);
-
-        return $this->assertTaggedResponse($tag);
+        return $this->execute('DELETE', [CommandArgument::literal($folder)]);
     }
 
     /**
@@ -414,9 +398,7 @@ class ImapConnection implements ConnectionInterface
      */
     public function rename(string $oldPath, string $newPath): TaggedResponse
     {
-        $this->send('RENAME', CommandArgument::literal([$oldPath, $newPath]), tag: $tag);
-
-        return $this->assertTaggedResponse($tag);
+        return $this->execute('RENAME', CommandArgument::literal([$oldPath, $newPath]));
     }
 
     /**
@@ -424,9 +406,7 @@ class ImapConnection implements ConnectionInterface
      */
     public function subscribe(string $folder): TaggedResponse
     {
-        $this->send('SUBSCRIBE', [CommandArgument::literal($folder)], tag: $tag);
-
-        return $this->assertTaggedResponse($tag);
+        return $this->execute('SUBSCRIBE', [CommandArgument::literal($folder)]);
     }
 
     /**
@@ -434,9 +414,7 @@ class ImapConnection implements ConnectionInterface
      */
     public function unsubscribe(string $folder): TaggedResponse
     {
-        $this->send('UNSUBSCRIBE', [CommandArgument::literal($folder)], tag: $tag);
-
-        return $this->assertTaggedResponse($tag);
+        return $this->execute('UNSUBSCRIBE', [CommandArgument::literal($folder)]);
     }
 
     /**
@@ -444,9 +422,7 @@ class ImapConnection implements ConnectionInterface
      */
     public function getQuota(string $root): UntaggedResponse
     {
-        $this->send('GETQUOTA', [CommandArgument::literal($root)], tag: $tag);
-
-        $this->assertTaggedResponse($tag);
+        $this->execute('GETQUOTA', [CommandArgument::literal($root)]);
 
         return $this->result->responses()->untagged('QUOTA')->firstOrFail();
     }
@@ -456,9 +432,7 @@ class ImapConnection implements ConnectionInterface
      */
     public function getQuotaRoot(string $mailbox): ResponseCollection
     {
-        $this->send('GETQUOTAROOT', [CommandArgument::literal($mailbox)], tag: $tag);
-
-        $this->assertTaggedResponse($tag);
+        $this->execute('GETQUOTAROOT', [CommandArgument::literal($mailbox)]);
 
         return $this->result->responses()->untagged('QUOTAROOT', 'QUOTA');
     }
@@ -483,9 +457,7 @@ class ImapConnection implements ConnectionInterface
             $tokens[] = CommandArgument::list(CommandArgument::atoms($return));
         }
 
-        $this->send('LIST', $tokens, $tag);
-
-        $this->assertTaggedResponse($tag);
+        $this->execute('LIST', $tokens);
 
         return $this->result->responses()->untagged();
     }
@@ -509,11 +481,7 @@ class ImapConnection implements ConnectionInterface
 
         $tokens[] = ['{'.strlen($message).'}', $message];
 
-        $this->send('APPEND', $tokens, tag: $tag);
-
-        return AppendResult::fromResponse(
-            $this->assertTaggedResponse($tag)
-        );
+        return AppendResult::fromResponse($this->execute('APPEND', $tokens));
     }
 
     /**
@@ -537,12 +505,10 @@ class ImapConnection implements ConnectionInterface
      */
     protected function copyOrMove(string $command, array|int|string $set, string $folder, ImapIdentifier $identifier): TransferResult
     {
-        $this->send($identifier === ImapIdentifier::Uid ? "UID $command" : $command, [
+        $response = $this->execute($identifier === ImapIdentifier::Uid ? "UID $command" : $command, [
             SequenceSet::format($set),
             CommandArgument::literal($folder),
-        ], $tag);
-
-        $response = $this->assertTaggedResponse($tag);
+        ]);
 
         return new TransferResult($response, $this->result->responses());
     }
@@ -594,11 +560,9 @@ class ImapConnection implements ConnectionInterface
 
         $tokens = $charset === null ? $criteria : ['CHARSET', CommandArgument::charset($charset), ...$criteria];
 
-        $this->send($identifier === ImapIdentifier::Uid ? 'UID SEARCH' : 'SEARCH', $tokens, tag: $tag);
+        $response = $this->execute($identifier === ImapIdentifier::Uid ? 'UID SEARCH' : 'SEARCH', $tokens);
 
-        $this->assertTaggedResponse($tag);
-
-        return SearchResult::fromSearch($this->result->responses(), $tag, $identifier);
+        return SearchResult::fromSearch($this->result->responses(), $response->tag()->value, $identifier);
     }
 
     /**
@@ -610,9 +574,11 @@ class ImapConnection implements ConnectionInterface
             throw new InvalidArgumentException('At least one search criterion is required.');
         }
 
-        $this->send($identifier === ImapIdentifier::Uid ? 'UID SORT' : 'SORT', ["({$sort->toImap()})", CommandArgument::charset($charset), ...$criteria], tag: $tag);
-
-        $this->assertTaggedResponse($tag);
+        $this->execute($identifier === ImapIdentifier::Uid ? 'UID SORT' : 'SORT', [
+            "({$sort->toImap()})",
+            CommandArgument::charset($charset),
+            ...$criteria,
+        ]);
 
         return SearchResult::fromSort($this->result->responses());
     }
@@ -622,9 +588,7 @@ class ImapConnection implements ConnectionInterface
      */
     public function capability(): UntaggedResponse
     {
-        $this->send('CAPABILITY', tag: $tag);
-
-        $this->assertTaggedResponse($tag);
+        $this->execute('CAPABILITY');
 
         return $this->result->responses()->untagged('CAPABILITY')->firstOrFail();
     }
@@ -641,9 +605,7 @@ class ImapConnection implements ConnectionInterface
             $values[] = $value;
         }
 
-        $this->send('ID', $parameters === null ? ['NIL'] : CommandArgument::literalList($values), tag: $tag);
-
-        $this->assertTaggedResponse($tag);
+        $this->execute('ID', $parameters === null ? ['NIL'] : CommandArgument::literalList($values));
 
         return $this->result->responses()->untagged('ID')->firstOrFail();
     }
@@ -653,13 +615,10 @@ class ImapConnection implements ConnectionInterface
      */
     public function expunge(array|int|string|null $uids = null): ExpungeResult
     {
-        $this->send(
+        $this->execute(
             $uids === null ? 'EXPUNGE' : 'UID EXPUNGE',
             $uids === null ? [] : [SequenceSet::format($uids)],
-            $tag,
         );
-
-        $this->assertTaggedResponse($tag);
 
         return ExpungeResult::fromResponses($this->result->responses());
     }
@@ -669,9 +628,7 @@ class ImapConnection implements ConnectionInterface
      */
     public function noop(): TaggedResponse
     {
-        $this->send('NOOP', tag: $tag);
-
-        return $this->assertTaggedResponse($tag);
+        return $this->execute('NOOP');
     }
 
     /**
@@ -770,9 +727,7 @@ class ImapConnection implements ConnectionInterface
             ));
         }
 
-        $this->send(trim($prefix.' FETCH'), $tokens, $tag);
-
-        $this->assertTaggedResponse($tag);
+        $this->execute(trim($prefix.' FETCH'), $tokens);
 
         // Some IMAP servers can send unsolicited untagged responses along with fetch
         // requests. We'll need to filter these out so that we can return only the
@@ -789,6 +744,16 @@ class ImapConnection implements ConnectionInterface
         $vanished = Vanished::collect($responses)->forMessageSet($tokens[0]);
 
         return FetchResult::fromResponses($responses, $fetches, $vanished);
+    }
+
+    /**
+     * Send a command and wait for its successful tagged response.
+     */
+    protected function execute(string $name, #[SensitiveParameter] array $tokens = []): TaggedResponse
+    {
+        $this->send($name, $tokens, $tag);
+
+        return $this->assertTaggedResponse($tag);
     }
 
     /**
