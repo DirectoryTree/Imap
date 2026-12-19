@@ -20,20 +20,6 @@ class ImapStream implements StreamInterface
     protected int $timeout = 60;
 
     /**
-     * Create an in-memory stream ready to read from the beginning of the string.
-     */
-    public static function fromString(string $data): static
-    {
-        $instance = new static;
-        $instance->stream = fopen('php://memory', 'w+b');
-
-        $instance->fwrite($data);
-        rewind($instance->stream);
-
-        return $instance;
-    }
-
-    /**
      * {@inheritDoc}
      */
     public function open(string $transport, string $host, int $port, int $timeout, #[SensitiveParameter] array $options = []): bool

@@ -306,7 +306,7 @@ test('tokenizer throws exception for unterminated quoted string', function () {
     $tokenizer = new ImapTokenizer($stream);
 
     $tokenizer->nextToken();
-})->throws(ImapParserException::class, 'Unterminated quoted string at buffer offset 0. Buffer: ');
+})->throws(ImapParserException::class, 'Unterminated quoted string at buffer offset 27. Buffer: ');
 
 test('tokenizer throws exception for literal with incorrect size', function () {
     $stream = new FakeStream;

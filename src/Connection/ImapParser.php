@@ -9,7 +9,6 @@ use DirectoryTree\Imap\Connection\Responses\Data\ResponseCodeData;
 use DirectoryTree\Imap\Connection\Responses\Response;
 use DirectoryTree\Imap\Connection\Responses\TaggedResponse;
 use DirectoryTree\Imap\Connection\Responses\UntaggedResponse;
-use DirectoryTree\Imap\Connection\Streams\ImapStream;
 use DirectoryTree\Imap\Connection\Tokens\Atom;
 use DirectoryTree\Imap\Connection\Tokens\Crlf;
 use DirectoryTree\Imap\Connection\Tokens\ListClose;
@@ -68,9 +67,10 @@ class ImapParser
         }
 
         if ($type === 'continuation' || $this->isStatus()) {
-            $tokens = [...$tokens, $this->currentToken, ...$this->parseResponseText()];
+            $tokens[] = $this->currentToken;
+            $this->currentToken = null;
 
-            $this->advance();
+            return [...$tokens, ...$this->parseResponseText($type)];
         }
 
         while (! $this->currentToken instanceof Crlf) {
@@ -98,43 +98,81 @@ class ImapParser
      *
      * @see https://www.rfc-editor.org/rfc/rfc9051#section-7.1
      */
-    protected function parseResponseText(): array
+    protected function parseResponseText(string $type): array
     {
-        $line = $this->tokenizer->readLine();
-        $tokens = [];
+        $code = $this->tokenizer->consume(' [') ? $this->parseResponseCode() : null;
+        $text = $this->tokenizer->readText();
 
-        if (preg_match('/^ (\[[^\]]+\])(?= |$)/', $line, $matches)) {
-            $tokens[] = $this->parseResponseCode($matches[1]);
-            $line = substr($line, strlen($matches[0]));
+        if (! $this->tokenizer->consume("\r\n")) {
+            throw new ImapParserException("Unterminated $type response");
         }
 
-        return $line === '' ? $tokens : [...$tokens, ...$this->parseWords(substr($line, 1))];
+        if (! $code) {
+            return $text === '' ? [] : $this->parseWords(substr($text, 1));
+        }
+
+        // An unfinished bracket or a word like "[Folder]name" is ordinary text.
+        if ($code->name() === '' || ($text !== ']' && ! str_starts_with($text, '] '))) {
+            return $this->parseWords('['.implode(' ', $code->tokens()).$text);
+        }
+
+        return $text === ']' ? [$code] : [$code, ...$this->parseWords(substr($text, 2))];
     }
 
     /**
-     * Parse the code in isolation so extension text cannot consume another reply.
+     * Parse known response code arguments and preserve extension text verbatim.
      *
      * @see https://www.rfc-editor.org/rfc/rfc9051#section-9
      */
-    protected function parseResponseCode(string $code): ResponseCodeData
+    protected function parseResponseCode(): ResponseCodeData
     {
-        $tokenizer = new ImapTokenizer(ImapStream::fromString($code));
+        $name = new Atom($this->tokenizer->readText(' ]'));
 
-        try {
-            return (new static($tokenizer))->next();
-        } catch (ImapParserException) {
-            return new ResponseCodeData($this->parseWords(substr($code, 1, -1)));
+        if (! $this->tokenizer->consume(' ')) {
+            return new ResponseCodeData([$name]);
         }
+
+        $arguments = match (strtoupper($name->value)) {
+            'BADCHARSET', 'PERMANENTFLAGS' => [$this->parseResponseCodeList()],
+            'BADURL', 'REFERRAL' => [$this->tokenizer->readUrl()],
+            'CAPABILITY', 'APPENDUID', 'COPYUID', 'MODIFIED', 'HIGHESTMODSEQ',
+            'UIDNEXT', 'UIDVALIDITY', 'UNSEEN' => $this->parseWords($this->tokenizer->readText(']'), numbers: true),
+            default => [new Atom($this->tokenizer->readText(']'))],
+        };
+
+        return new ResponseCodeData([$name, ...$arguments]);
+    }
+
+    /**
+     * Read a flat list of flags or character sets, which may include literals.
+     */
+    protected function parseResponseCodeList(): ListData
+    {
+        if (! $this->tokenizer->consume('(')) {
+            throw new ImapParserException('Expected list in response code');
+        }
+
+        $items = [];
+
+        while (! $this->tokenizer->consume(')')) {
+            $items[] = $this->tokenizer->readAString();
+            $this->tokenizer->consume(' ');
+        }
+
+        return new ListData($items);
     }
 
     /**
      * Preserve the original spacing when the tokens are joined again.
      *
-     * @return list<Atom>
+     * @return list<Atom|Number>
      */
-    protected function parseWords(string $text): array
+    protected function parseWords(string $text, bool $numbers = false): array
     {
-        return array_map(fn (string $word): Atom => new Atom($word), explode(' ', $text));
+        return array_map(
+            fn (string $word): Atom|Number => $numbers && ctype_digit($word) ? new Number($word) : new Atom($word),
+            preg_split('/ (?=[^ ])/', $text)
+        );
     }
 
     /**

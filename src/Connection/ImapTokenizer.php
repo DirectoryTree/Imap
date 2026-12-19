@@ -151,22 +151,83 @@ class ImapTokenizer
     }
 
     /**
-     * Read the remainder of a response as text, leaving the CRLF for nextToken().
+     * Consume the given bytes only if they are next in the stream.
      */
-    public function readLine(): string
+    public function consume(string $value): bool
     {
-        return $this->readUntil("\r\n\0");
+        $length = strlen($value);
+        $this->fillBuffer($length, retry: true);
+
+        if (substr($this->buffer, $this->position, $length) !== $value) {
+            return false;
+        }
+
+        $this->advance($length);
+
+        return true;
+    }
+
+    /**
+     * Read text up to a delimiter or the end of the response.
+     */
+    public function readText(string $delimiters = ''): string
+    {
+        return $this->readUntil($delimiters."\r\n\0", retry: true);
+    }
+
+    /**
+     * Read an atom, quoted string or literal from a response code list.
+     */
+    public function readAString(): Token
+    {
+        $this->fillBuffer(1, retry: true);
+
+        if ($this->peek() === '"') {
+            return $this->readQuotedString(retry: true);
+        }
+
+        if ($this->peek() === '{') {
+            return $this->readLiteral(retry: true);
+        }
+
+        $value = $this->readText(' )');
+
+        if ($value === '') {
+            throw new ImapParserException('Expected a string in response code');
+        }
+
+        return new Atom($value);
+    }
+
+    /**
+     * A URL may contain a bracketed IPv6 address before the code's closing bracket.
+     */
+    public function readUrl(): Token
+    {
+        $this->fillBuffer(1, retry: true);
+
+        if ($this->peek() === '"') {
+            return $this->readQuotedString(retry: true);
+        }
+
+        $url = $this->readText(']');
+
+        if (str_contains($url, '[') && $this->consume(']')) {
+            $url .= ']'.$this->readText(']');
+        }
+
+        return new Atom($url);
     }
 
     /**
      * Read up to the first delimiter, even when the value spans several buffers.
      */
-    protected function readUntil(string $delimiters): string
+    protected function readUntil(string $delimiters, bool $retry = false): string
     {
         $value = '';
 
         while (true) {
-            $this->fillBuffer(1);
+            $this->fillBuffer(1, $retry);
 
             $length = strcspn($this->buffer, $delimiters, $this->position);
 
@@ -203,7 +264,7 @@ class ImapTokenizer
      *
      * Quoted strings are enclosed in double quotes and may contain escaped characters.
      */
-    protected function readQuotedString(): QuotedString
+    protected function readQuotedString(bool $retry = false): QuotedString
     {
         // Skip the opening quote.
         $this->advance();
@@ -211,22 +272,16 @@ class ImapTokenizer
         $value = '';
 
         while (true) {
-            $this->fillBuffer(1);
-
-            // Consume ordinary characters up to the next delimiter.
-            $length = strcspn($this->buffer, '"\\', $this->position);
-
-            if ($length > 0) {
-                $value .= substr($this->buffer, $this->position, $length);
-
-                $this->advance($length);
-
-                continue;
-            }
-
+            $value .= $this->readUntil("\"\\\r\n", $retry);
             $char = $this->peek();
 
-            if ($char === null) {
+            if ($char === '"') {
+                $this->advance();
+
+                return new QuotedString($value);
+            }
+
+            if ($char !== '\\') {
                 throw new ImapParserException(sprintf(
                     'Unterminated quoted string at buffer offset %d. Buffer: "%s"',
                     $this->position,
@@ -234,30 +289,18 @@ class ImapTokenizer
                 ));
             }
 
-            if ($char === '\\') {
-                $this->advance(); // Skip the backslash.
+            $this->advance(); // Skip the backslash.
+            $this->fillBuffer(1, $retry);
 
-                $this->fillBuffer(1);
+            $escaped = $this->peek();
 
-                $escapedChar = $this->peek();
-
-                if ($escapedChar === null) {
-                    throw new ImapParserException('Unterminated escape sequence in quoted string');
-                }
-
-                $value .= $escapedChar;
-
-                $this->advance();
-
-                continue;
+            if ($escaped === null || $escaped === "\r" || $escaped === "\n") {
+                throw new ImapParserException('Unterminated escape sequence in quoted string');
             }
 
-            $this->advance(); // Skip the closing quote.
-
-            break;
+            $value .= $escaped;
+            $this->advance();
         }
-
-        return new QuotedString($value);
     }
 
     /**
@@ -265,47 +308,26 @@ class ImapTokenizer
      *
      * Literal blocks in IMAP have the form {<length>}\r\n<data>.
      */
-    protected function readLiteral(): Literal
+    protected function readLiteral(bool $retry = false): Literal
     {
         // Skip the opening '{'.
         $this->advance();
 
-        // This will contain the size of the literal block in a sequence of digits.
-        // {<size>}\r\n<data>
-        $numStr = '';
+        $numStr = $this->readUntil("}\r\n", $retry);
 
-        while (true) {
-            $this->fillBuffer(1);
-
-            $char = $this->peek();
-
-            if ($char === null) {
-                throw new ImapParserException('Unterminated literal specifier');
-            }
-
-            if ($char === '}') {
-                $this->advance(); // Skip the '}'.
-
-                break;
-            }
-
-            $numStr .= $char;
-
-            $this->advance();
+        if ($this->peek() !== '}') {
+            throw new ImapParserException('Unterminated literal specifier');
         }
 
-        // Expect carriage return after the literal specifier.
-        $this->fillBuffer(2);
+        if (! preg_match('/^\d+\+?$/D', $numStr)) {
+            throw new ImapParserException('Invalid literal length');
+        }
 
-        // Get the carriage return.
-        $crlf = substr($this->buffer, $this->position, 2);
+        $this->advance();
 
-        if ($crlf !== "\r\n") {
+        if (! $this->consume("\r\n")) {
             throw new ImapParserException('Expected CRLF after literal specifier');
         }
-
-        // Skip the CRLF.
-        $this->advance(2);
 
         $length = (int) $numStr;
 
@@ -434,7 +456,7 @@ class ImapTokenizer
     /**
      * Fills the buffer with at least the given length in characters from the stream.
      */
-    protected function fillBuffer(int $length): void
+    protected function fillBuffer(int $length, bool $retry = false): void
     {
         if (isset($this->buffer[$this->position + $length - 1])) {
             return;
@@ -443,6 +465,10 @@ class ImapTokenizer
         // Read until the requested number of bytes is available.
         while ((strlen($this->buffer) - $this->position) < $length) {
             $data = $this->stream->fgets();
+
+            if ($retry && $data === '') {
+                $data = $this->stream->fgets();
+            }
 
             // If the stream did not return any data, we will stop
             // filling the buffer until another read is attempted.

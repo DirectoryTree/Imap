@@ -97,21 +97,116 @@ test('only the leading response code is structured when status text is fragmente
         ->and($stream->meta()['timed_out'])->toBeFalse();
 })->with(['A1 OK', '* oK', '+']);
 
-test('an extension code can contain punctuation without reading past its closing bracket', function () {
+test('response codes can contain literals and quoted closing brackets', function (string $charset, string $value, string $type) {
+    $stream = new FakeStream;
+    $stream->open();
+    $line = "A1 NO [BADCHARSET ($charset)] Unsupported (charset";
+    $stream->feedRaw(str_split($line."\r\n"))->timeoutWhenEmpty();
+
+    $parser = new ImapParser(new ImapTokenizer($stream));
+    $response = $parser->next();
+
+    expect($response->code()->values())->toBe(['BADCHARSET', [$value]])
+        ->and($response->code()->tokenAt(1)->first())->toBeInstanceOf($type)
+        ->and((string) $response)->toBe($line)
+        ->and($stream->meta()['timed_out'])->toBeFalse();
+
+    $stream->feed('* 2 FETCH (UID 42)');
+
+    expect($parser->next()->toArray())->toBe(['*', '2', 'FETCH', ['UID', '42']]);
+})->with([
+    ["{5}\r\nUTF-8", 'UTF-8', Literal::class],
+    ["{5}\r\nUTF]8", 'UTF]8', Literal::class],
+    ['"UTF]8"', 'UTF]8', QuotedString::class],
+    ['"UTF] 8"', 'UTF] 8', QuotedString::class],
+]);
+
+test('brackets around an IPv6 address are part of the response code URL', function (string $name, string $url) {
+    $stream = new FakeStream;
+    $stream->open();
+    $line = "A1 NO [$name $url] Try again";
+    $stream->feedRaw(str_split($line."\r\n"));
+
+    $response = (new ImapParser(new ImapTokenizer($stream)))->next();
+
+    expect($response->code()->values())->toBe([$name, 'imap://[2001:db8::1]/INBOX'])
+        ->and((string) $response)->toBe($line);
+})->with([
+    ['BADURL', '"imap://[2001:db8::1]/INBOX"'],
+    ['REFERRAL', 'imap://[2001:db8::1]/INBOX'],
+]);
+
+test('an extension code preserves its arguments as text', function (string $text) {
     $stream = new FakeStream;
     $stream->open();
     $stream->feed([
-        'A1 NO [X-INFO Missing (folder] Try again',
+        "A1 NO [X-INFO $text] Try again",
         'A2 OK [UIDNEXT 42] Predicted next UID',
     ]);
 
     $parser = new ImapParser(new ImapTokenizer($stream));
     $response = $parser->next();
 
-    expect($response->code()->name())->toBe('X-INFO')
-        ->and((string) $response)->toBe('A1 NO [X-INFO Missing (folder] Try again')
+    expect($response->code()->values())->toBe(['X-INFO', $text])
+        ->and((string) $response)->toBe("A1 NO [X-INFO $text] Try again")
         ->and($parser->next()->toArray())->toBe(['A2', 'OK', ['UIDNEXT', '42'], 'Predicted', 'next', 'UID']);
+})->with([
+    'Missing (folder',
+    'Missing) folder',
+    'a<b>c',
+    'a  "quoted"  message',
+    '{5}',
+]);
+
+test('a run of spaces in status text does not create a token for each space', function () {
+    $stream = new FakeStream;
+    $stream->open();
+    $line = 'A1 OK Message'.str_repeat(' ', 65536).'received ';
+    $stream->feed($line);
+
+    $response = (new ImapParser(new ImapTokenizer($stream)))->next();
+
+    expect($response->tokens())->toHaveCount(4)
+        ->and((string) $response)->toBe($line);
 });
+
+test('temporary empty reads do not interrupt a response code or its text', function (array $chunks, string $line) {
+    $stream = new FakeStream;
+    $stream->open();
+    $stream->feedRaw($chunks)->feed('* 2 FETCH (UID 42)');
+
+    $parser = new ImapParser(new ImapTokenizer($stream));
+
+    expect((string) $parser->next())->toBe($line)
+        ->and($parser->next()->toArray())->toBe(['*', '2', 'FETCH', ['UID', '42']]);
+})->with([
+    [['A1 OK completed ', '', "(offline\r\n"], 'A1 OK completed (offline'],
+    [
+        ['A1 NO ', '', '[BADCHARSET ({5', '', "}\r\nUTF-8)] Unsupported\r", '', "\n"],
+        "A1 NO [BADCHARSET ({5}\r\nUTF-8)] Unsupported",
+    ],
+    [
+        ['A1 NO [BADURL "imap://[', '', '::1]"] Try again'."\r\n"],
+        'A1 NO [BADURL "imap://[::1]"] Try again',
+    ],
+]);
+
+test('malformed response code arguments cannot consume the next reply', function (string $line) {
+    $stream = new FakeStream;
+    $stream->open();
+    $stream->feed([$line, '* 2 FETCH (UID 42)']);
+
+    $parser = new ImapParser(new ImapTokenizer($stream));
+
+    expect(fn () => $parser->next())->toThrow(ImapParserException::class)
+        ->and($stream->fgets())->toBe("* 2 FETCH (UID 42)\r\n");
+})->with([
+    'A1 NO [BADCHARSET ("unfinished)] Invalid',
+    'A1 NO [BADCHARSET ({5)] Invalid',
+    'A1 NO [BADCHARSET ({5x}',
+    'A1 NO [BADCHARSET (UTF-8] Invalid',
+    'A1 NO [BADURL "imap://unfinished] Invalid',
+]);
 
 test('parses a list response', function () {
     $stream = new FakeStream;
