@@ -9,6 +9,7 @@ use DirectoryTree\Imap\Connection\Responses\Data\ResponseCodeData;
 use DirectoryTree\Imap\Connection\Responses\Response;
 use DirectoryTree\Imap\Connection\Responses\TaggedResponse;
 use DirectoryTree\Imap\Connection\Responses\UntaggedResponse;
+use DirectoryTree\Imap\Connection\Streams\ImapStream;
 use DirectoryTree\Imap\Connection\Tokens\Atom;
 use DirectoryTree\Imap\Connection\Tokens\Crlf;
 use DirectoryTree\Imap\Connection\Tokens\ListClose;
@@ -117,8 +118,10 @@ class ImapParser
      */
     protected function parseResponseCode(string $code): ResponseCodeData
     {
+        $tokenizer = new ImapTokenizer(ImapStream::fromString($code));
+
         try {
-            return (new static(new ImapTokenizer($code)))->next();
+            return (new static($tokenizer))->next();
         } catch (ImapParserException) {
             return new ResponseCodeData($this->parseWords(substr($code, 1, -1)));
         }

@@ -38,26 +38,16 @@ class ImapTokenizer
     protected int $position = 0;
 
     /**
-     * The stream to read from when the buffer is exhausted.
-     */
-    protected ?StreamInterface $stream = null;
-
-    /**
-     * The buffer of characters to tokenize.
+     * The buffer of characters read from the stream.
      */
     protected string $buffer = '';
 
     /**
-     * Tokenize a stream or a fixed string.
+     * Constructor.
      */
-    public function __construct(StreamInterface|string $stream)
-    {
-        if (is_string($stream)) {
-            $this->buffer = $stream;
-        } else {
-            $this->stream = $stream;
-        }
-    }
+    public function __construct(
+        protected StreamInterface $stream
+    ) {}
 
     /**
      * Returns the next token from the stream.
@@ -339,7 +329,7 @@ class ImapTokenizer
             $remaining = $length - $consumed;
 
             // Read the missing bytes from the stream.
-            $data = $this->stream?->read($remaining) ?? false;
+            $data = $this->stream->read($remaining);
 
             if ($data === false || strlen($data) !== $remaining) {
                 throw new ImapStreamException('Unexpected end of stream while trying to fill the buffer');
@@ -452,7 +442,7 @@ class ImapTokenizer
 
         // Read until the requested number of bytes is available.
         while ((strlen($this->buffer) - $this->position) < $length) {
-            $data = $this->stream?->fgets() ?? false;
+            $data = $this->stream->fgets();
 
             // If the stream did not return any data, we will stop
             // filling the buffer until another read is attempted.
