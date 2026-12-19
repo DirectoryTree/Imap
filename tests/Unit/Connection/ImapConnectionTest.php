@@ -271,7 +271,7 @@ test('login success', function () {
     ]);
 
     $connection = new ImapConnection($stream);
-    $connection->connect('imap.example.com');
+    $connection->connect('imap.example.com', options: ['encryption' => 'tls']);
 
     $connection->login('foo', 'bar');
 
@@ -288,7 +288,7 @@ test('login failure', function () {
     ]);
 
     $connection = new ImapConnection($stream);
-    $connection->connect('imap.example.com');
+    $connection->connect('imap.example.com', options: ['encryption' => 'tls']);
 
     $connection->login('foo', 'bar');
 })->throws(ImapCommandException::class, 'IMAP command "TAG1 LOGIN [redacted] [redacted]" failed. Response: "TAG1 BAD Authentication failed"');
@@ -302,7 +302,7 @@ test('login redacts credentials when the server rejects a literal', function () 
     ]);
 
     $connection = new ImapConnection($stream);
-    $connection->connect('imap.example.com');
+    $connection->connect('imap.example.com', options: ['encryption' => 'tls']);
 
     expect(fn () => $connection->login('username', 'café-password'))
         ->toThrow(ImapCommandException::class, "TAG1 LOGIN [redacted] {14}\r\n[redacted]");
@@ -319,7 +319,7 @@ test('a rejected login literal hides command arguments in the stack trace', func
     ]);
 
     $connection = new ImapConnection($stream);
-    $connection->connect('imap.example.com');
+    $connection->connect('imap.example.com', options: ['encryption' => 'tls']);
 
     $ignoreArgs = ini_set('zend.exception_ignore_args', '0');
 
@@ -459,7 +459,7 @@ test('failed authentication does not expose credentials in the stack trace', fun
     ]);
 
     $connection = new ImapConnection($stream);
-    $connection->connect('imap.example.com');
+    $connection->connect('imap.example.com', options: ['encryption' => 'tls']);
 
     try {
         if ($method === 'login') {
@@ -1058,7 +1058,7 @@ test('a UID search can retrieve the original message bytes with peek', function 
         'TAG5 OK LOGOUT completed',
     ]);
 
-    $connection->connect('imap.example.com');
+    $connection->connect('imap.example.com', options: ['encryption' => 'tls']);
     $connection->login('user', 'password');
     $connection->select('INBOX');
 
@@ -1568,7 +1568,7 @@ test('fetch intersects huge vanished ranges before expanding uids', function (st
 
 test('login literal rejection does not expose credentials in exceptions', function (string $username, string $password, array $responses) {
     $connection = ImapConnection::fake(['* OK Welcome', ...$responses]);
-    $connection->connect('localhost');
+    $connection->connect('localhost', options: ['encryption' => 'tls']);
 
     try {
         $connection->login($username, $password);

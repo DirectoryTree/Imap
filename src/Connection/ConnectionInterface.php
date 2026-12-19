@@ -67,7 +67,7 @@ interface ConnectionInterface
     /**
      * Send a "LOGIN" command.
      *
-     * Login to a new session.
+     * Requires an established TLS connection.
      *
      * @see https://datatracker.ietf.org/doc/html/rfc9051#name-login-command
      */
@@ -138,8 +138,9 @@ interface ConnectionInterface
     /**
      * Send a "CAPABILITY" command.
      *
-     * Get the mailbox's available capabilities.
+     * Refresh the server's advertised capabilities and return its raw response.
      *
+     * @see ImapConnection::capabilities()
      * @see https://datatracker.ietf.org/doc/html/rfc9051#name-capability-command
      */
     public function capability(): UntaggedResponse;

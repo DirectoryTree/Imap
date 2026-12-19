@@ -4,6 +4,7 @@ namespace DirectoryTree\Imap\Connection;
 
 use DateTimeInterface;
 use DirectoryTree\Imap\AppendResult;
+use DirectoryTree\Imap\Capabilities;
 use DirectoryTree\Imap\Collections\ResponseCollection;
 use DirectoryTree\Imap\Connection\Loggers\LoggerInterface;
 use DirectoryTree\Imap\Connection\Responses\ContinuationResponse;
@@ -48,6 +49,11 @@ class ImapConnection implements ConnectionInterface
      * Sequence number used to generate unique command tags.
      */
     protected int $sequence = 0;
+
+    /**
+     * The capabilities advertised for the current connection, if known.
+     */
+    protected ?Capabilities $capabilities = null;
 
     /**
      * The result instance.
@@ -107,6 +113,8 @@ class ImapConnection implements ConnectionInterface
      */
     public function connect(string $host, ?int $port = null, #[SensitiveParameter] array $options = []): void
     {
+        $this->capabilities = null;
+
         $transport = strtolower($options['encryption'] ?? '') ?: 'tcp';
 
         if (in_array($transport, ['ssl', 'tls'])) {
@@ -127,11 +135,13 @@ class ImapConnection implements ConnectionInterface
             $this->getSocketOptions($transport, $options),
         );
 
-        $this->assertNextResponse(
+        $greeting = $this->assertNextResponse(
             fn (Response $response) => $response instanceof UntaggedResponse,
             fn (UntaggedResponse $response) => $response->isOk(),
             fn () => new ImapConnectionFailedException("Connection to $host:$port failed"),
         );
+
+        $this->capabilities = Capabilities::fromResponse($greeting);
 
         if ($transport === 'starttls') {
             $this->startTls();
@@ -217,6 +227,7 @@ class ImapConnection implements ConnectionInterface
     {
         $this->idle?->invalidate();
         $this->idle = null;
+        $this->capabilities = null;
 
         $this->stream->close();
     }
@@ -234,7 +245,11 @@ class ImapConnection implements ConnectionInterface
      */
     public function login(string $user, #[SensitiveParameter] string $password): TaggedResponse
     {
-        return $this->execute('LOGIN', CommandArgument::literal([$user, $password]));
+        $response = $this->execute('LOGIN', CommandArgument::literal([$user, $password]));
+
+        $this->capabilities = Capabilities::fromResponse($response);
+
+        return $response;
     }
 
     /**
@@ -258,7 +273,7 @@ class ImapConnection implements ConnectionInterface
      */
     public function authenticate(string $mechanism, #[SensitiveParameter] ?string $initial = null): Generator
     {
-        if ($mechanism === ImapAuthMechanism::External->value && empty($this->stream->meta()['crypto']['protocol'])) {
+        if ($mechanism === ImapAuthMechanism::External->value && ! $this->encrypted()) {
             throw new LogicException('EXTERNAL authentication requires a TLS connection.');
         }
 
@@ -275,9 +290,11 @@ class ImapConnection implements ConnectionInterface
             || ($response instanceof TaggedResponse && $response->tag()->is($tag))
         ))) {
             if ($response instanceof TaggedResponse) {
-                if ($response->failed()) {
+                if (! $response->successful()) {
                     throw ImapCommandException::make($this->result->command(), $response);
                 }
+
+                $this->capabilities = Capabilities::fromResponse($response);
 
                 return $response;
             }
@@ -591,7 +608,23 @@ class ImapConnection implements ConnectionInterface
     {
         $this->execute('CAPABILITY');
 
-        return $this->result->responses()->untagged('CAPABILITY')->firstOrFail();
+        $response = $this->result->responses()->untagged('CAPABILITY')->firstOrFail();
+
+        $this->capabilities = Capabilities::fromResponse($response);
+
+        return $response;
+    }
+
+    /**
+     * Get the advertised capabilities, requesting them only when unknown.
+     */
+    public function capabilities(): Capabilities
+    {
+        if (is_null($this->capabilities)) {
+            $this->capability();
+        }
+
+        return $this->capabilities;
     }
 
     /**
@@ -651,6 +684,23 @@ class ImapConnection implements ConnectionInterface
     {
         if ($this->idle?->active()) {
             throw new LogicException('Finish the active IDLE session before sending another command.');
+        }
+
+        $verb = strtoupper(explode(' ', ltrim($name), 2)[0]);
+
+        if ($verb === 'LOGIN') {
+            if (strcasecmp($name, 'LOGIN') !== 0) {
+                throw new InvalidArgumentException('Pass LOGIN credentials as separate command arguments.');
+            }
+
+            if (! $this->encrypted()) {
+                throw new LogicException('LOGIN requires a TLS connection.');
+            }
+        }
+
+        // Raw commands can also change which capabilities the server advertises.
+        if (in_array($verb, ['STARTTLS', 'LOGIN', 'AUTHENTICATE', 'CAPABILITY'], true)) {
+            $this->capabilities = null;
         }
 
         if (! $tag) {
@@ -747,6 +797,14 @@ class ImapConnection implements ConnectionInterface
         }
 
         return $expanded;
+    }
+
+    /**
+     * Determine if the stream is encrypted.
+     */
+    protected function encrypted(): bool
+    {
+        return ! empty($this->stream->meta()['crypto']['protocol']);
     }
 
     /**
