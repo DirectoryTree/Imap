@@ -541,3 +541,26 @@ test('preserves flag keywords without changing subsequent fetch fields', functio
     ]);
     expect($message->get('BODY[TEXT]<0>'))->toBe('text');
 });
+
+test('parses extended LIST data for mailboxes named like flag fields', function (string $name) {
+    $stream = new FakeStream;
+    $stream->open();
+    $stream->feed('* LIST () "/" '.$name.' ("CHILDINFO" ("SUBSCRIBED"))');
+
+    $response = (new ImapParser(new ImapTokenizer($stream)))->next();
+
+    expect($response->tokenAt(4)->value)->toBe($name);
+    expect($response->tokenAt(5)->tokenAt(1))->toBeInstanceOf(ListData::class);
+})->with(['FLAGS', 'PERMANENTFLAGS']);
+
+test('preserves keywords in mailbox flags and permanent flags', function () {
+    $stream = new FakeStream;
+    $stream->open();
+    $stream->feed('* FLAGS (work>done)');
+    $stream->feed('* OK [PERMANENTFLAGS (work[done)] Flags allowed');
+
+    $parser = new ImapParser(new ImapTokenizer($stream));
+
+    expect($parser->next()->tokenAt(2)->first()->value)->toBe('work>done');
+    expect($parser->next()->tokenAt(2)->tokenAt(1)->first()->value)->toBe('work[done');
+});

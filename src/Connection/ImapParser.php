@@ -63,7 +63,21 @@ class ImapParser
         $tokens = [];
 
         while (! $this->currentToken instanceof Crlf) {
-            $tokens[] = $this->parseElement(end($tokens) ?: null) ?? throw new ImapParserException("Unterminated $type response");
+            if ($type === 'untagged' && $this->currentToken instanceof ListOpen) {
+                if (count($tokens) === 2 && strcasecmp((string) $tokens[1], 'FLAGS') === 0) {
+                    $tokens[] = $this->parseFlagList();
+
+                    continue;
+                }
+
+                if (count($tokens) === 3 && $tokens[1] instanceof Number && strcasecmp((string) $tokens[2], 'FETCH') === 0) {
+                    $tokens[] = $this->parseList(fetch: true);
+
+                    continue;
+                }
+            }
+
+            $tokens[] = $this->parseElement() ?? throw new ImapParserException("Unterminated $type response");
         }
 
         $this->currentToken = null;
@@ -94,7 +108,10 @@ class ImapParser
                 continue;
             }
 
-            $elements[] = $this->parseElement(end($elements) ?: null);
+            $elements[] = count($elements) === 1 && $this->currentToken instanceof ListOpen
+                && strcasecmp((string) $elements[0], 'PERMANENTFLAGS') === 0
+                ? $this->parseFlagList()
+                : $this->parseElement();
         }
 
         if ($this->currentToken === null) {
@@ -112,7 +129,7 @@ class ImapParser
      *
      * Lists are handled recursively, as a list may contain nested lists.
      */
-    protected function parseList(): ListData
+    protected function parseList(bool $fetch = false): ListData
     {
         // Consume the opening '(' token.
         $this->advance();
@@ -131,7 +148,11 @@ class ImapParser
                 continue;
             }
 
-            $elements[] = $this->parseElement(end($elements) ?: null);
+            $previous = end($elements);
+            $elements[] = $fetch && $this->currentToken instanceof ListOpen
+                && $previous instanceof Atom && strcasecmp($previous->value, 'FLAGS') === 0
+                ? $this->parseFlagList()
+                : $this->parseElement();
         }
 
         // If we reached the end without finding a closing ')', throw an exception.
@@ -168,7 +189,7 @@ class ImapParser
     /**
      * Parses a single element, which might be a list or a simple token.
      */
-    protected function parseElement(Data|Token|null $previous = null): Data|Token|null
+    protected function parseElement(): Data|Token|null
     {
         // If there is no current token, return null.
         if ($this->currentToken === null) {
@@ -177,10 +198,6 @@ class ImapParser
 
         // If the token indicates the start of a list, parse it as a list.
         if ($this->currentToken instanceof ListOpen) {
-            if ($previous instanceof Atom && in_array(strtoupper($previous->value), ['FLAGS', 'PERMANENTFLAGS'], true)) {
-                return $this->parseFlagList();
-            }
-
             return $this->parseList();
         }
 
