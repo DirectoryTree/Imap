@@ -60,10 +60,19 @@ test('a failed authentication write does not expose or retain the credentials', 
 
     $authentication = new Authentication($connection, new Plain('user', 'secret'));
 
-    expect(fn () => $authentication->authenticate(initial: true))->toThrow(function (ImapStreamException $e) {
-        expect($e->getPrevious())->toBeNull();
-        expect($e->getMessage())->not->toContain(base64_encode("\0user\0secret"));
-    });
+    $ignoreArgs = ini_set('zend.exception_ignore_args', '0');
+
+    try {
+        expect(fn () => $authentication->authenticate(initial: true))->toThrow(function (ImapStreamException $e) {
+            $arguments = array_column($e->getTrace(), 'args');
+
+            expect($e->getPrevious())->toBeNull();
+            expect($e->getMessage())->not->toContain(base64_encode("\0user\0secret"));
+            expect(var_export($arguments, true))->not->toContain(base64_encode("\0user\0secret"));
+        });
+    } finally {
+        ini_set('zend.exception_ignore_args', $ignoreArgs);
+    }
 
     expect($connection->connected())->toBeFalse();
     expect(var_export($connection, true))->not->toContain(base64_encode("\0user\0secret"));

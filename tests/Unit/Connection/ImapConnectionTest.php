@@ -62,6 +62,15 @@ test('send validates all tokens before writing a literal command', function () {
     $stream->assertNotWritten('TAG1');
 });
 
+test('send does not retain invalid login literals', function () {
+    $connection = ImapConnection::fake();
+
+    expect(fn () => $connection->send('LOGIN', [['secret-password', 'unused']]))
+        ->toThrow(InvalidArgumentException::class);
+
+    expect(var_export($connection, true))->not->toContain('secret-password');
+});
+
 test('store accepts system flags and custom keywords', function () {
     $stream = new FakeStream;
     $stream->open();
@@ -332,6 +341,7 @@ test('a rejected login literal hides command arguments in the stack trace', func
                 expect($arguments['assertContinuationResponse'][0])->toBeInstanceOf(SensitiveParameterValue::class);
                 expect($arguments['send'][1])->toBeInstanceOf(SensitiveParameterValue::class);
                 expect($arguments['execute'][1])->toBeInstanceOf(SensitiveParameterValue::class);
+                expect($arguments['login'][0])->toBeInstanceOf(SensitiveParameterValue::class);
             });
     } finally {
         ini_set('zend.exception_ignore_args', $ignoreArgs);

@@ -71,7 +71,7 @@ interface ConnectionInterface
      *
      * @see https://datatracker.ietf.org/doc/html/rfc9051#name-login-command
      */
-    public function login(string $user, #[SensitiveParameter] string $password): TaggedResponse;
+    public function login(#[SensitiveParameter] string $user, #[SensitiveParameter] string $password): TaggedResponse;
 
     /**
      * Send a "LOGOUT" command.
