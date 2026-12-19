@@ -258,8 +258,13 @@ class ImapConnection implements ConnectionInterface
      */
     public function authenticate(string $mechanism, #[SensitiveParameter] ?string $initial = null): Generator
     {
-        if ($mechanism === ImapAuthMechanism::External->value && empty($this->stream->meta()['crypto']['protocol'])) {
-            throw new LogicException('EXTERNAL authentication requires a TLS connection.');
+        $requiresTls = in_array($mechanism, [
+            ImapAuthMechanism::External->value,
+            ImapAuthMechanism::Plain->value,
+        ], true);
+
+        if ($requiresTls && empty($this->stream->meta()['crypto']['protocol'])) {
+            throw new LogicException("$mechanism authentication requires a TLS connection.");
         }
 
         $tokens = [CommandArgument::mechanism($mechanism)];

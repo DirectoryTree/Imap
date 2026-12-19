@@ -2,12 +2,93 @@
 
 use DirectoryTree\Imap\Authentication;
 use DirectoryTree\Imap\Authentication\External;
+use DirectoryTree\Imap\Authentication\Plain;
 use DirectoryTree\Imap\Authentication\XOAuth2;
 use DirectoryTree\Imap\AuthenticatorInterface;
 use DirectoryTree\Imap\Connection\ImapConnection;
 use DirectoryTree\Imap\Connection\Loggers\FakeLogger;
 use DirectoryTree\Imap\Connection\Streams\FakeStream;
 use DirectoryTree\Imap\Exceptions\ImapCommandException;
+
+test('plain authentication sends credentials after the continuation', function () {
+    $stream = new FakeStream;
+    $stream->feed(['* OK Ready', '+', 'TAG1 OK Authenticated']);
+
+    $logger = new FakeLogger;
+    $connection = new ImapConnection($stream, $logger);
+    $connection->connect('imap.example.com', options: ['encryption' => 'tls']);
+
+    $response = (new Authentication($connection, new Plain('user', 'secret')))->authenticate();
+
+    expect($response->successful())->toBeTrue();
+    $stream->assertWritten("TAG1 AUTHENTICATE PLAIN\r\n");
+    $stream->assertWritten(base64_encode("\0user\0secret")."\r\n");
+    $logger->assertSent('[redacted]', 2);
+});
+
+test('plain authentication supports an initial response and an authorization identity after STARTTLS', function () {
+    $stream = new FakeStream;
+    $stream->feed(['* OK Ready', 'TAG1 OK Begin TLS', 'TAG2 OK Authenticated']);
+
+    $logger = new FakeLogger;
+    $connection = new ImapConnection($stream, $logger);
+    $connection->connect('imap.example.com', options: ['encryption' => 'starttls']);
+
+    $authenticator = new Plain('admin', 'sëcret', authorizationId: 'user@example.com');
+    $response = (new Authentication($connection, $authenticator))->authenticate(initial: true);
+
+    $credentials = base64_encode("user@example.com\0admin\0sëcret");
+
+    expect($response->successful())->toBeTrue();
+    $stream->assertWritten("TAG2 AUTHENTICATE PLAIN $credentials\r\n");
+    $logger->assertSent('[redacted]');
+});
+
+test('plain authentication requires TLS before sending a command', function (bool $initial) {
+    $stream = new FakeStream;
+    $stream->feed('* OK Ready');
+
+    $connection = new ImapConnection($stream);
+    $connection->connect('imap.example.com');
+
+    $authentication = new Authentication($connection, new Plain('user', 'secret'));
+
+    expect(fn () => $authentication->authenticate(initial: $initial))
+        ->toThrow(LogicException::class, 'PLAIN authentication requires a TLS connection.');
+
+    $stream->assertNotWritten('AUTHENTICATE');
+})->with([false, true]);
+
+test('plain authentication rejects invalid credentials', function (string $user, string $password, string $authorizationId) {
+    expect(fn () => new Plain($user, $password, $authorizationId))->toThrow(InvalidArgumentException::class);
+})->with([
+    ['', 'secret', ''],
+    ['user', '', ''],
+    ["us\0er", 'secret', ''],
+    ['user', "sec\0ret", ''],
+    ['user', 'secret', "oth\0er"],
+    ['user', "\xff", ''],
+]);
+
+test('plain authentication cancels an unexpected challenge without resending credentials', function () {
+    $stream = new FakeStream;
+    $stream->feed(['* OK Ready', '+', 'TAG1 BAD Cancelled', 'TAG2 OK NOOP completed']);
+
+    $connection = new ImapConnection($stream);
+    $connection->connect('imap.example.com', options: ['encryption' => 'tls']);
+
+    $authentication = new Authentication($connection, new Plain('user', 'secret'));
+
+    expect(fn () => $authentication->authenticate(initial: true))->toThrow(function (ImapCommandException $e) {
+        expect($e->command()->tokens())->toBe(['[redacted]', '[redacted]']);
+        expect($e->getMessage())->not->toContain('secret', base64_encode("\0user\0secret"));
+    });
+
+    $stream->assertWritten("TAG1 AUTHENTICATE PLAIN ".base64_encode("\0user\0secret")."\r\n");
+    $stream->assertWritten("*\r\n");
+    $stream->assertNotWritten(base64_encode("\0user\0secret"));
+    expect($connection->noop()->successful())->toBeTrue();
+});
 
 test('oauth authentication optionally includes an initial response and redacts credentials', function (bool $initialResponse) {
     $stream = new FakeStream;
