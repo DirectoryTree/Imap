@@ -30,7 +30,8 @@ composer require directorytree/imap
 Let's fetch the headers of up to ten unread messages from your inbox without marking them as read.
 
 Set the `IMAP_HOST`, `IMAP_USERNAME` and `IMAP_PASSWORD` environment variables for your account.
-This example connects over TLS on port 993 and uses password authentication.
+The `login()` method requires TLS. This example uses implicit TLS on port 993.
+To upgrade a plaintext connection before logging in, use `'encryption' => 'starttls'` on port 143.
 
 ```php
 use DirectoryTree\Imap\Connection\ImapConnection;
@@ -62,3 +63,13 @@ Both `search()` and `fetch()` use message UIDs by default. The `PEEK` in `BODY.P
 tells the server to leave the message's read status unchanged.
 
 For fluent queries, MIME parsing and attachment handling, see [ImapEngine](https://imapengine.com).
+
+## Server capabilities
+
+Use `$connection->capabilities()->supports('IDLE')` to check which features the server supports.
+`ImapConnection` remembers the capabilities advertised in the greeting and discards them on STARTTLS.
+After `login()` or `authenticate()`, it uses the new list from the successful response if available.
+Otherwise, the next call to `capabilities()` requests the list once.
+
+Call `capability()` to force a refresh and get the raw server response. To see which extensions the
+server enabled, use the responses returned by `enable()`.
