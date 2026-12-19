@@ -360,6 +360,30 @@ class ImapConnection implements ConnectionInterface
     /**
      * {@inheritDoc}
      */
+    public function check(): TaggedResponse
+    {
+        return $this->execute('CHECK');
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    public function close(): TaggedResponse
+    {
+        return $this->execute('CLOSE');
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    public function unselect(): TaggedResponse
+    {
+        return $this->execute('UNSELECT');
+    }
+
+    /**
+     * {@inheritDoc}
+     */
     public function status(string $folder = 'INBOX', array $items = ['MESSAGES', 'UNSEEN', 'UIDNEXT', 'UIDVALIDITY']): UntaggedResponse
     {
         if (! $items) {
@@ -459,6 +483,26 @@ class ImapConnection implements ConnectionInterface
         $this->execute('LIST', $tokens);
 
         return $this->result->responses()->untagged();
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    public function lsub(string $reference = '', string $pattern = '*'): ResponseCollection
+    {
+        $this->execute('LSUB', CommandArgument::literal([$reference, $pattern]));
+
+        return $this->result->responses()->untagged('LSUB');
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    public function namespace(): UntaggedResponse
+    {
+        $this->execute('NAMESPACE');
+
+        return $this->result->responses()->untagged('NAMESPACE')->firstOrFail();
     }
 
     /**

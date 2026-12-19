@@ -216,6 +216,36 @@ interface ConnectionInterface
     public function examine(string $folder = 'INBOX', OptionInterface ...$options): SelectionResult;
 
     /**
+     * Send a "CHECK" command.
+     *
+     * Request a checkpoint of the selected mailbox on IMAP4rev1.
+     *
+     * @see https://www.rfc-editor.org/rfc/rfc3501#section-6.4.1
+     */
+    public function check(): TaggedResponse;
+
+    /**
+     * Send a "CLOSE" command.
+     *
+     * Leave the mailbox and permanently remove messages marked for deletion
+     * if the mailbox is writable. The connection stays authenticated.
+     *
+     * @see https://www.rfc-editor.org/rfc/rfc9051#section-6.4.1
+     */
+    public function close(): TaggedResponse;
+
+    /**
+     * Send an "UNSELECT" command.
+     *
+     * Leave the mailbox without expunging messages. Requires IMAP4rev2
+     * or the UNSELECT capability on IMAP4rev1.
+     *
+     * @see https://www.rfc-editor.org/rfc/rfc9051#section-6.4.2
+     * @see https://www.rfc-editor.org/rfc/rfc3691#section-2
+     */
+    public function unselect(): TaggedResponse;
+
+    /**
      * Send a "LIST" command.
      *
      * Get folders and any additional responses requested by return options.
@@ -228,6 +258,28 @@ interface ConnectionInterface
      * @see https://datatracker.ietf.org/doc/html/rfc9051#name-list-command
      */
     public function list(string $reference = '', array|string $pattern = '*', array $selection = [], array $return = []): ResponseCollection;
+
+    /**
+     * Send an "LSUB" command.
+     *
+     * List subscribed mailboxes and their hierarchy placeholders on IMAP4rev1.
+     *
+     * @return ResponseCollection<array-key, UntaggedResponse>
+     *
+     * @see https://www.rfc-editor.org/rfc/rfc3501#section-6.3.9
+     */
+    public function lsub(string $reference = '', string $pattern = '*'): ResponseCollection;
+
+    /**
+     * Send a "NAMESPACE" command.
+     *
+     * Get the personal, other users' and shared mailbox namespaces.
+     * Requires IMAP4rev2 or the NAMESPACE capability on IMAP4rev1.
+     *
+     * @see https://www.rfc-editor.org/rfc/rfc9051#section-6.3.10
+     * @see https://www.rfc-editor.org/rfc/rfc2342#section-5
+     */
+    public function namespace(): UntaggedResponse;
 
     /**
      * Send a "STATUS" command.
