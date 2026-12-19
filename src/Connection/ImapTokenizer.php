@@ -210,6 +210,10 @@ class ImapTokenizer
             return $this->readQuotedString(retry: true);
         }
 
+        if ($this->peek() === '{') {
+            return $this->readLiteral(retry: true);
+        }
+
         $url = $this->readText(']');
 
         if (str_contains($url, '[') && $this->consume(']')) {
