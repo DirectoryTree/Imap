@@ -63,7 +63,7 @@ class ImapParser
         $tokens = [];
 
         while (! $this->currentToken instanceof Crlf) {
-            $tokens[] = $this->parseElement() ?? throw new ImapParserException("Unterminated $type response");
+            $tokens[] = $this->parseElement(end($tokens) ?: null) ?? throw new ImapParserException("Unterminated $type response");
         }
 
         $this->currentToken = null;
@@ -94,7 +94,7 @@ class ImapParser
                 continue;
             }
 
-            $elements[] = $this->parseElement();
+            $elements[] = $this->parseElement(end($elements) ?: null);
         }
 
         if ($this->currentToken === null) {
@@ -131,7 +131,7 @@ class ImapParser
                 continue;
             }
 
-            $elements[] = $this->parseElement();
+            $elements[] = $this->parseElement(end($elements) ?: null);
         }
 
         // If we reached the end without finding a closing ')', throw an exception.
@@ -146,9 +146,29 @@ class ImapParser
     }
 
     /**
+     * Read flag keywords as atoms, including NIL and section punctuation.
+     */
+    protected function parseFlagList(): ListData
+    {
+        $flags = [];
+
+        while (($token = $this->tokenizer->nextToken(flag: true)) instanceof Atom) {
+            $flags[] = $token;
+        }
+
+        if (! $token instanceof ListClose) {
+            throw new ImapParserException('Unterminated flag list in response');
+        }
+
+        $this->advance();
+
+        return new ListData($flags);
+    }
+
+    /**
      * Parses a single element, which might be a list or a simple token.
      */
-    protected function parseElement(): Data|Token|null
+    protected function parseElement(Data|Token|null $previous = null): Data|Token|null
     {
         // If there is no current token, return null.
         if ($this->currentToken === null) {
@@ -157,6 +177,10 @@ class ImapParser
 
         // If the token indicates the start of a list, parse it as a list.
         if ($this->currentToken instanceof ListOpen) {
+            if ($previous instanceof Atom && in_array(strtoupper($previous->value), ['FLAGS', 'PERMANENTFLAGS'], true)) {
+                return $this->parseFlagList();
+            }
+
             return $this->parseList();
         }
 

@@ -52,7 +52,7 @@ class ImapTokenizer
     /**
      * Returns the next token from the stream.
      */
-    public function nextToken(): ?Token
+    public function nextToken(bool $flag = false): ?Token
     {
         $this->skipWhitespace();
 
@@ -102,6 +102,10 @@ class ImapTokenizer
             $this->advance();
 
             return new ListClose(')');
+        }
+
+        if ($flag) {
+            return $this->readAtom(true);
         }
 
         // Check for a response group open.
@@ -354,15 +358,16 @@ class ImapTokenizer
      *
      * ATOMs are sequences of non-control characters that do not contain delimiters.
      */
-    protected function readAtom(): Atom
+    protected function readAtom(bool $flag = false): Atom
     {
+        $delimiters = $flag ? str_replace(['[', '<', '>'], '', static::ATOM_DELIMITERS) : static::ATOM_DELIMITERS;
         $value = '';
 
         while (true) {
             $this->fillBuffer(1);
 
             // Consume ordinary characters up to the next delimiter.
-            $length = strcspn($this->buffer, static::ATOM_DELIMITERS, $this->position);
+            $length = strcspn($this->buffer, $delimiters, $this->position);
 
             if ($length > 0) {
                 $value .= substr($this->buffer, $this->position, $length);
@@ -391,7 +396,7 @@ class ImapTokenizer
             ));
         }
 
-        if (strcasecmp($value, 'NIL') === 0) {
+        if (! $flag && strcasecmp($value, 'NIL') === 0) {
             return new Nil($value);
         }
 

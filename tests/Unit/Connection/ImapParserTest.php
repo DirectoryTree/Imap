@@ -11,6 +11,7 @@ use DirectoryTree\Imap\Connection\Tokens\Atom;
 use DirectoryTree\Imap\Connection\Tokens\Literal;
 use DirectoryTree\Imap\Connection\Tokens\QuotedString;
 use DirectoryTree\Imap\Exceptions\ImapParserException;
+use DirectoryTree\Imap\FetchedMessageData;
 
 test('parses an untagged response including the asterisk token', function () {
     $stream = new FakeStream;
@@ -526,3 +527,17 @@ test('the parser identifies the kind of response that ended before CRLF', functi
     ['TAG1 OK Done', 'tagged'],
     ['123 OK Done', 'tagged'],
 ]);
+
+test('preserves flag keywords without changing subsequent fetch fields', function () {
+    $stream = new FakeStream;
+    $stream->open();
+    $stream->feed('* 1 FETCH (UID 7 FLAGS (work>done work[done work<done> NIL [first <last 001 \Seen) BODY[TEXT]<0> "text")');
+
+    $response = (new ImapParser(new ImapTokenizer($stream)))->next();
+    $message = FetchedMessageData::fromResponse($response);
+
+    expect($message->flags())->toBe([
+        'work>done', 'work[done', 'work<done>', 'NIL', '[first', '<last', '001', '\Seen',
+    ]);
+    expect($message->get('BODY[TEXT]<0>'))->toBe('text');
+});
