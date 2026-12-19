@@ -707,14 +707,15 @@ class ImapConnection implements ConnectionInterface
         }
 
         $command = new ImapCommand($tag, $name, $tokens);
+        $sensitive = $command->isSensitive();
 
         // After every command, we'll overwrite any previous result
         // with the new command and its responses, so that we can
         // easily access the commands responses for assertion.
-        $this->setResult(new Result($command));
+        $this->setResult(new Result($sensitive ? $command->redacted() : $command));
 
         foreach ($command->compile() as $line) {
-            $this->write($line->value, sensitive: $command->isSensitive());
+            $this->write($line->value, sensitive: $sensitive);
 
             if ($line->synchronizing) {
                 $this->assertContinuationResponse($command);
@@ -733,7 +734,17 @@ class ImapConnection implements ConnectionInterface
         while ($offset < strlen($line)) {
             // Limit retries to avoid repeatedly copying the rest of a large literal.
             $chunk = $offset === 0 ? $line : substr($line, $offset, 8192);
-            $written = $this->stream->fwrite($chunk);
+
+            try {
+                $written = $this->stream->fwrite($chunk);
+            } catch (Throwable $e) {
+                if (! $sensitive) {
+                    throw $e;
+                }
+
+                // The original exception trace may contain the credentials passed to fwrite().
+                $written = false;
+            }
 
             if ($written === false || $written === 0) {
                 $this->disconnect();

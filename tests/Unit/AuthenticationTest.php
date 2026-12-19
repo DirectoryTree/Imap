@@ -9,6 +9,7 @@ use DirectoryTree\Imap\Connection\ImapConnection;
 use DirectoryTree\Imap\Connection\Loggers\FakeLogger;
 use DirectoryTree\Imap\Connection\Streams\FakeStream;
 use DirectoryTree\Imap\Exceptions\ImapCommandException;
+use DirectoryTree\Imap\Exceptions\ImapStreamException;
 
 test('plain authentication sends credentials after the continuation', function () {
     $stream = new FakeStream;
@@ -42,6 +43,30 @@ test('plain authentication supports an initial response and an authorization ide
     expect($response->successful())->toBeTrue();
     $stream->assertWritten("TAG2 AUTHENTICATE PLAIN $credentials\r\n");
     $logger->assertSent('[redacted]');
+});
+
+test('a failed authentication write does not expose or retain the credentials', function () {
+    $stream = new class extends FakeStream
+    {
+        public function fwrite(string $data): int|false
+        {
+            throw new ErrorException("Failed to write $data");
+        }
+    };
+    $stream->feed('* OK Ready');
+
+    $connection = new ImapConnection($stream);
+    $connection->connect('imap.example.com', options: ['encryption' => 'tls']);
+
+    $authentication = new Authentication($connection, new Plain('user', 'secret'));
+
+    expect(fn () => $authentication->authenticate(initial: true))->toThrow(function (ImapStreamException $e) {
+        expect($e->getPrevious())->toBeNull();
+        expect($e->getMessage())->not->toContain(base64_encode("\0user\0secret"));
+    });
+
+    expect($connection->connected())->toBeFalse();
+    expect(var_export($connection, true))->not->toContain(base64_encode("\0user\0secret"));
 });
 
 test('plain authentication requires TLS before sending a command', function (bool $initial) {
@@ -81,7 +106,8 @@ test('plain authentication cancels an unexpected challenge without resending cre
 
     expect(fn () => $authentication->authenticate(initial: true))->toThrow(function (ImapCommandException $e) {
         expect($e->command()->tokens())->toBe(['[redacted]', '[redacted]']);
-        expect($e->getMessage())->not->toContain('secret', base64_encode("\0user\0secret"));
+        expect($e->getMessage())->not->toContain('secret');
+        expect($e->getMessage())->not->toContain(base64_encode("\0user\0secret"));
     });
 
     $stream->assertWritten("TAG1 AUTHENTICATE PLAIN ".base64_encode("\0user\0secret")."\r\n");
