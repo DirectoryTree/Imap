@@ -615,6 +615,44 @@ test('examine folder', function () {
     expect($result->responses()->untagged())->toHaveCount(1);
 });
 
+test('selected mailbox commands return their tagged reply and keep the connection open', function (string $method, string $command) {
+    $stream = new FakeStream;
+    $stream->feed([
+        '* OK Ready',
+        'TAG1 OK Selected',
+        "TAG2 OK $command completed",
+        'TAG3 OK NOOP completed',
+    ]);
+    $connection = new ImapConnection($stream);
+    $connection->connect('localhost');
+    $connection->select('INBOX');
+
+    $response = $connection->{$method}();
+
+    $stream->assertWritten("TAG2 $command\r\n");
+    $stream->assertNotWritten('EXPUNGE');
+    expect((string) $response)->toBe("TAG2 OK $command completed");
+    expect($connection->noop()->successful())->toBeTrue();
+})->with([
+    ['check', 'CHECK'],
+    ['close', 'CLOSE'],
+    ['unselect', 'UNSELECT'],
+]);
+
+test('unselect never falls back to close when the server rejects it', function () {
+    $stream = new FakeStream;
+    $stream->feed(['* OK Ready', 'TAG1 OK Selected', 'TAG2 BAD Unknown command']);
+    $connection = new ImapConnection($stream);
+    $connection->connect('localhost');
+    $connection->select('INBOX');
+
+    expect(fn (): TaggedResponse => $connection->unselect())->toThrow(ImapCommandException::class);
+
+    $stream->assertWritten("TAG2 UNSELECT\r\n");
+    $stream->assertNotWritten('CLOSE');
+    $stream->assertNotWritten('EXPUNGE');
+});
+
 test('status folder', function () {
     $stream = new FakeStream;
     $stream->open();
@@ -758,6 +796,68 @@ test('unsubscribe folder', function () {
     $stream->assertWritten('TAG1 UNSUBSCRIBE "Inbox"');
 
     expect($response->successful())->toBeTrue();
+});
+
+test('lsub returns subscribed folders and hierarchy placeholders without unrelated replies', function () {
+    $stream = new FakeStream;
+    $stream->feed([
+        '* OK Ready',
+        '* LSUB () "/" "INBOX"',
+        '* 3 EXISTS',
+        '* LSUB (\Noselect) "/" "Projects"',
+        'TAG1 OK LSUB completed',
+    ]);
+    $connection = new ImapConnection($stream);
+    $connection->connect('localhost');
+
+    $folders = $connection->lsub();
+
+    $stream->assertWritten("TAG1 LSUB \"\" \"*\"\r\n");
+    expect(array_values($folders->toArray()))->toBe([
+        ['*', 'LSUB', [], '/', 'INBOX'],
+        ['*', 'LSUB', ['\Noselect'], '/', 'Projects'],
+    ]);
+});
+
+test('lsub accepts a reference and pattern with no matching folders', function () {
+    $stream = new FakeStream;
+    $stream->feed(['* OK Ready', '+ Ready for literal', 'TAG1 OK LSUB completed']);
+    $connection = new ImapConnection($stream);
+    $connection->connect('localhost');
+
+    expect($connection->lsub('Café/', 'Project %'))->toBeEmpty();
+
+    $stream->assertWritten("TAG1 LSUB {6}\r\n");
+    $stream->assertWritten("Café/ \"Project %\"\r\n");
+});
+
+test('namespace preserves all groups, missing delimiters and extension data', function () {
+    $stream = new FakeStream;
+    $stream->feed([
+        '* OK Ready',
+        '* 3 EXISTS',
+        '* NAMESPACE (("" "/") ("Archive." ".")) NIL (("Shared" NIL "X-TEST" ("A" "B")))',
+        'TAG1 OK NAMESPACE completed',
+    ]);
+    $connection = new ImapConnection($stream);
+    $connection->connect('localhost');
+
+    $response = $connection->namespace();
+
+    $stream->assertWritten("TAG1 NAMESPACE\r\n");
+    expect($response->toArray())->toBe([
+        '*', 'NAMESPACE',
+        [['', '/'], ['Archive.', '.']],
+        'NIL',
+        [['Shared', 'NIL', 'X-TEST', ['A', 'B']]],
+    ]);
+});
+
+test('namespace requires an untagged NAMESPACE response', function () {
+    $connection = ImapConnection::fake(['* OK Ready', '* 3 EXISTS', 'TAG1 OK NAMESPACE completed']);
+    $connection->connect('localhost');
+
+    expect(fn (): UntaggedResponse => $connection->namespace())->toThrow(ImapResponseException::class);
 });
 
 test('list folders', function () {
