@@ -721,7 +721,7 @@ class ImapConnection implements ConnectionInterface
             $this->write($line->value, sensitive: $sensitive);
 
             if ($line->synchronizing) {
-                $this->assertContinuationResponse($command);
+                $this->assertContinuationResponse($this->result->command());
             }
         }
     }
