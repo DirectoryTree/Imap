@@ -62,6 +62,16 @@ class ImapParser
     {
         $tokens = [];
 
+        if ($type !== 'continuation') {
+            $tokens[] = $this->parseElement();
+        }
+
+        if ($type === 'continuation' || $this->isStatus()) {
+            $tokens = [...$tokens, $this->currentToken, ...$this->parseResponseText()];
+
+            $this->advance();
+        }
+
         while (! $this->currentToken instanceof Crlf) {
             $tokens[] = $this->parseElement() ?? throw new ImapParserException("Unterminated $type response");
         }
@@ -69,6 +79,59 @@ class ImapParser
         $this->currentToken = null;
 
         return $tokens;
+    }
+
+    /**
+     * Determine whether the current token introduces response text.
+     */
+    protected function isStatus(): bool
+    {
+        return $this->currentToken instanceof Atom
+            && in_array(strtoupper($this->currentToken->value), ['OK', 'NO', 'BAD', 'PREAUTH', 'BYE'], true);
+    }
+
+    /**
+     * Only the optional leading response code has structure.
+     *
+     * @return list<Atom|ResponseCodeData>
+     *
+     * @see https://www.rfc-editor.org/rfc/rfc9051#section-7.1
+     */
+    protected function parseResponseText(): array
+    {
+        $line = $this->tokenizer->readLine();
+        $tokens = [];
+
+        if (preg_match('/^ (\[[^\]]+\])(?= |$)/', $line, $matches)) {
+            $tokens[] = $this->parseResponseCode($matches[1]);
+            $line = substr($line, strlen($matches[0]));
+        }
+
+        return $line === '' ? $tokens : [...$tokens, ...$this->parseWords(substr($line, 1))];
+    }
+
+    /**
+     * Parse the code in isolation so extension text cannot consume another reply.
+     *
+     * @see https://www.rfc-editor.org/rfc/rfc9051#section-9
+     */
+    protected function parseResponseCode(string $code): ResponseCodeData
+    {
+        try {
+            return (new static(new ImapTokenizer($code)))->next();
+        } catch (ImapParserException) {
+            return new ResponseCodeData($this->parseWords(substr($code, 1, -1)));
+        }
+    }
+
+    /**
+     * Preserve the original spacing when the tokens are joined again.
+     *
+     * @return list<Atom>
+     */
+    protected function parseWords(string $text): array
+    {
+        return array_map(fn (string $word): Atom => new Atom($word), explode(' ', $text));
     }
 
     /**

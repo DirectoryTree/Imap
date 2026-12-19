@@ -55,7 +55,62 @@ test('only a leading bracket group in the response data is a code', function () 
     $response = $parser->next();
 
     expect($response->isOk())->toBeFalse()
-        ->and($response->code())->toBeNull();
+        ->and($response->code())->toBeNull()
+        ->and($response->toArray())->toBe(['*', 'NO', 'Failed', '[ALERT]']);
+});
+
+test('status text cannot consume the next response', function (string $line) {
+    $stream = new FakeStream;
+    $stream->open();
+    $stream->feedRaw($line."\r\n* 2 FETCH (UID 42)\r\n");
+
+    $parser = new ImapParser(new ImapTokenizer($stream));
+    $response = $parser->next();
+
+    expect((string) $response)->toBe($line)
+        ->and($response->code())->toBeNull()
+        ->and($parser->next()->toArray())->toBe(['*', '2', 'FETCH', ['UID', '42']]);
+})->with([
+    'A1 OK completed (offline',
+    'A2 NO Missing [folder',
+    '123 bAd "Unrecognized command',
+    '* OK [unfinished',
+    '* NO [Folder]name does not exist',
+    '* BAD <invalid address',
+    '* PREAUTH Welcome > user',
+    '* BYE Server closing {3}',
+    '+ (ready for data',
+    "A3 OK  repeated  spaces\tand trailing space ",
+]);
+
+test('only the leading response code is structured when status text is fragmented', function (string $prefix) {
+    $stream = new FakeStream;
+    $stream->open();
+    $line = $prefix.' [PERMANENTFLAGS (\Seen \*)] "Flags (permitted [here]';
+    $stream->feedRaw(str_split($line."\r\n"))->timeoutWhenEmpty();
+
+    $response = (new ImapParser(new ImapTokenizer($stream)))->next();
+
+    expect($response->code()->name())->toBe('PERMANENTFLAGS')
+        ->and($response->code()->tokenAt(1)->values())->toBe(['\Seen', '\*'])
+        ->and((string) $response)->toBe($line)
+        ->and($stream->meta()['timed_out'])->toBeFalse();
+})->with(['A1 OK', '* oK', '+']);
+
+test('an extension code can contain punctuation without reading past its closing bracket', function () {
+    $stream = new FakeStream;
+    $stream->open();
+    $stream->feed([
+        'A1 NO [X-INFO Missing (folder] Try again',
+        'A2 OK [UIDNEXT 42] Predicted next UID',
+    ]);
+
+    $parser = new ImapParser(new ImapTokenizer($stream));
+    $response = $parser->next();
+
+    expect($response->code()->name())->toBe('X-INFO')
+        ->and((string) $response)->toBe('A1 NO [X-INFO Missing (folder] Try again')
+        ->and($parser->next()->toArray())->toBe(['A2', 'OK', ['UIDNEXT', '42'], 'Predicted', 'next', 'UID']);
 });
 
 test('parses a list response', function () {
@@ -443,8 +498,8 @@ test('parsed responses retain independent tokens as parsing advances', function 
     $stream = new FakeStream;
     $stream->open();
     $stream->feed([
-        $prefix.' OK [CAPABILITY IMAP4rev1] (SAME SAME ("first" "second"))',
-        $prefix.' OK [CAPABILITY IDLE] (SAME SAME ("third" "fourth"))',
+        $prefix.' [PERMANENTFLAGS (SAME SAME)] First reply',
+        $prefix.' [PERMANENTFLAGS (SAME OTHER)] Second reply',
     ]);
 
     $parser = new ImapParser(new ImapTokenizer($stream));
@@ -452,24 +507,17 @@ test('parsed responses retain independent tokens as parsing advances', function 
     $first = $parser->next();
     $second = $parser->next();
 
-    expect($first->toArray())->toBe([
-        $prefix, 'OK', ['CAPABILITY', 'IMAP4rev1'], ['SAME', 'SAME', ['first', 'second']],
-    ]);
-    expect($second->toArray())->toBe([
-        $prefix, 'OK', ['CAPABILITY', 'IDLE'], ['SAME', 'SAME', ['third', 'fourth']],
-    ]);
+    expect($first->code()->values())->toBe(['PERMANENTFLAGS', ['SAME', 'SAME']]);
+    expect($second->code()->values())->toBe(['PERMANENTFLAGS', ['SAME', 'OTHER']]);
 
     $first->tokens()[0]->value = 'changed';
-    $first->tokens()[3]->tokens()[0]->value = 'changed';
-    $first->tokens()[3]->tokens()[2]->tokens()[0]->value = 'changed';
+    $first->code()->first()->value = 'changed';
+    $first->code()->tokenAt(1)->first()->value = 'changed';
 
-    expect($first->tokens()[3]->tokens()[1]->value)->toBe('SAME');
-    expect($first->tokens()[3]->tokens()[2]->tokens()[1]->value)->toBe('second');
-    expect($second->toArray())->toBe([
-        $prefix, 'OK', ['CAPABILITY', 'IDLE'], ['SAME', 'SAME', ['third', 'fourth']],
-    ]);
+    expect($first->code()->values())->toBe(['changed', ['changed', 'SAME']]);
+    expect((string) $second)->toBe($prefix.' [PERMANENTFLAGS (SAME OTHER)] Second reply');
     expect($parser->next())->toBeNull();
-})->with(['*', '+', 'A001']);
+})->with(['* OK', '+', 'A001 OK']);
 
 test('standalone parsed tokens remain independent as parsing advances', function () {
     $stream = new FakeStream;

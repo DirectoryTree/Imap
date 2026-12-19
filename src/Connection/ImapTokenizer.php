@@ -38,16 +38,26 @@ class ImapTokenizer
     protected int $position = 0;
 
     /**
-     * The buffer of characters read from the stream.
+     * The stream to read from when the buffer is exhausted.
+     */
+    protected ?StreamInterface $stream = null;
+
+    /**
+     * The buffer of characters to tokenize.
      */
     protected string $buffer = '';
 
     /**
-     * Constructor.
+     * Tokenize a stream or a fixed string.
      */
-    public function __construct(
-        protected StreamInterface $stream
-    ) {}
+    public function __construct(StreamInterface|string $stream)
+    {
+        if (is_string($stream)) {
+            $this->buffer = $stream;
+        } else {
+            $this->stream = $stream;
+        }
+    }
 
     /**
      * Returns the next token from the stream.
@@ -148,6 +158,36 @@ class ImapTokenizer
 
         // Otherwise, parse a number or atom.
         return $this->readNumberOrAtom();
+    }
+
+    /**
+     * Read the remainder of a response as text, leaving the CRLF for nextToken().
+     */
+    public function readLine(): string
+    {
+        return $this->readUntil("\r\n\0");
+    }
+
+    /**
+     * Read up to the first delimiter, even when the value spans several buffers.
+     */
+    protected function readUntil(string $delimiters): string
+    {
+        $value = '';
+
+        while (true) {
+            $this->fillBuffer(1);
+
+            $length = strcspn($this->buffer, $delimiters, $this->position);
+
+            if ($length === 0) {
+                return $value;
+            }
+
+            $value .= substr($this->buffer, $this->position, $length);
+
+            $this->advance($length);
+        }
     }
 
     /**
@@ -299,7 +339,7 @@ class ImapTokenizer
             $remaining = $length - $consumed;
 
             // Read the missing bytes from the stream.
-            $data = $this->stream->read($remaining);
+            $data = $this->stream?->read($remaining) ?? false;
 
             if ($data === false || strlen($data) !== $remaining) {
                 throw new ImapStreamException('Unexpected end of stream while trying to fill the buffer');
@@ -356,30 +396,13 @@ class ImapTokenizer
      */
     protected function readAtom(): Atom
     {
-        $value = '';
-
-        while (true) {
-            $this->fillBuffer(1);
-
-            // Consume ordinary characters up to the next delimiter.
-            $length = strcspn($this->buffer, static::ATOM_DELIMITERS, $this->position);
-
-            if ($length > 0) {
-                $value .= substr($this->buffer, $this->position, $length);
-
-                $this->advance($length);
-
-                continue;
-            }
-
-            $char = $this->peek();
-
-            break;
-        }
+        $value = $this->readUntil(static::ATOM_DELIMITERS);
 
         // If no value was read, we will throw an exception since
         // an atom must contain at least one valid character.
         if ($value === '') {
+            $char = $this->peek();
+
             if ($char === null) {
                 throw new ImapStreamException('Unexpected end of stream while reading atom');
             }
@@ -407,32 +430,13 @@ class ImapTokenizer
      */
     protected function readEmailAddress(): ?EmailAddress
     {
-        $value = '';
+        $value = $this->readUntil('>');
 
-        while (true) {
-            $this->fillBuffer(1);
-
-            // Consume ordinary characters up to the next delimiter.
-            $length = strcspn($this->buffer, '>', $this->position);
-
-            if ($length > 0) {
-                $value .= substr($this->buffer, $this->position, $length);
-
-                $this->advance($length);
-
-                continue;
-            }
-
-            $char = $this->peek();
-
-            if ($char === null) {
-                throw new ImapParserException('Unterminated email address, expected ">"');
-            }
-
-            $this->advance(); // Skip the closing '>'.
-
-            break;
+        if ($this->peek() === null) {
+            throw new ImapParserException('Unterminated email address, expected ">"');
         }
+
+        $this->advance();
 
         return new EmailAddress($value);
     }
@@ -448,7 +452,7 @@ class ImapTokenizer
 
         // Read until the requested number of bytes is available.
         while ((strlen($this->buffer) - $this->position) < $length) {
-            $data = $this->stream->fgets();
+            $data = $this->stream?->fgets() ?? false;
 
             // If the stream did not return any data, we will stop
             // filling the buffer until another read is attempted.
