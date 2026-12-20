@@ -13,9 +13,30 @@ use DirectoryTree\Imap\Connection\Tokens\Number;
 use DirectoryTree\Imap\Connection\Tokens\QuotedString;
 use DirectoryTree\Imap\Connection\Tokens\ResponseCodeClose;
 use DirectoryTree\Imap\Connection\Tokens\ResponseCodeOpen;
+use DirectoryTree\Imap\Connection\Tokens\Text;
 use DirectoryTree\Imap\Connection\Tokens\Token;
 use DirectoryTree\Imap\Exceptions\ImapParserException;
 use DirectoryTree\Imap\Exceptions\ImapStreamException;
+
+test('response text yields the optional code and a single message without reading ahead', function () {
+    $stream = new FakeStream;
+    $stream->open();
+    $stream->timeoutWhenEmpty();
+
+    $tokenizer = new ImapTokenizer($stream);
+    $tokens = $tokenizer->responseText();
+
+    $stream->feed(' [UIDVALIDITY 777] UIDs  valid (offline');
+
+    expect(iterator_to_array($tokens))->toEqual([
+        new ResponseCodeOpen('['),
+        new Atom('UIDVALIDITY'),
+        new Number('777'),
+        new ResponseCodeClose(']'),
+        new Text('UIDs  valid (offline'),
+        new Crlf("\r\n"),
+    ])->and($stream->meta()['timed_out'])->toBeFalse();
+});
 
 test('tokenizer returns an atom token', function () {
     $stream = new FakeStream;

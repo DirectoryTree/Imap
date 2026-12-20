@@ -282,7 +282,7 @@ test('search results keep the modification sequence separate from identifiers', 
         ->and($result->responses()->toArray())->toBe([
             ['*', '5', 'EXISTS'],
             ['*', $command, '42', '7', ['MODSEQ', '1236']],
-            ['TAG1', 'OK', $command, 'completed'],
+            ['TAG1', 'OK', "$command completed"],
         ]);
 
     $connection->disconnect();
