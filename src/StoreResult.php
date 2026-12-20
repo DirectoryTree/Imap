@@ -6,6 +6,7 @@ use DirectoryTree\Imap\Collections\FetchedResponseCollection;
 use DirectoryTree\Imap\Collections\MessageCollection;
 use DirectoryTree\Imap\Collections\ResponseCollection;
 use DirectoryTree\Imap\Connection\Responses\TaggedResponse;
+use DirectoryTree\Imap\Enums\ImapResponseCode;
 use DirectoryTree\Imap\Support\SequenceSet;
 
 class StoreResult
@@ -27,7 +28,7 @@ class StoreResult
     {
         $code = $response->code();
 
-        $modified = $code?->name() === 'MODIFIED' ? $code->tokenAt(1)->value : '';
+        $modified = $code?->is(ImapResponseCode::Modified) ? $code->tokenAt(1)->value : '';
 
         return new static($response, $fetches->messages(), $modified, $responses);
     }

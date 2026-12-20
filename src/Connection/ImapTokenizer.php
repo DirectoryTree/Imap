@@ -16,6 +16,7 @@ use DirectoryTree\Imap\Connection\Tokens\ResponseCodeClose;
 use DirectoryTree\Imap\Connection\Tokens\ResponseCodeOpen;
 use DirectoryTree\Imap\Connection\Tokens\Text;
 use DirectoryTree\Imap\Connection\Tokens\Token;
+use DirectoryTree\Imap\Enums\ImapResponseCode;
 use DirectoryTree\Imap\Exceptions\ImapParserException;
 use DirectoryTree\Imap\Exceptions\ImapStreamException;
 use DirectoryTree\Imap\Support\Assert;
@@ -326,12 +327,13 @@ class ImapTokenizer
      */
     protected function readCodeArguments(string $name): array
     {
-        return match ($name) {
-            'BADCHARSET' => $this->readCharsets(),
-            'BADURL', 'REFERRAL' => [$this->readUrl($name)],
-            'PERMANENTFLAGS', 'MAILBOXID' => $this->readAtomList(),
-            'CAPABILITY', 'APPENDUID', 'COPYUID', 'MODIFIED', 'HIGHESTMODSEQ',
-            'UIDNEXT', 'UIDVALIDITY', 'UNSEEN' => $this->readCodeAtoms(),
+        return match (ImapResponseCode::tryFrom($name)) {
+            ImapResponseCode::BadCharset => $this->readCharsets(),
+            ImapResponseCode::BadUrl, ImapResponseCode::Referral => [$this->readUrl($name)],
+            ImapResponseCode::PermanentFlags, ImapResponseCode::MailboxId => $this->readAtomList(),
+            ImapResponseCode::Capability, ImapResponseCode::AppendUid, ImapResponseCode::CopyUid,
+            ImapResponseCode::Modified, ImapResponseCode::HighestModSeq, ImapResponseCode::UidNext,
+            ImapResponseCode::UidValidity, ImapResponseCode::Unseen => $this->readCodeAtoms(),
             default => [new Text($this->readText(']'))],
         };
     }
@@ -408,7 +410,7 @@ class ImapTokenizer
      */
     protected function readUrl(string $name): Token
     {
-        $url = $name === 'REFERRAL' && $this->peek() === '{'
+        $url = $name === ImapResponseCode::Referral->value && $this->peek() === '{'
             ? new Atom($this->readText(']'))
             : $this->readString(']');
 

@@ -3,6 +3,7 @@
 namespace DirectoryTree\Imap;
 
 use DirectoryTree\Imap\Connection\Responses\TaggedResponse;
+use DirectoryTree\Imap\Enums\ImapResponseCode;
 
 /**
  * @see https://datatracker.ietf.org/doc/html/rfc4315#section-3
@@ -24,7 +25,7 @@ class AppendResult
     {
         $code = $response->code();
 
-        if ($code?->name() !== 'APPENDUID') {
+        if (! $code?->is(ImapResponseCode::AppendUid)) {
             return new static;
         }
 
