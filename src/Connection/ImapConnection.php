@@ -116,6 +116,7 @@ class ImapConnection implements ConnectionInterface
             $port ??= 143;
         }
 
+        $this->result = null;
         $this->setParser(
             $this->newParser($this->stream),
         );
@@ -928,9 +929,14 @@ class ImapConnection implements ConnectionInterface
 
             $this->result?->addResponse($response);
 
-            if ($response instanceof UntaggedResponse && $response->name() === 'BYE'
-                && $this->result && $this->result->command()->command() !== 'LOGOUT') {
-                $this->handleShutdown($response);
+            if ($response instanceof UntaggedResponse && $response->name() === 'BYE') {
+                if (! $this->result) {
+                    $this->disconnect();
+
+                    throw new ImapConnectionFailedException((string) $response);
+                }
+
+                return $this->handleShutdown($response, $filter);
             }
 
             if ($filter($response)) {
@@ -944,12 +950,17 @@ class ImapConnection implements ConnectionInterface
     /**
      * Keep outstanding replies until the server closes the stream.
      */
-    protected function handleShutdown(UntaggedResponse $bye): never
+    protected function handleShutdown(UntaggedResponse $bye, callable $filter): Response
     {
         try {
             while ($reply = $this->read()) {
                 if ($reply instanceof Response) {
                     $this->result?->addResponse($reply);
+
+                    // LOGOUT normally ends with a tagged completion after BYE.
+                    if ($this->result?->command()->command() === 'LOGOUT' && $filter($reply)) {
+                        return $reply;
+                    }
                 }
             }
         } catch (ImapConnectionException $e) {

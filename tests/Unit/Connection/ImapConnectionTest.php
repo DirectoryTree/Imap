@@ -1701,3 +1701,41 @@ test('noop reports a server shutdown and retains pending replies', function () {
     $logger->assertReceived('* 4 EXISTS');
     $logger->assertReceived('* 3 EXPUNGE');
 });
+
+test('a BYE greeting explains the refusal and closes the stream on each connection', function (bool $reconnect) {
+    $stream = new FakeStream;
+    $connection = new ImapConnection($stream);
+
+    if ($reconnect) {
+        $stream->feed(['* OK Ready', 'TAG1 OK Done']);
+        $connection->connect('localhost');
+        $connection->noop();
+        $connection->disconnect();
+    }
+
+    $stream->feed('* BYE Maintenance');
+    expect(fn () => $connection->connect('localhost'))->toThrow(ImapConnectionFailedException::class, 'Maintenance');
+    expect($connection->connected())->toBeFalse();
+})->with([false, true]);
+
+test('a missing logout completion retains the shutdown explanation', function () {
+    $stream = new FakeStream;
+    $stream->feed(['* OK Ready', '* BYE Maintenance']);
+    $stream->disconnectWhenEmpty();
+    $connection = new ImapConnection($stream);
+    $connection->connect('localhost');
+
+    expect(fn () => $connection->logout())->toThrow(ImapConnectionClosedException::class, 'Maintenance');
+    expect($connection->connected())->toBeFalse();
+});
+
+test('a timeout after BYE preserves the shutdown explanation', function () {
+    $stream = new FakeStream;
+    $stream->feed(['* OK Ready', '* BYE Maintenance']);
+    $stream->timeoutWhenEmpty();
+    $connection = new ImapConnection($stream);
+    $connection->connect('localhost');
+
+    expect(fn () => $connection->noop())->toThrow(ImapConnectionClosedException::class, 'Maintenance');
+    expect($connection->connected())->toBeFalse();
+});
