@@ -602,17 +602,27 @@ class ImapConnection implements ConnectionInterface
     /**
      * {@inheritDoc}
      */
-    public function search(array $criteria, ?string $charset = null, ImapIdentifier $identifier = ImapIdentifier::Uid): SearchResult
+    public function search(array $criteria, ?string $charset = null, ImapIdentifier $identifier = ImapIdentifier::Uid, array $return = []): SearchResult
     {
         if (! $criteria) {
             throw new InvalidArgumentException('At least one search criterion is required.');
         }
 
-        $tokens = $charset === null ? $criteria : ['CHARSET', CommandArgument::charset($charset), ...$criteria];
+        $tokens = [];
 
-        $response = $this->execute($identifier->command('SEARCH'), $tokens);
+        if ($return) {
+            $tokens[] = 'RETURN';
+            $tokens[] = CommandArgument::list(array_map([CommandArgument::class, 'atom'], $return));
+        }
 
-        return SearchResult::fromSearch($this->result->responses(), $response->tag()->value, $identifier);
+        if ($charset !== null) {
+            $tokens[] = 'CHARSET';
+            $tokens[] = CommandArgument::charset($charset);
+        }
+
+        $response = $this->execute($identifier->command('SEARCH'), [...$tokens, ...$criteria]);
+
+        return SearchResult::fromSearch($this->result->responses(), $response->tag()->value, $identifier, $return);
     }
 
     /**

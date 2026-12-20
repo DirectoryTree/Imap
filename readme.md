@@ -62,3 +62,24 @@ Both `search()` and `fetch()` use message UIDs by default. The `PEEK` in `BODY.P
 tells the server to leave the message's read status unchanged.
 
 For fluent queries, MIME parsing and attachment handling, see [ImapEngine](https://imapengine.com).
+
+## Search return options
+
+You can count unread messages and save the matches on the server without downloading every UID.
+Use `$` to fetch those messages on the same connection while the mailbox is still selected.
+
+```php
+$result = $connection->search(['UNSEEN'], return: ['COUNT', 'SAVE']);
+
+if ($result->count() > 0) {
+    $messages = $connection->fetch('$', 'FLAGS')->messages();
+}
+```
+
+Use `MIN`, `MAX` and `COUNT` to request the values returned by `min()`, `max()` and `count()`.
+Each returns `null` when the server omits that value. A count of zero means no messages matched.
+Include `ALL` to read the matches through `identifiers()`. With `SAVE` alone, `response()` returns
+`null` and `identifiers()` is empty.
+
+IMAP4rev2 includes these options. IMAP4rev1 servers need `ESEARCH` for result values
+and `SEARCHRES` for `SAVE`.

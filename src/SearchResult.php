@@ -4,6 +4,7 @@ namespace DirectoryTree\Imap;
 
 use DirectoryTree\Imap\Collections\ResponseCollection;
 use DirectoryTree\Imap\Connection\Responses\Data\ListData;
+use DirectoryTree\Imap\Connection\Responses\TaggedResponse;
 use DirectoryTree\Imap\Connection\Responses\UntaggedResponse;
 use DirectoryTree\Imap\Connection\Tokens\Token;
 use DirectoryTree\Imap\Enums\ImapIdentifier;
@@ -19,19 +20,28 @@ class SearchResult
      * Constructor.
      */
     public function __construct(
-        protected UntaggedResponse $response,
+        protected ?UntaggedResponse $response,
         protected ResponseCollection $responses,
     ) {}
 
     /**
      * Find the SEARCH or ESEARCH response for the given command.
      */
-    public static function fromSearch(ResponseCollection $responses, string $tag, ImapIdentifier $identifier): static
+    public static function fromSearch(ResponseCollection $responses, string $tag, ImapIdentifier $identifier, array $return = []): static
     {
+        // SAVE on its own suppresses the untagged ESEARCH response.
+        if (count($return) === 1 && strcasecmp(reset($return), 'SAVE') === 0) {
+            $responses->tagged()->firstOrFail(
+                fn (TaggedResponse $response) => $response->tag()->is($tag) && $response->successful()
+            );
+
+            return new static(null, $responses);
+        }
+
         $response = $responses->untagged('SEARCH', 'ESEARCH')->firstOrFail(
-            function (UntaggedResponse $response) use ($tag, $identifier): bool {
+            function (UntaggedResponse $response) use ($tag, $identifier, $return): bool {
                 if ($response->name() === 'SEARCH') {
-                    return true;
+                    return ! $return;
                 }
 
                 $correlator = $response->tokenAt(2);
@@ -54,12 +64,36 @@ class SearchResult
     }
 
     /**
+     * Get the lowest matching UID or message number, if returned.
+     */
+    public function min(): ?int
+    {
+        return $this->getReturnValue('MIN');
+    }
+
+    /**
+     * Get the highest matching UID or message number, if returned.
+     */
+    public function max(): ?int
+    {
+        return $this->getReturnValue('MAX');
+    }
+
+    /**
+     * Get the number of matches reported by the server, if returned.
+     */
+    public function count(): ?int
+    {
+        return $this->getReturnValue('COUNT');
+    }
+
+    /**
      * Get UIDs or message numbers in the order returned by the server.
      */
     public function identifiers(): Identifiers
     {
-        if ($this->response->name() === 'ESEARCH') {
-            return SequenceSet::parse($this->sequenceSet());
+        if (! $this->response || $this->response->name() === 'ESEARCH') {
+            return SequenceSet::parse($this->getReturnValue('ALL') ?? '');
         }
 
         return new Identifiers(function (): Generator {
@@ -72,9 +106,9 @@ class SearchResult
     }
 
     /**
-     * Get the matching SEARCH, ESEARCH, or SORT response.
+     * Get the matching SEARCH, ESEARCH, or SORT response, or null for SAVE alone.
      */
-    public function response(): UntaggedResponse
+    public function response(): ?UntaggedResponse
     {
         return $this->response;
     }
@@ -88,19 +122,23 @@ class SearchResult
     }
 
     /**
-     * Read the ALL result after the command tag and optional UID marker.
+     * Read a top-level ESEARCH item after the command tag and optional UID marker.
      */
-    protected function sequenceSet(): string
+    protected function getReturnValue(string $name): int|string|null
     {
+        if ($this->response?->name() !== 'ESEARCH') {
+            return null;
+        }
+
         $offset = static::getIdentifierType($this->response) === ImapIdentifier::Uid ? 4 : 3;
 
         foreach (array_chunk($this->response->tokensAfter($offset), 2) as [$key, $value]) {
-            if (strtoupper($key->value) === 'ALL') {
-                return $value->value;
+            if (strtoupper($key->value) === $name) {
+                return $name === 'ALL' ? $value->value : (int) $value->value;
             }
         }
 
-        return '';
+        return null;
     }
 
     /**
