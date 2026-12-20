@@ -2,11 +2,13 @@
 
 namespace DirectoryTree\Imap\Connection;
 
+use Closure;
 use DirectoryTree\Imap\Collections\ResponseCollection;
 use DirectoryTree\Imap\Connection\Responses\ContinuationResponse;
 use DirectoryTree\Imap\Connection\Responses\Response;
 use DirectoryTree\Imap\Connection\Responses\TaggedResponse;
 use DirectoryTree\Imap\Connection\Responses\UntaggedResponse;
+use DirectoryTree\Imap\Connection\Streams\StreamInterface;
 use DirectoryTree\Imap\Enums\ImapResponseType;
 use DirectoryTree\Imap\Exceptions\ImapCommandException;
 use DirectoryTree\Imap\Exceptions\ImapConnectionClosedException;
@@ -50,18 +52,18 @@ class IdleSession
 
     /**
      * Create an IDLE session on the connection.
+     *
+     * @param  Closure(): Response  $read
+     * @param  Closure(): void  $done
      */
     public function __construct(
-        /**
-         * The IDLE command used to match completion and report errors.
-         */
         protected ImapCommand $command,
-        /**
-         * The connection used for the IDLE exchange.
-         */
         protected ConnectionInterface $connection,
+        protected StreamInterface $stream,
+        protected Closure $read,
+        protected Closure $done,
     ) {
-        $this->timeout = $connection->stream()->timeout();
+        $this->timeout = $stream->timeout();
     }
 
     /**
@@ -141,7 +143,7 @@ class IdleSession
             }
 
             if ($this->active) {
-                $this->connection->write('DONE');
+                ($this->done)();
             }
 
             $responses = $this->pending;
@@ -178,14 +180,14 @@ class IdleSession
     {
         $remaining = (int) ceil($this->deadline - $this->now());
 
-        $this->connection->stream()->setTimeout(max(1, $remaining));
+        $this->stream->setTimeout(max(1, $remaining));
 
         try {
             if ($remaining <= 0) {
                 throw new ImapConnectionTimedOutException('IDLE session timed out');
             }
 
-            $response = $this->connection->read();
+            $response = ($this->read)();
         } catch (ImapConnectionTimedOutException $e) {
             if ($this->active && ! $this->ready) {
                 $this->connection->disconnect();
@@ -204,7 +206,7 @@ class IdleSession
             $this->ready = true;
         } elseif ($response instanceof TaggedResponse && $response->tag()->value === $this->command->tag()) {
             $this->active = false;
-            $this->connection->stream()->setTimeout($this->timeout);
+            $this->stream->setTimeout($this->timeout);
 
             if (! $response->successful()) {
                 throw ImapCommandException::make($this->command, $response);

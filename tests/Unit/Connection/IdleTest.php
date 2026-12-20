@@ -9,6 +9,7 @@ use DirectoryTree\Imap\Connection\Streams\FakeStream;
 use DirectoryTree\Imap\Exceptions\ImapCommandException;
 use DirectoryTree\Imap\Exceptions\ImapConnectionClosedException;
 use DirectoryTree\Imap\Exceptions\ImapConnectionTimedOutException;
+use DirectoryTree\Imap\Exceptions\ImapStreamException;
 
 class TimedIdleSession extends IdleSession
 {
@@ -27,7 +28,13 @@ test('idle completion uses the supplied timeout', function (?int $timeout, int $
     {
         protected function newIdleSession(ImapCommand $command): TimedIdleSession
         {
-            return new TimedIdleSession($command, $this);
+            return new TimedIdleSession(
+                command: $command,
+                connection: $this,
+                stream: $this->stream,
+                read: $this->read(...),
+                done: fn () => $this->write('DONE'),
+            );
         }
     };
 
@@ -132,6 +139,24 @@ test('a disconnected session cannot consume responses from a new session', funct
     $responses->next();
     expect($responses->valid())->toBeFalse();
     expect(array_map('strval', $nextSession->finish()->all()))->toBe(['* 5 EXISTS']);
+});
+
+test('a failed DONE write invalidates the session and closes the connection', function () {
+    $stream = new class extends FakeStream
+    {
+        public function fwrite(string $data): int|false
+        {
+            return $data === "DONE\r\n" ? false : parent::fwrite($data);
+        }
+    };
+    $stream->feed(['* OK Welcome', '+ idling']);
+    $connection = new ImapConnection($stream);
+    $connection->connect('localhost');
+    $session = $connection->idle();
+
+    expect(fn () => $session->finish())->toThrow(ImapStreamException::class);
+    expect($session->active())->toBeFalse();
+    expect($connection->connected())->toBeFalse();
 });
 
 test('a missing done acknowledgement invalidates the session and closes the connection', function () {

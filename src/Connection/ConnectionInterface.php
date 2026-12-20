@@ -5,14 +5,11 @@ namespace DirectoryTree\Imap\Connection;
 use Closure;
 use DateTimeInterface;
 use DirectoryTree\Imap\AppendResult;
+use DirectoryTree\Imap\Capabilities;
 use DirectoryTree\Imap\Collections\ResponseCollection;
 use DirectoryTree\Imap\Connection\Events\ResponseReceived;
-use DirectoryTree\Imap\Connection\Responses\Data\Data;
-use DirectoryTree\Imap\Connection\Responses\Response;
 use DirectoryTree\Imap\Connection\Responses\TaggedResponse;
 use DirectoryTree\Imap\Connection\Responses\UntaggedResponse;
-use DirectoryTree\Imap\Connection\Streams\StreamInterface;
-use DirectoryTree\Imap\Connection\Tokens\Token;
 use DirectoryTree\Imap\Enums\ImapIdentifier;
 use DirectoryTree\Imap\ExpungeResult;
 use DirectoryTree\Imap\Fetch\ModifierInterface as FetchModifierInterface;
@@ -53,25 +50,6 @@ interface ConnectionInterface
      * @param  Closure(ResponseReceived): void  $listener
      */
     public function listen(Closure $listener): static;
-
-    /**
-     * Read and parse the next reply from the stream.
-     */
-    public function read(): Data|Token|Response|null;
-
-    /**
-     * Write a protocol line with CRLF, optionally redacting it from logs.
-     *
-     * This bypasses command tagging and the active IDLE guard.
-     */
-    public function write(#[SensitiveParameter] string $data, bool $sensitive = false): void;
-
-    /**
-     * Get the underlying stream for low-level transport access.
-     *
-     * Direct IO bypasses parsing, logging, and connection state management.
-     */
-    public function stream(): StreamInterface;
 
     /**
      * Send a "LOGIN" command.
@@ -145,9 +123,12 @@ interface ConnectionInterface
     public function expunge(array|int|string|null $uids = null): ExpungeResult;
 
     /**
-     * Send a "CAPABILITY" command.
-     *
-     * Get the mailbox's available capabilities.
+     * Get the server's advertised capabilities, requesting them only when unknown.
+     */
+    public function capabilities(): Capabilities;
+
+    /**
+     * Send a "CAPABILITY" command to refresh the list and return the raw response.
      *
      * @see https://datatracker.ietf.org/doc/html/rfc9051#name-capability-command
      */
@@ -199,13 +180,6 @@ interface ConnectionInterface
      * @see https://datatracker.ietf.org/doc/html/rfc7162#section-3.1.4
      */
     public function fetch(array|int|string $set, array|string $items, ImapIdentifier $identifier = ImapIdentifier::Uid, FetchModifierInterface ...$modifiers): FetchResult;
-
-    /**
-     * Send an IMAP command.
-     *
-     * @param  array<string|array{string, string}|ImapCommandArgument>  $tokens
-     */
-    public function send(string $name, #[SensitiveParameter] array $tokens = [], ?string &$tag = null): void;
 
     /**
      * Send a "SELECT" command.
