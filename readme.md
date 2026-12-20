@@ -41,7 +41,7 @@ $connection = new ImapConnection(new ImapStream);
 $greeting = $connection->connect(getenv('IMAP_HOST'), options: ['encryption' => 'tls']);
 
 try {
-    if ($greeting->name() !== 'PREAUTH') {
+    if ($greeting->isOk()) {
         $connection->login(getenv('IMAP_USERNAME'), getenv('IMAP_PASSWORD'));
     }
 
