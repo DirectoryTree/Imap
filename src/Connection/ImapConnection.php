@@ -37,7 +37,6 @@ use DirectoryTree\Imap\Store\ModifierInterface as StoreModifierInterface;
 use DirectoryTree\Imap\StoreResult;
 use DirectoryTree\Imap\Support\SequenceSet;
 use DirectoryTree\Imap\TransferResult;
-use Exception;
 use Generator;
 use InvalidArgumentException;
 use LogicException;
@@ -107,8 +106,8 @@ class ImapConnection implements ConnectionInterface
 
         try {
             @$this->logout();
-        } catch (Exception $e) {
-            // Do nothing.
+        } catch (Throwable) {
+            // Implicit logout must not interrupt application shutdown.
         }
     }
 
@@ -1026,7 +1025,7 @@ class ImapConnection implements ConnectionInterface
                 }
             }
         } catch (ImapException $e) {
-            if (! $bye) {
+            if (! $bye || ! $this->connected()) {
                 throw $e;
             }
 

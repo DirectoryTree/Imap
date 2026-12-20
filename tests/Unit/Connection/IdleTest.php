@@ -272,6 +272,22 @@ test('idle can finish after a read timeout without losing queued changes', funct
     $stream->assertWritten('DONE');
 });
 
+test('idle preserves a timeout thrown by a listener on the continuation', function () {
+    $connection = ImapConnection::fake(['* OK Welcome', '+ idling']);
+    $connection->connect('localhost');
+
+    $exception = new ImapConnectionTimedOutException('Listener timed out');
+    $connection->listen(fn () => throw $exception);
+
+    $session = $connection->idle();
+
+    expect(fn () => $session->responses()->current())
+        ->toThrow(fn (ImapConnectionTimedOutException $e) => expect($e)->toBe($exception));
+
+    expect($session->active())->toBeFalse();
+    expect($connection->connected())->toBeFalse();
+});
+
 test('a timeout before continuation closes the ambiguous session', function () {
     $stream = new FakeStream;
     $stream->open();

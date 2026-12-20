@@ -92,7 +92,7 @@ received over an unencrypted connection. If you display them, clearly mark them 
 
 Listeners run in registration order while the connection reads a reply. Avoid sending commands
 on the same connection from a listener. If a listener throws, the connection closes and the
-exception propagates.
+exception propagates to the caller. The destructor suppresses listener errors during automatic logout.
 
 ## Search return options
 
