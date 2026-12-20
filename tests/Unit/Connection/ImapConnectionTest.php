@@ -66,6 +66,19 @@ test('send validates all tokens before writing a literal command', function () {
     $stream->assertNotWritten('TAG1');
 });
 
+test('send rejects NUL bytes in literals before writing', function (string $marker) {
+    $stream = new FakeStream;
+    $stream->feed(['* OK Ready', '+ Ready for message']);
+
+    $connection = new ImapConnection($stream);
+    $connection->connect('imap.example.com');
+
+    expect(fn () => $connection->send('APPEND', ['"INBOX"', [$marker, "A\0B"]]))
+        ->toThrow(InvalidArgumentException::class);
+
+    $stream->assertNotWritten('TAG1');
+})->with(['{3}', '{3+}']);
+
 test('send does not retain invalid login literals', function () {
     $connection = ImapConnection::fake();
 
