@@ -2,9 +2,11 @@
 
 namespace DirectoryTree\Imap\Connection;
 
+use Closure;
 use DateTimeInterface;
 use DirectoryTree\Imap\AppendResult;
 use DirectoryTree\Imap\Collections\ResponseCollection;
+use DirectoryTree\Imap\Connection\Events\ResponseReceived;
 use DirectoryTree\Imap\Connection\Loggers\LoggerInterface;
 use DirectoryTree\Imap\Connection\Responses\ContinuationResponse;
 use DirectoryTree\Imap\Connection\Responses\Data\Data;
@@ -64,6 +66,13 @@ class ImapConnection implements ConnectionInterface
      * The parser instance.
      */
     protected ?ImapParser $parser = null;
+
+    /**
+     * Listeners for incoming responses.
+     *
+     * @var list<Closure(ResponseReceived): void>
+     */
+    protected array $listeners = [];
 
     /**
      * Constructor.
@@ -243,6 +252,24 @@ class ImapConnection implements ConnectionInterface
     }
 
     /**
+     * Determine whether the stream is encrypted with TLS.
+     */
+    protected function encrypted(): bool
+    {
+        return ! empty($this->stream->meta()['crypto']['protocol']);
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    public function listen(Closure $listener): static
+    {
+        $this->listeners[] = $listener;
+
+        return $this;
+    }
+
+    /**
      * {@inheritDoc}
      */
     public function login(#[SensitiveParameter] string $user, #[SensitiveParameter] string $password): TaggedResponse
@@ -276,7 +303,7 @@ class ImapConnection implements ConnectionInterface
             ImapAuthMechanism::Plain->value,
         ], true);
 
-        if ($requiresTls && empty($this->stream->meta()['crypto']['protocol'])) {
+        if ($requiresTls && ! $this->encrypted()) {
             throw new LogicException("$mechanism authentication requires a TLS connection.");
         }
 
@@ -1015,6 +1042,20 @@ class ImapConnection implements ConnectionInterface
         }
 
         $this->logger?->received($reply);
+
+        if ($this->listeners && $reply instanceof Response) {
+            $event = new ResponseReceived($reply, $this->encrypted());
+
+            try {
+                foreach ($this->listeners as $listener) {
+                    $listener($event);
+                }
+            } catch (Throwable $e) {
+                $this->disconnect();
+
+                throw $e;
+            }
+        }
 
         return $reply;
     }

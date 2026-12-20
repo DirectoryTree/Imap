@@ -5,6 +5,7 @@ use DirectoryTree\Imap\Authentication;
 use DirectoryTree\Imap\Authentication\External;
 use DirectoryTree\Imap\Authentication\XOAuth2;
 use DirectoryTree\Imap\Connection\CommandArgument;
+use DirectoryTree\Imap\Connection\Events\ResponseReceived;
 use DirectoryTree\Imap\Connection\ImapConnection;
 use DirectoryTree\Imap\Connection\Loggers\FakeLogger;
 use DirectoryTree\Imap\Connection\Loggers\LoggerInterface;
@@ -136,6 +137,75 @@ test('connection reads parsed replies and logs protocol lines with optional reda
     $stream->assertWritten("DONE\r\n");
     $stream->assertWritten("secret\r\n");
     $connection->disconnect();
+});
+
+test('response listeners observe subsequent replies without changing the command result', function () {
+    $connection = ImapConnection::fake([
+        '* OK Welcome',
+        '* OK [Alert] Mailbox  almost full (95%',
+        '* 4 EXISTS',
+        'TAG1 OK [ALERT] Maintenance tonight',
+    ]);
+    $connection->connect('imap.example.com', options: ['encryption' => 'tls']);
+
+    $events = [];
+    $alerts = [];
+
+    $connection->listen(function (ResponseReceived $event) use (&$events) {
+        $events[] = $event;
+    })->listen(function (ResponseReceived $event) use (&$alerts) {
+        if ($event->encrypted && $event->response->code()?->name() === 'ALERT') {
+            $alerts[] = $event;
+        }
+    });
+
+    $completion = $connection->noop();
+
+    expect($events)->toHaveCount(3);
+    expect($events[0]->response->text())->toBe('Mailbox  almost full (95%');
+    expect($events[1]->response->name())->toBe('EXISTS');
+    expect($events[1]->response->text())->toBeNull();
+    expect($events[2]->response)->toBe($completion);
+    expect($alerts)->toBe([$events[0], $events[2]]);
+});
+
+test('response listeners receive the encryption state at the time of each reply', function () {
+    $connection = ImapConnection::fake([
+        '* OK Welcome',
+        'TAG1 OK Begin TLS negotiation',
+        'TAG2 NO [ALERT] Mailbox unavailable',
+    ]);
+
+    $responses = [];
+    $connection->listen(function (ResponseReceived $event) use (&$responses) {
+        $responses[] = [$event->response->text(), $event->encrypted];
+    });
+
+    $connection->connect('imap.example.com', options: ['encryption' => 'starttls']);
+
+    expect(fn () => $connection->select('INBOX'))->toThrow(ImapCommandException::class);
+    expect($responses)->toBe([
+        ['Welcome', false],
+        ['Begin TLS negotiation', false],
+        ['Mailbox unavailable', true],
+    ]);
+});
+
+test('a failing response listener closes the connection before unread replies can be reused', function () {
+    $connection = ImapConnection::fake([
+        '* OK Welcome',
+        '* OK [ALERT] Mailbox almost full',
+        '* SEARCH 42',
+        'TAG1 OK SEARCH completed',
+    ]);
+    $connection->connect('imap.example.com');
+
+    $connection->listen(function (ResponseReceived $event) {
+        throw new RuntimeException('Listener failed');
+    });
+
+    expect(fn () => $connection->search(['UNSEEN']))->toThrow(RuntimeException::class, 'Listener failed');
+    expect($connection->connected())->toBeFalse();
 });
 
 test('partial writes preserve the complete APPEND command and message literal', function () {

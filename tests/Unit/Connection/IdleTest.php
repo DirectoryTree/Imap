@@ -1,5 +1,6 @@
 <?php
 
+use DirectoryTree\Imap\Connection\Events\ResponseReceived;
 use DirectoryTree\Imap\Connection\IdleSession;
 use DirectoryTree\Imap\Connection\ImapCommand;
 use DirectoryTree\Imap\Connection\ImapConnection;
@@ -181,6 +182,27 @@ test('idle preserves updates before continuation and while ending', function () 
     expect($session->finish())->toBeEmpty();
     $stream->assertWritten('DONE');
     $stream->assertWritten('TAG2 NOOP');
+});
+
+test('response listeners observe the entire idle exchange without consuming updates', function () {
+    $connection = ImapConnection::fake([
+        '* OK Welcome',
+        '+ idling',
+        '* OK [ALERT] Quota exceeded',
+        'TAG1 OK IDLE completed',
+    ]);
+    $connection->connect('localhost');
+
+    $messages = [];
+    $connection->listen(function (ResponseReceived $event) use (&$messages) {
+        $messages[] = $event->response->text();
+    });
+
+    $session = $connection->idle();
+
+    expect((string) $session->responses()->current())->toBe('* OK [ALERT] Quota exceeded');
+    expect($session->finish())->toBeEmpty();
+    expect($messages)->toBe(['idling', 'Quota exceeded', 'IDLE completed']);
 });
 
 test('idle rejection is reported immediately', function () {

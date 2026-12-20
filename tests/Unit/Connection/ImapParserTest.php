@@ -137,7 +137,8 @@ test('a response without a message has no text token', function (string $line, a
 
     $response = (new ImapParser(new ImapTokenizer($stream)))->next();
 
-    expect($response->toArray())->toBe($expected);
+    expect($response->text())->toBeNull()
+        ->and($response->toArray())->toBe($expected);
 })->with([
     ['+', ['+']],
     ['A1 OK', ['A1', 'OK']],
@@ -155,6 +156,7 @@ test('only the leading response code is structured when status text is fragmente
     expect($response->code()->name())->toBe('PERMANENTFLAGS')
         ->and($response->code()->tokenAt(1)->values())->toBe(['\Seen', '\*'])
         ->and($response->data()[1])->toEqual(new Text('"Flags (permitted [here]'))
+        ->and($response->text())->toBe('"Flags (permitted [here]')
         ->and((string) $response)->toBe($line)
         ->and($stream->meta()['timed_out'])->toBeFalse();
 })->with(['A1 OK', '* oK', '+']);
