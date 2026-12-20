@@ -66,6 +66,19 @@ test('send validates all tokens before writing a literal command', function () {
     $stream->assertNotWritten('TAG1');
 });
 
+test('send rejects a mismatched literal byte count before writing', function (string $marker) {
+    $stream = new FakeStream;
+    $stream->feed(['* OK Ready', '+ Ready for message']);
+
+    $connection = new ImapConnection($stream);
+    $connection->connect('imap.example.com');
+
+    expect(fn () => $connection->send('APPEND', ['"INBOX"', [$marker, "caf\xC3\xA9"]]))
+        ->toThrow(InvalidArgumentException::class);
+
+    $stream->assertNotWritten('TAG1');
+})->with(['{4}', '{6+}']);
+
 test('send rejects NUL bytes in literals before writing', function (string $marker) {
     $stream = new FakeStream;
     $stream->feed(['* OK Ready', '+ Ready for message']);

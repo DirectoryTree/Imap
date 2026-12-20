@@ -89,13 +89,13 @@ test('redacted preserves literal framing while hiding its contents', function ()
 
 test('compile returns correct command lines with a literal token', function () {
     $cmd = new ImapCommand('A003', 'APPEND "INBOX"', [
-        ['{20}', 'literal-data'],
+        ['{12}', 'literal-data'],
     ]);
 
     $lines = $cmd->compile();
 
     expect($lines)->toHaveCount(2);
-    expect((string) $lines[0])->toBe('A003 APPEND "INBOX" {20}');
+    expect((string) $lines[0])->toBe('A003 APPEND "INBOX" {12}');
     expect($lines[0]->synchronizing)->toBeTrue();
     expect((string) $lines[1])->toBe('literal-data');
     expect($lines[1]->synchronizing)->toBeFalse();
@@ -103,13 +103,13 @@ test('compile returns correct command lines with a literal token', function () {
 
 test('compile marks non-synchronizing literal command lines', function () {
     $cmd = new ImapCommand('A003', 'APPEND "INBOX"', [
-        ['{20+}', 'literal-data'],
+        ['{12+}', 'literal-data'],
     ]);
 
     $lines = $cmd->compile();
 
     expect($lines)->toHaveCount(2);
-    expect((string) $lines[0])->toBe('A003 APPEND "INBOX" {20+}');
+    expect((string) $lines[0])->toBe('A003 APPEND "INBOX" {12+}');
     expect($lines[0]->synchronizing)->toBeFalse();
     expect((string) $lines[1])->toBe('literal-data');
 });
@@ -117,14 +117,14 @@ test('compile marks non-synchronizing literal command lines', function () {
 test('compile returns correct command lines with multiple tokens including a literal', function () {
     $cmd = new ImapCommand('A004', 'COMMAND', [
         'TOKEN1',
-        ['{5}', 'LIT'],
+        ['{3}', 'LIT'],
         'TOKEN2',
     ]);
 
     $lines = $cmd->compile();
 
     expect($lines)->toHaveCount(2);
-    expect((string) $lines[0])->toBe('A004 COMMAND TOKEN1 {5}');
+    expect((string) $lines[0])->toBe('A004 COMMAND TOKEN1 {3}');
     expect($lines[0]->synchronizing)->toBeTrue();
     expect((string) $lines[1])->toBe('LIT TOKEN2');
 });
@@ -148,10 +148,10 @@ test('compile tracks synchronization for each literal command line', function ()
 
 test('to string returns the command lines joined by CRLF', function () {
     $cmd = new ImapCommand('A003', 'APPEND "INBOX"', [
-        ['{20}', 'literal-data'],
+        ['{12}', 'literal-data'],
     ]);
 
-    $expected = "A003 APPEND \"INBOX\" {20}\r\nliteral-data";
+    $expected = "A003 APPEND \"INBOX\" {12}\r\nliteral-data";
 
     expect((string) $cmd)->toBe($expected);
 });

@@ -7,6 +7,8 @@ use Stringable;
 
 class ImapCommand implements Stringable
 {
+    private bool $redacted = false;
+
     /**
      * The compiled command lines.
      *
@@ -79,8 +81,13 @@ class ImapCommand implements Stringable
 
                 $length = (string) new CommandPart($length);
 
-                if (! preg_match('/\A\(?\{\d+\+?\}\z/', $length)) {
+                if (! preg_match('/\A\(?\{(\d+)\+?\}\z/', $length, $matches)) {
                     throw new InvalidArgumentException('Invalid IMAP literal marker.');
+                }
+
+                // Redacted commands retain the original marker for display only.
+                if (! $this->redacted && (int) $matches[1] !== strlen($literal)) {
+                    throw new InvalidArgumentException('IMAP literal length does not match its byte count.');
                 }
 
                 if (str_contains($literal, "\0")) {
@@ -134,13 +141,17 @@ class ImapCommand implements Stringable
      */
     public function redacted(): ImapCommand
     {
-        return new static($this->tag, $this->command, array_map(
+        $command = new static($this->tag, $this->command, array_map(
             function (mixed $token) {
                 return is_array($token)
                     ? [$token[0], '[redacted]']
                     : '[redacted]';
             }, $this->tokens)
         );
+
+        $command->redacted = true;
+
+        return $command;
     }
 
     /**

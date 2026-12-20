@@ -141,7 +141,7 @@ class CommandArgument
         }
 
         if (is_array($tokens[$last])) {
-            $tokens[$last][1] .= ')';
+            $tokens[$last] = new ImapCommandArgument([$tokens[$last], ')']);
         } else {
             $tokens[$last] .= ')';
         }
