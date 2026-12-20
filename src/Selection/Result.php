@@ -157,6 +157,16 @@ class Result
     }
 
     /**
+     * Get mailbox updates for the newly selected folder in arrival order.
+     *
+     * @return ResponseCollection<array-key, UntaggedResponse>
+     */
+    public function updates(): ResponseCollection
+    {
+        return $this->changes->responses()->untagged('EXISTS', 'EXPUNGE', 'FLAGS', 'FETCH');
+    }
+
+    /**
      * Get all raw IMAP responses, including updates for the previous folder.
      */
     public function responses(): ResponseCollection

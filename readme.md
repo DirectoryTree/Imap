@@ -94,6 +94,45 @@ Listeners run in registration order while the connection reads a reply. Avoid se
 on the same connection from a listener. If a listener throws, the connection closes and the
 exception propagates to the caller. The destructor suppresses listener errors during automatic logout.
 
+### Mailbox updates
+
+A server can report new messages or removals while you're running another command.
+For example, you can track the message count while `noop()` returns its usual tagged reply.
+
+```php
+use DirectoryTree\Imap\Connection\Events\ResponseReceived;
+use DirectoryTree\Imap\Connection\Responses\UntaggedResponse;
+
+$selection = $connection->select('INBOX');
+$count = $selection->exists();
+
+$connection->listen(function (ResponseReceived $event) use (&$count) {
+    $response = $event->response;
+
+    if (! $response instanceof UntaggedResponse) {
+        return;
+    }
+
+    if ($response->name() === 'EXISTS') {
+        $count = $response->number();
+    } elseif ($response->name() === 'EXPUNGE') {
+        $count--;
+    }
+});
+
+$connection->noop();
+```
+
+Listeners receive untagged `EXISTS`, `EXPUNGE`, `FLAGS` and `FETCH` responses in order, including during IDLE.
+An `EXPUNGE` number is the position of the removed message. Two removals can have the same
+number because the remaining messages shift down. A requested `FETCH` also reaches the listener,
+so avoid applying the same change again from the command result.
+
+During `select()` or `examine()`, listeners can receive updates for both mailboxes.
+Initialize the new mailbox from the completed selection. `$selection->updates()` excludes
+updates before [`[CLOSED]`](https://www.rfc-editor.org/rfc/rfc9051.html#section-7.1).
+If the server omits that marker, it returns all mailbox updates from the selection.
+
 ## Search return options
 
 You can count unread messages and save the matches on the server without downloading every UID.
