@@ -5,6 +5,7 @@ namespace DirectoryTree\Imap;
 use DirectoryTree\Imap\Collections\ResponseCollection;
 use DirectoryTree\Imap\Connection\Responses\MessageResponseParser;
 use DirectoryTree\Imap\Connection\Responses\TaggedResponse;
+use DirectoryTree\Imap\Enums\ImapResponseType;
 
 class TransferResult
 {
@@ -27,7 +28,7 @@ class TransferResult
             return $uid;
         }
 
-        foreach ($this->responses->untagged('OK') as $response) {
+        foreach ($this->responses->untagged(ImapResponseType::Ok) as $response) {
             if ($uid = MessageResponseParser::getUidFromCopy($response)) {
                 return $uid;
             }

@@ -7,6 +7,7 @@ use DirectoryTree\Imap\Connection\Responses\ContinuationResponse;
 use DirectoryTree\Imap\Connection\Responses\Response;
 use DirectoryTree\Imap\Connection\Responses\TaggedResponse;
 use DirectoryTree\Imap\Connection\Responses\UntaggedResponse;
+use DirectoryTree\Imap\Enums\ImapResponseType;
 use DirectoryTree\Imap\Exceptions\ImapCommandException;
 use DirectoryTree\Imap\Exceptions\ImapConnectionClosedException;
 use DirectoryTree\Imap\Exceptions\ImapConnectionTimedOutException;
@@ -208,7 +209,7 @@ class IdleSession
             if (! $response->successful()) {
                 throw ImapCommandException::make($this->command, $response);
             }
-        } elseif ($response instanceof UntaggedResponse && $response->name() === 'BYE') {
+        } elseif ($response instanceof UntaggedResponse && $response->is(ImapResponseType::Bye)) {
             $this->connection->disconnect();
 
             throw new ImapConnectionClosedException((string) $response);

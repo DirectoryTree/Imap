@@ -4,6 +4,7 @@ namespace DirectoryTree\Imap\Connection\Responses;
 
 use DirectoryTree\Imap\Connection\Tokens\Atom;
 use DirectoryTree\Imap\Connection\Tokens\Number;
+use DirectoryTree\Imap\Enums\ImapResponseType;
 
 class UntaggedResponse extends Response
 {
@@ -26,6 +27,14 @@ class UntaggedResponse extends Response
     }
 
     /**
+     * Determine if the response matches the given type.
+     */
+    public function is(ImapResponseType|string $type): bool
+    {
+        return $this->name() === ImapResponseType::normalize($type);
+    }
+
+    /**
      * Get the message count or sequence number, if present.
      */
     public function number(): ?int
@@ -40,6 +49,6 @@ class UntaggedResponse extends Response
      */
     public function isOk(): bool
     {
-        return $this->name() === 'OK';
+        return $this->is(ImapResponseType::Ok);
     }
 }

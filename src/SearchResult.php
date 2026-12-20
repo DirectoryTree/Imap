@@ -8,6 +8,7 @@ use DirectoryTree\Imap\Connection\Responses\TaggedResponse;
 use DirectoryTree\Imap\Connection\Responses\UntaggedResponse;
 use DirectoryTree\Imap\Connection\Tokens\Token;
 use DirectoryTree\Imap\Enums\ImapIdentifier;
+use DirectoryTree\Imap\Enums\ImapResponseType;
 use DirectoryTree\Imap\Support\SequenceSet;
 use Generator;
 
@@ -38,9 +39,9 @@ class SearchResult
             return new static(null, $responses);
         }
 
-        $response = $responses->untagged('SEARCH', 'ESEARCH')->firstOrFail(
+        $response = $responses->untagged(ImapResponseType::Search, ImapResponseType::ESearch)->firstOrFail(
             function (UntaggedResponse $response) use ($tag, $identifier, $return): bool {
-                if ($response->name() === 'SEARCH') {
+                if ($response->is(ImapResponseType::Search)) {
                     return ! $return;
                 }
 
@@ -60,7 +61,7 @@ class SearchResult
      */
     public static function fromSort(ResponseCollection $responses): static
     {
-        return new static($responses->untagged('SORT')->firstOrFail(), $responses);
+        return new static($responses->untagged(ImapResponseType::Sort)->firstOrFail(), $responses);
     }
 
     /**
@@ -92,7 +93,7 @@ class SearchResult
      */
     public function identifiers(): Identifiers
     {
-        if (! $this->response || $this->response->name() === 'ESEARCH') {
+        if (! $this->response || $this->response->is(ImapResponseType::ESearch)) {
             return SequenceSet::parse($this->getReturnValue('ALL') ?? '');
         }
 
@@ -126,7 +127,7 @@ class SearchResult
      */
     protected function getReturnValue(string $name): int|string|null
     {
-        if ($this->response?->name() !== 'ESEARCH') {
+        if (! $this->response?->is(ImapResponseType::ESearch)) {
             return null;
         }
 

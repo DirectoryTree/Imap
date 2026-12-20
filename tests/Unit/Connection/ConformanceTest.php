@@ -6,6 +6,7 @@ use DirectoryTree\Imap\Connection\CommandArgument;
 use DirectoryTree\Imap\Connection\ImapConnection;
 use DirectoryTree\Imap\Connection\Streams\FakeStream;
 use DirectoryTree\Imap\Enums\ImapIdentifier;
+use DirectoryTree\Imap\Enums\ImapResponseType;
 
 // https://www.rfc-editor.org/rfc/rfc3501.html#section-8
 test('IMAP4rev1 selects the inbox, fetches a message and marks it for deletion', function () {
@@ -45,7 +46,7 @@ test('IMAP4rev1 selects the inbox, fetches a message and marks it for deletion',
     expect($mailbox->exists())->toBe(18);
     expect($mailbox->recent())->toBe(2);
     expect($mailbox->uidValidity())->toBe(3857529045);
-    expect($mailbox->responses()->untagged('OK')->first()->code()->values())->toBe(['UNSEEN', '17']);
+    expect($mailbox->responses()->untagged(ImapResponseType::Ok)->first()->code()->values())->toBe(['UNSEEN', '17']);
 
     $fetch = $connection->fetch(12, 'FULL', ImapIdentifier::MessageNumber);
 
@@ -121,7 +122,7 @@ test('IMAP4rev2 upgrades to TLS, enables rev2 and fetches a header literal', fun
     expect($mailbox->exists())->toBe(18);
     expect($mailbox->recent())->toBeNull();
     expect($mailbox->uidValidity())->toBe(3857529045);
-    expect($mailbox->responses()->untagged('LIST')->first()->toArray())
+    expect($mailbox->responses()->untagged(ImapResponseType::List)->first()->toArray())
         ->toBe(['*', 'LIST', [], '/', 'INBOX', ['OLDNAME', ['inbox']]]);
 
     $fetch = $connection->fetch(12, 'BODY[HEADER]', ImapIdentifier::MessageNumber);

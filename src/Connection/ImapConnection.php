@@ -18,6 +18,7 @@ use DirectoryTree\Imap\Connection\Streams\StreamInterface;
 use DirectoryTree\Imap\Connection\Tokens\Token;
 use DirectoryTree\Imap\Enums\ImapAuthMechanism;
 use DirectoryTree\Imap\Enums\ImapIdentifier;
+use DirectoryTree\Imap\Enums\ImapResponseType;
 use DirectoryTree\Imap\Exceptions\Exception as ImapException;
 use DirectoryTree\Imap\Exceptions\ImapCommandException;
 use DirectoryTree\Imap\Exceptions\ImapConnectionClosedException;
@@ -140,12 +141,12 @@ class ImapConnection implements ConnectionInterface
 
         $greeting = $this->assertNextResponse(
             fn (Response $response) => $response instanceof UntaggedResponse,
-            fn (UntaggedResponse $response) => in_array($response->name(), ['OK', 'PREAUTH'], true),
+            fn (UntaggedResponse $response) => $response->isOk() || $response->is(ImapResponseType::PreAuth),
             fn () => new ImapConnectionFailedException("Connection to $host:$port failed"),
         );
 
         if ($transport === 'starttls') {
-            if ($greeting->name() === 'PREAUTH') {
+            if ($greeting->is(ImapResponseType::PreAuth)) {
                 $this->disconnect();
 
                 throw new ImapConnectionFailedException('Cannot issue STARTTLS after a PREAUTH greeting.');
@@ -361,7 +362,7 @@ class ImapConnection implements ConnectionInterface
     {
         $this->execute('STARTTLS');
 
-        if ($bye = $this->result->responses()->untagged('BYE')->first()) {
+        if ($bye = $this->result->responses()->untagged(ImapResponseType::Bye)->first()) {
             throw new ImapConnectionClosedException((string) $bye);
         }
 
@@ -383,7 +384,7 @@ class ImapConnection implements ConnectionInterface
 
         $this->execute('ENABLE', array_map([CommandArgument::class, 'atom'], $capabilities));
 
-        return $this->result->responses()->untagged('ENABLED');
+        return $this->result->responses()->untagged(ImapResponseType::Enabled);
     }
 
     /**
@@ -459,7 +460,7 @@ class ImapConnection implements ConnectionInterface
             CommandArgument::list(CommandArgument::atoms($items)),
         ]);
 
-        return $this->result->responses()->untagged('STATUS')->firstOrFail();
+        return $this->result->responses()->untagged(ImapResponseType::Status)->firstOrFail();
     }
 
     /**
@@ -469,7 +470,7 @@ class ImapConnection implements ConnectionInterface
     {
         $this->execute('CREATE', [CommandArgument::literal($folder)]);
 
-        return $this->result->responses()->untagged('LIST');
+        return $this->result->responses()->untagged(ImapResponseType::List);
     }
 
     /**
@@ -511,7 +512,7 @@ class ImapConnection implements ConnectionInterface
     {
         $this->execute('GETQUOTA', [CommandArgument::literal($root)]);
 
-        return $this->result->responses()->untagged('QUOTA')->firstOrFail();
+        return $this->result->responses()->untagged(ImapResponseType::Quota)->firstOrFail();
     }
 
     /**
@@ -521,7 +522,7 @@ class ImapConnection implements ConnectionInterface
     {
         $this->execute('GETQUOTAROOT', [CommandArgument::literal($mailbox)]);
 
-        return $this->result->responses()->untagged('QUOTAROOT', 'QUOTA');
+        return $this->result->responses()->untagged(ImapResponseType::QuotaRoot, ImapResponseType::Quota);
     }
 
     /**
@@ -556,7 +557,7 @@ class ImapConnection implements ConnectionInterface
     {
         $this->execute('LSUB', CommandArgument::literal([$reference, $pattern]));
 
-        return $this->result->responses()->untagged('LSUB');
+        return $this->result->responses()->untagged(ImapResponseType::Lsub);
     }
 
     /**
@@ -566,7 +567,7 @@ class ImapConnection implements ConnectionInterface
     {
         $this->execute('NAMESPACE');
 
-        return $this->result->responses()->untagged('NAMESPACE')->firstOrFail();
+        return $this->result->responses()->untagged(ImapResponseType::Namespace)->firstOrFail();
     }
 
     /**
@@ -709,7 +710,7 @@ class ImapConnection implements ConnectionInterface
     {
         $this->execute('CAPABILITY');
 
-        return $this->result->responses()->untagged('CAPABILITY')->firstOrFail();
+        return $this->result->responses()->untagged(ImapResponseType::Capability)->firstOrFail();
     }
 
     /**
@@ -726,7 +727,7 @@ class ImapConnection implements ConnectionInterface
 
         $this->execute('ID', $parameters === null ? ['NIL'] : CommandArgument::literalList($values));
 
-        return $this->result->responses()->untagged('ID')->firstOrFail();
+        return $this->result->responses()->untagged(ImapResponseType::Id)->firstOrFail();
     }
 
     /**
@@ -1015,7 +1016,7 @@ class ImapConnection implements ConnectionInterface
 
                 $this->result?->addResponse($response);
 
-                if ($response instanceof UntaggedResponse && $response->name() === 'BYE') {
+                if ($response instanceof UntaggedResponse && $response->is(ImapResponseType::Bye)) {
                     $bye ??= $response;
                 }
 

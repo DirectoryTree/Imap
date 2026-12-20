@@ -6,6 +6,7 @@ use DirectoryTree\Imap\Connection\Responses\ContinuationResponse;
 use DirectoryTree\Imap\Connection\Responses\Response;
 use DirectoryTree\Imap\Connection\Responses\TaggedResponse;
 use DirectoryTree\Imap\Connection\Responses\UntaggedResponse;
+use DirectoryTree\Imap\Enums\ImapResponseType;
 use DirectoryTree\Imap\Exceptions\ImapResponseException;
 
 /**
@@ -49,9 +50,9 @@ class ResponseCollection extends Collection
      *
      * @return self<array-key, UntaggedResponse>
      */
-    public function untagged(string ...$names): self
+    public function untagged(ImapResponseType|string ...$names): self
     {
-        $names = array_map('strtoupper', $names);
+        $names = array_map(ImapResponseType::normalize(...), $names);
 
         return $this->filter(
             fn (Response $response): bool => $response instanceof UntaggedResponse
@@ -76,7 +77,7 @@ class ResponseCollection extends Collection
      */
     public function fetches(): self
     {
-        return $this->untagged('FETCH');
+        return $this->untagged(ImapResponseType::Fetch);
     }
 
     /**
@@ -86,6 +87,6 @@ class ResponseCollection extends Collection
      */
     public function vanished(): self
     {
-        return $this->untagged('VANISHED');
+        return $this->untagged(ImapResponseType::Vanished);
     }
 }

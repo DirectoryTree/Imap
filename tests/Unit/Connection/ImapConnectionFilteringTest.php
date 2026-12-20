@@ -3,6 +3,7 @@
 use DirectoryTree\Imap\Connection\ImapConnection;
 use DirectoryTree\Imap\Connection\Streams\FakeStream;
 use DirectoryTree\Imap\Enums\ImapIdentifier;
+use DirectoryTree\Imap\Enums\ImapResponseType;
 use DirectoryTree\Imap\FetchedMessageData;
 
 test('filtering untagged responses by name preserves keys and server order', function () {
@@ -21,8 +22,8 @@ test('filtering untagged responses by name preserves keys and server order', fun
     expect($result->exists())->toBe(0);
     expect($result->recent())->toBe(0);
     expect(array_keys($responses->untagged()->all()))->toBe([0, 1, 2]);
-    expect(array_keys($responses->untagged('recent', 'EXISTS')->all()))->toBe([0, 2]);
-    expect($responses->untagged('FETCH'))->toBeEmpty();
+    expect(array_keys($responses->untagged(ImapResponseType::Recent, ImapResponseType::Exists)->all()))->toBe([0, 2]);
+    expect($responses->untagged(ImapResponseType::Fetch))->toBeEmpty();
 
     $matches = $responses->untagged('ok');
     expect($matches)->toHaveCount(1);
@@ -32,6 +33,28 @@ test('filtering untagged responses by name preserves keys and server order', fun
     expect($status->type()->value)->toBe('Ok');
     expect((string) $responses->first())->toBe('* 0 Exists');
     $connection->disconnect();
+});
+
+test('response types and extension names can be matched together without changing the original tokens', function () {
+    $connection = ImapConnection::fake([
+        '* PREAUTH Ready',
+        '* 3 ExIsTs',
+        '* OK Still here',
+        '* X-Notice enabled',
+        'TAG1 OK SELECT completed',
+    ]);
+    $connection->connect('imap.example.com');
+
+    $responses = $connection->select('INBOX')->responses();
+    $matches = $responses->untagged('x-notice', ImapResponseType::Exists);
+
+    expect($matches->all())->toBe([0 => $responses[0], 2 => $responses[2]]);
+    expect($matches[0]->is(ImapResponseType::Exists))->toBeTrue();
+    expect($matches[0]->is(ImapResponseType::Recent))->toBeFalse();
+    expect($matches[0]->number())->toBe(3);
+    expect($matches[2]->is('x-notice'))->toBeTrue();
+    expect($matches[2]->name())->toBe('X-NOTICE');
+    expect($matches[2]->type()->value)->toBe('X-Notice');
 });
 
 test('fetch and store exclude updates outside the requested message set', function (array|int|string $set, string $command, ImapIdentifier $identifier) {
