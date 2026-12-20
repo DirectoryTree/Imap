@@ -35,6 +35,7 @@ class ImapParser
     public function next(): Data|Token|Response|null
     {
         $tokens = $this->tokenizer->tokens();
+
         $tag = $tokens->current();
 
         if (! $tag instanceof Atom && ! $tag instanceof Number) {
