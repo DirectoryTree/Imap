@@ -205,8 +205,12 @@ test('idle reports server shutdown as a closed connection', function () {
 
     $session = $connection->idle();
 
-    expect(fn () => iterator_to_array($session->responses(30)))->toThrow(ImapConnectionClosedException::class);
+    expect(fn () => iterator_to_array($session->responses(30)))
+        ->toThrow(ImapConnectionClosedException::class, '* BYE Server shutting down');
+
+    expect($connection->connected())->toBeFalse();
     expect($session->finish())->toBeEmpty();
+    $stream->assertNotWritten('DONE');
 });
 
 test('idle responses retain distinct generator keys across continuation', function () {
