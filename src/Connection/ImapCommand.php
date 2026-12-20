@@ -83,6 +83,10 @@ class ImapCommand implements Stringable
                     throw new InvalidArgumentException('Invalid IMAP literal marker.');
                 }
 
+                if (str_contains($literal, "\0")) {
+                    throw new InvalidArgumentException('IMAP strings cannot contain NUL bytes.');
+                }
+
                 $lines[] = new ImapCommandLine(
                     value: $line.$length,
                     synchronizing: ! str_contains($length, '+'),
