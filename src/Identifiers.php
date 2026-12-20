@@ -17,7 +17,9 @@ class Identifiers implements IteratorAggregate
     /**
      * @param  Closure(): Iterator<int, int>  $source
      */
-    public function __construct(protected Closure $source) {}
+    public function __construct(
+        protected Closure $source
+    ) {}
 
     /**
      * Start a fresh traversal without expanding ranges in advance.
