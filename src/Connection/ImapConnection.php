@@ -18,6 +18,7 @@ use DirectoryTree\Imap\Enums\ImapAuthMechanism;
 use DirectoryTree\Imap\Enums\ImapIdentifier;
 use DirectoryTree\Imap\Exceptions\ImapCommandException;
 use DirectoryTree\Imap\Exceptions\ImapConnectionClosedException;
+use DirectoryTree\Imap\Exceptions\ImapConnectionException;
 use DirectoryTree\Imap\Exceptions\ImapConnectionFailedException;
 use DirectoryTree\Imap\Exceptions\ImapConnectionTimedOutException;
 use DirectoryTree\Imap\Exceptions\ImapResponseException;
@@ -927,12 +928,37 @@ class ImapConnection implements ConnectionInterface
 
             $this->result?->addResponse($response);
 
+            if ($response instanceof UntaggedResponse && $response->name() === 'BYE'
+                && $this->result && $this->result->command()->command() !== 'LOGOUT') {
+                $this->handleShutdown($response);
+            }
+
             if ($filter($response)) {
                 return $response;
             }
         }
 
         return null;
+    }
+
+    /**
+     * Keep outstanding replies until the server closes the stream.
+     */
+    protected function handleShutdown(UntaggedResponse $bye): never
+    {
+        try {
+            while ($reply = $this->read()) {
+                if ($reply instanceof Response) {
+                    $this->result?->addResponse($reply);
+                }
+            }
+        } catch (ImapConnectionException $e) {
+            throw new ImapConnectionClosedException((string) $bye, previous: $e);
+        } finally {
+            $this->disconnect();
+        }
+
+        throw new ImapConnectionClosedException((string) $bye);
     }
 
     /**

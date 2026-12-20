@@ -15,6 +15,7 @@ use DirectoryTree\Imap\Connection\Streams\FakeStream;
 use DirectoryTree\Imap\Connection\Streams\ImapStream;
 use DirectoryTree\Imap\Enums\ImapIdentifier;
 use DirectoryTree\Imap\Exceptions\ImapCommandException;
+use DirectoryTree\Imap\Exceptions\ImapConnectionClosedException;
 use DirectoryTree\Imap\Exceptions\ImapConnectionFailedException;
 use DirectoryTree\Imap\Exceptions\ImapResponseException;
 use DirectoryTree\Imap\Exceptions\ImapStreamException;
@@ -1685,3 +1686,18 @@ test('login literal rejection does not expose credentials in exceptions', functi
     'password literal' => ['username', 'sëcret', ['TAG1 NO Literal rejected']],
     'second literal' => ['usér', 'sëcret', ['+ Send username', 'TAG1 NO Literal rejected']],
 ]);
+
+test('noop reports a server shutdown and retains pending replies', function () {
+    $stream = new FakeStream;
+    $stream->open();
+    $stream->feed(['* OK Welcome', '* 4 EXISTS', '* BYE Server shutting down', '* 3 EXPUNGE']);
+    $logger = new FakeLogger;
+    $connection = new ImapConnection($stream, $logger);
+    $connection->connect('localhost');
+    $stream->disconnectWhenEmpty();
+
+    expect(fn () => $connection->noop())->toThrow(ImapConnectionClosedException::class, 'Server shutting down');
+    expect($connection->connected())->toBeFalse();
+    $logger->assertReceived('* 4 EXISTS');
+    $logger->assertReceived('* 3 EXPUNGE');
+});
