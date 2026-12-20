@@ -574,6 +574,10 @@ class ImapConnection implements ConnectionInterface
      */
     public function append(string $folder, string $message, ?array $flags = null, ?DateTimeInterface $date = null): AppendResult
     {
+        if (str_contains($message, "\0")) {
+            throw new InvalidArgumentException('IMAP strings cannot contain NUL bytes.');
+        }
+
         $tokens = [];
 
         $tokens[] = CommandArgument::literal($folder);

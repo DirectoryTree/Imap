@@ -102,6 +102,19 @@ test('append always sends an exact message literal', function (string $message) 
     $stream->assertWritten($message."\r\n");
 })->with(['', 'A "quoted" message with a \\ slash', 'Bonjour été']);
 
+test('append rejects NUL in ordinary message literals before writing', function () {
+    $stream = new FakeStream;
+    $stream->feed('* OK Ready');
+
+    $connection = new ImapConnection($stream);
+    $connection->connect('imap.example.com');
+
+    expect(fn () => $connection->append('INBOX', "A\0B"))
+        ->toThrow(InvalidArgumentException::class);
+
+    $stream->assertNotWritten('TAG1');
+});
+
 test('append rejects injected flags before writing', function () {
     $stream = new FakeStream;
     $stream->feed('* OK Ready');
