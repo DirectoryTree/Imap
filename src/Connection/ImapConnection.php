@@ -105,7 +105,7 @@ class ImapConnection implements ConnectionInterface
     /**
      * {@inheritDoc}
      */
-    public function connect(string $host, ?int $port = null, #[SensitiveParameter] array $options = []): void
+    public function connect(string $host, ?int $port = null, #[SensitiveParameter] array $options = []): UntaggedResponse
     {
         $transport = strtolower($options['encryption'] ?? '') ?: 'tcp';
 
@@ -127,15 +127,23 @@ class ImapConnection implements ConnectionInterface
             $this->getSocketOptions($transport, $options),
         );
 
-        $this->assertNextResponse(
+        $greeting = $this->assertNextResponse(
             fn (Response $response) => $response instanceof UntaggedResponse,
-            fn (UntaggedResponse $response) => $response->isOk(),
+            fn (UntaggedResponse $response) => in_array($response->name(), ['OK', 'PREAUTH'], true),
             fn () => new ImapConnectionFailedException("Connection to $host:$port failed"),
         );
 
         if ($transport === 'starttls') {
+            if ($greeting->name() === 'PREAUTH') {
+                $this->disconnect();
+
+                throw new ImapConnectionFailedException('Cannot issue STARTTLS after a PREAUTH greeting.');
+            }
+
             $this->startTls();
         }
+
+        return $greeting;
     }
 
     /**

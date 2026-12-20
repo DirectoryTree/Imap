@@ -38,10 +38,13 @@ use DirectoryTree\Imap\Connection\Streams\ImapStream;
 
 $connection = new ImapConnection(new ImapStream);
 
-$connection->connect(getenv('IMAP_HOST'), options: ['encryption' => 'tls']);
+$greeting = $connection->connect(getenv('IMAP_HOST'), options: ['encryption' => 'tls']);
 
 try {
-    $connection->login(getenv('IMAP_USERNAME'), getenv('IMAP_PASSWORD'));
+    if ($greeting->name() !== 'PREAUTH') {
+        $connection->login(getenv('IMAP_USERNAME'), getenv('IMAP_PASSWORD'));
+    }
+
     $connection->select('INBOX');
 
     $uids = $connection->search(['UNSEEN'])->identifiers()->take(10)->all();
