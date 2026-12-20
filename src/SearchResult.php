@@ -30,7 +30,7 @@ class SearchResult
     public static function fromSearch(ResponseCollection $responses, string $tag, ImapIdentifier $identifier, array $return = []): static
     {
         // SAVE on its own suppresses the untagged ESEARCH response.
-        if (count($return) === 1 && strcasecmp(reset($return), 'SAVE') === 0) {
+        if (array_map('strtoupper', $return) === ['SAVE']) {
             $responses->tagged()->firstOrFail(
                 fn (TaggedResponse $response) => $response->tag()->is($tag) && $response->successful()
             );
