@@ -16,6 +16,7 @@ use DirectoryTree\Imap\Connection\Streams\StreamInterface;
 use DirectoryTree\Imap\Connection\Tokens\Token;
 use DirectoryTree\Imap\Enums\ImapAuthMechanism;
 use DirectoryTree\Imap\Enums\ImapIdentifier;
+use DirectoryTree\Imap\Exceptions\Exception as ImapException;
 use DirectoryTree\Imap\Exceptions\ImapCommandException;
 use DirectoryTree\Imap\Exceptions\ImapConnectionClosedException;
 use DirectoryTree\Imap\Exceptions\ImapConnectionFailedException;
@@ -114,6 +115,8 @@ class ImapConnection implements ConnectionInterface
         } else {
             $port ??= 143;
         }
+
+        $this->result = null;
 
         $this->setParser(
             $this->newParser($this->stream),
@@ -226,7 +229,9 @@ class ImapConnection implements ConnectionInterface
         $this->idle?->invalidate();
         $this->idle = null;
 
-        $this->stream->close();
+        if ($this->connected()) {
+            $this->stream->close();
+        }
     }
 
     /**
@@ -313,6 +318,10 @@ class ImapConnection implements ConnectionInterface
     public function startTls(): void
     {
         $this->execute('STARTTLS');
+
+        if ($bye = $this->result->responses()->untagged('BYE')->first()) {
+            throw new ImapConnectionClosedException((string) $bye);
+        }
 
         if ($this->stream->setSocketSetCrypto(true, STREAM_CRYPTO_METHOD_TLS_CLIENT) !== true) {
             $this->disconnect();
@@ -945,6 +954,8 @@ class ImapConnection implements ConnectionInterface
      *
      * @param  callable(T): bool  $filter
      * @return T|null
+     *
+     * @see https://www.rfc-editor.org/rfc/rfc9051#section-7.1.5
      */
     protected function nextResponse(callable $filter): ?Response
     {
@@ -952,15 +963,36 @@ class ImapConnection implements ConnectionInterface
             throw new LogicException('No parser instance set');
         }
 
-        while ($response = $this->read()) {
-            if (! $response instanceof Response) {
-                continue;
+        $bye = null;
+
+        try {
+            while ($response = $this->read()) {
+                if (! $response instanceof Response) {
+                    continue;
+                }
+
+                $this->result?->addResponse($response);
+
+                if ($response instanceof UntaggedResponse && $response->name() === 'BYE') {
+                    $bye ??= $response;
+                }
+
+                // After BYE, only a matching tagged completion can finish the command.
+                if ((! $bye || $response instanceof TaggedResponse) && $filter($response)) {
+                    return $response;
+                }
+            }
+        } catch (ImapException $e) {
+            if (! $bye) {
+                throw $e;
             }
 
-            $this->result?->addResponse($response);
-
-            if ($filter($response)) {
-                return $response;
+            throw $this->result
+                ? new ImapConnectionClosedException((string) $bye, previous: $e)
+                : new ImapConnectionFailedException((string) $bye, previous: $e);
+        } finally {
+            if ($bye) {
+                $this->disconnect();
             }
         }
 

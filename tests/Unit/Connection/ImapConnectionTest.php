@@ -15,6 +15,7 @@ use DirectoryTree\Imap\Connection\Streams\FakeStream;
 use DirectoryTree\Imap\Connection\Streams\ImapStream;
 use DirectoryTree\Imap\Enums\ImapIdentifier;
 use DirectoryTree\Imap\Exceptions\ImapCommandException;
+use DirectoryTree\Imap\Exceptions\ImapConnectionClosedException;
 use DirectoryTree\Imap\Exceptions\ImapConnectionFailedException;
 use DirectoryTree\Imap\Exceptions\ImapResponseException;
 use DirectoryTree\Imap\Exceptions\ImapStreamException;
@@ -319,6 +320,25 @@ test('connect failure', function () {
     $connection->connect('imap.example.com', 143);
 })->throws(ImapConnectionFailedException::class);
 
+test('a BYE greeting explains the refusal and closes the stream on each connection', function (bool $reconnect) {
+    $stream = new FakeStream;
+    $connection = new ImapConnection($stream);
+
+    if ($reconnect) {
+        $stream->feed(['* OK Ready', 'TAG1 OK Completed']);
+        $connection->connect('imap.example.com');
+        $connection->noop();
+        $connection->disconnect();
+    }
+
+    $stream->feed('* BYE Too many connections');
+
+    expect(fn () => $connection->connect('imap.example.com'))
+        ->toThrow(ImapConnectionFailedException::class, '* BYE Too many connections');
+
+    expect($connection->connected())->toBeFalse();
+})->with([false, true]);
+
 test('login success', function () {
     $stream = new FakeStream;
     $stream->open();
@@ -413,6 +433,58 @@ test('a rejected login literal hides command arguments in the stack trace', func
     } finally {
         ini_set('zend.exception_ignore_args', $ignoreArgs);
     }
+});
+
+test('a server shutdown preserves the BYE reason and reads pending replies', function () {
+    $stream = new FakeStream;
+    $stream->feed([
+        '* OK Welcome',
+        '* 4 EXISTS',
+        '* BYE [ALERT] Server shutting down (maintenance',
+        '* 3 EXPUNGE',
+        'TAG2 OK Another command completed',
+    ])->disconnectWhenEmpty();
+
+    $logger = new FakeLogger;
+    $connection = new ImapConnection($stream, $logger);
+    $connection->connect('imap.example.com');
+
+    expect(fn () => $connection->noop())
+        ->toThrow(ImapConnectionClosedException::class, '* BYE [ALERT] Server shutting down (maintenance');
+
+    expect($connection->connected())->toBeFalse();
+    $logger->assertReceived('* 4 EXISTS');
+    $logger->assertReceived('* 3 EXPUNGE');
+    $logger->assertReceived('TAG2 OK Another command completed');
+});
+
+test('a failed read after BYE preserves the shutdown reason', function (string $failure) {
+    $stream = new FakeStream;
+    $stream->feed(['* OK Welcome', '* BYE Server restarting'])->{$failure}();
+
+    $connection = new ImapConnection($stream);
+    $connection->connect('imap.example.com');
+
+    expect(fn () => $connection->noop())
+        ->toThrow(ImapConnectionClosedException::class, '* BYE Server restarting');
+
+    expect($connection->connected())->toBeFalse();
+})->with([
+    'end of stream' => 'disconnectWhenEmpty',
+    'timeout' => 'timeoutWhenEmpty',
+]);
+
+test('logout preserves the BYE reason if the server closes before its tagged completion', function () {
+    $stream = new FakeStream;
+    $stream->feed(['* OK Welcome', '* BYE Server shutting down'])->disconnectWhenEmpty();
+
+    $connection = new ImapConnection($stream);
+    $connection->connect('imap.example.com');
+
+    expect(fn () => $connection->logout())
+        ->toThrow(ImapConnectionClosedException::class, '* BYE Server shutting down');
+
+    expect($connection->connected())->toBeFalse();
 });
 
 test('logout success', function () {
@@ -586,6 +658,22 @@ test('start tls failure', function () {
 
     $connection->startTls();
 })->throws(ImapCommandException::class, 'IMAP command "TAG1 STARTTLS" failed. Response: "TAG1 BAD TLS negotiation failed"');
+
+test('start tls cannot negotiate encryption after BYE even with a tagged OK', function () {
+    $stream = new FakeStream;
+    $stream->feed([
+        '* OK Welcome',
+        '* BYE Server shutting down',
+        'TAG1 OK Begin TLS negotiation',
+    ]);
+
+    $connection = new ImapConnection($stream);
+
+    expect(fn () => $connection->connect('imap.example.com', options: ['encryption' => 'starttls']))
+        ->toThrow(ImapConnectionClosedException::class, '* BYE Server shutting down');
+
+    expect($connection->connected())->toBeFalse();
+});
 
 test('start tls disconnects when encryption is not established', function (bool|int $result) {
     $stream = new class($result) extends FakeStream
@@ -998,6 +1086,44 @@ test('append message', function () {
     expect($result)->toBeInstanceOf(AppendResult::class);
     expect($result->uidValidity())->toBe(1234567890);
     expect($result->uid())->toBe(42);
+});
+
+test('append returns the assigned UID after BYE without waiting for the server to close', function () {
+    $stream = new FakeStream;
+    $stream->feed([
+        '* OK Welcome',
+        '+ Ready',
+        '* BYE Closing connection',
+        'TAG1 OK [APPENDUID 100 47] APPEND completed',
+    ])->timeoutWhenEmpty();
+
+    $connection = new ImapConnection($stream);
+    $connection->connect('imap.example.com');
+
+    $result = $connection->append('INBOX', 'test');
+
+    expect($result->uidValidity())->toBe(100);
+    expect($result->uid())->toBe(47);
+    expect($connection->connected())->toBeFalse();
+    expect($stream->meta()['timed_out'])->toBeFalse();
+});
+
+test('append ignores a continuation after BYE', function () {
+    $stream = new FakeStream;
+    $stream->feed([
+        '* OK Welcome',
+        '* BYE Server shutting down',
+        '+ Ready',
+    ])->disconnectWhenEmpty();
+
+    $connection = new ImapConnection($stream);
+    $connection->connect('imap.example.com');
+
+    expect(fn () => $connection->append('INBOX', 'Test message'))
+        ->toThrow(ImapConnectionClosedException::class, '* BYE Server shutting down');
+
+    $stream->assertNotWritten('Test message');
+    expect($connection->connected())->toBeFalse();
 });
 
 test('append message with internal date', function () {
