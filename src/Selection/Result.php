@@ -5,6 +5,7 @@ namespace DirectoryTree\Imap\Selection;
 use DirectoryTree\Imap\Collections\ResponseCollection;
 use DirectoryTree\Imap\Connection\Responses\Data\ListData;
 use DirectoryTree\Imap\Connection\Responses\UntaggedResponse;
+use DirectoryTree\Imap\Enums\ImapResponseCode;
 use DirectoryTree\Imap\Enums\ImapResponseType;
 use DirectoryTree\Imap\FetchResult;
 
@@ -52,11 +53,13 @@ class Result
             $value = $code->tokenAt(1);
 
             match ($code->name()) {
-                'NOMODSEQ' => $highestModSequence = null,
-                'UIDNEXT' => $uidNext = (int) $value->value,
-                'UIDVALIDITY' => $uidValidity = (int) $value->value,
-                'HIGHESTMODSEQ' => $highestModSequence = (int) $value->value,
-                'PERMANENTFLAGS' => $permanentFlags = $value instanceof ListData ? $value->values() : [],
+                ImapResponseCode::NoModSeq->value => $highestModSequence = null,
+                ImapResponseCode::UidNext->value => $uidNext = (int) $value->value,
+                ImapResponseCode::UidValidity->value => $uidValidity = (int) $value->value,
+                ImapResponseCode::HighestModSeq->value => $highestModSequence = (int) $value->value,
+                ImapResponseCode::PermanentFlags->value => $permanentFlags = $value instanceof ListData
+                    ? $value->values()
+                    : [],
                 default => null,
             };
         }
@@ -85,7 +88,9 @@ class Result
         foreach ($responses as $response) {
             $offset++;
 
-            if ($response instanceof UntaggedResponse && $response->isOk() && $response->code()?->name() === 'CLOSED') {
+            if ($response instanceof UntaggedResponse
+                && $response->isOk()
+                && $response->code()?->is(ImapResponseCode::Closed)) {
                 return new ResponseCollection(array_slice($responses->all(), $offset));
             }
         }

@@ -11,6 +11,7 @@ use DirectoryTree\Imap\Connection\Tokens\Atom;
 use DirectoryTree\Imap\Connection\Tokens\Literal;
 use DirectoryTree\Imap\Connection\Tokens\QuotedString;
 use DirectoryTree\Imap\Connection\Tokens\Text;
+use DirectoryTree\Imap\Enums\ImapResponseCode;
 use DirectoryTree\Imap\Exceptions\ImapParserException;
 use DirectoryTree\Imap\FetchedMessageData;
 
@@ -39,6 +40,9 @@ test('reading a response code preserves the original tokens', function () {
     $response = (new ImapParser(new ImapTokenizer($stream)))->next();
 
     expect($response->isOk())->toBeTrue()
+        ->and($response->code()->is(ImapResponseCode::PermanentFlags))->toBeTrue()
+        ->and($response->code()->is('permanentflags'))->toBeTrue()
+        ->and($response->code()->is(ImapResponseCode::Alert))->toBeFalse()
         ->and($response->code()->name())->toBe('PERMANENTFLAGS')
         ->and((string) $response)->toBe('* Ok [PermanentFlags (\Seen CustomFlag)] Flags permitted');
 });
@@ -53,7 +57,7 @@ test('only a leading bracket group in the response data is a code', function () 
 
     $parser = new ImapParser(new ImapTokenizer($stream));
 
-    expect($parser->next()->code()->name())->toBe('ALERT');
+    expect($parser->next()->code()->is(ImapResponseCode::Alert))->toBeTrue();
 
     $response = $parser->next();
 
@@ -154,7 +158,7 @@ test('only the leading response code is structured when status text is fragmente
 
     $response = (new ImapParser(new ImapTokenizer($stream)))->next();
 
-    expect($response->code()->name())->toBe('PERMANENTFLAGS')
+    expect($response->code()->is(ImapResponseCode::PermanentFlags))->toBeTrue()
         ->and($response->code()->tokenAt(1)->values())->toBe(['\Seen', '\*'])
         ->and($response->data()[1])->toEqual(new Text('"Flags (permitted [here]'))
         ->and($response->text())->toBe('"Flags (permitted [here]')
@@ -215,7 +219,9 @@ test('an extension code preserves its arguments as text', function (string $text
     $parser = new ImapParser(new ImapTokenizer($stream));
     $response = $parser->next();
 
-    expect($response->code()->values())->toBe(['X-INFO', $text])
+    expect($response->code()->is('x-info'))->toBeTrue()
+        ->and($response->code()->is(ImapResponseCode::Alert))->toBeFalse()
+        ->and($response->code()->values())->toBe(['X-INFO', $text])
         ->and($response->code()->tokenAt(1))->toEqual(new Text($text))
         ->and((string) $response)->toBe("A1 NO [X-INFO $text] Try again")
         ->and($parser->next()->toArray())->toBe(['A2', 'OK', ['UIDNEXT', '42'], 'Predicted next UID']);

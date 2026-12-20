@@ -76,15 +76,19 @@ For example, you can collect server alerts received over TLS.
 
 ```php
 use DirectoryTree\Imap\Connection\Events\ResponseReceived;
+use DirectoryTree\Imap\Enums\ImapResponseCode;
 
 $alerts = [];
 
 $connection->listen(function (ResponseReceived $event) use (&$alerts) {
-    if ($event->encrypted && $event->response->code()?->name() === 'ALERT') {
+    if ($event->encrypted && $event->response->code()?->is(ImapResponseCode::Alert)) {
         $alerts[] = $event->response->text();
     }
 });
 ```
+
+`code()` returns `null` when the reply has no response code. You can also match an extension
+by name with `$response->code()?->is('X-INFO')`. Names are case-insensitive.
 
 `text()` returns the message without the response code, or `null` if there is no message.
 [IMAP4rev2](https://www.rfc-editor.org/rfc/rfc9051.html#section-7.1) recommends ignoring alerts

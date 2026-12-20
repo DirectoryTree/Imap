@@ -2,6 +2,8 @@
 
 namespace DirectoryTree\Imap\Connection\Responses;
 
+use DirectoryTree\Imap\Enums\ImapResponseCode;
+
 class MessageResponseParser
 {
     /**
@@ -11,7 +13,7 @@ class MessageResponseParser
     {
         $code = $response->code();
 
-        if ($code?->name() !== 'COPYUID') {
+        if (! $code?->is(ImapResponseCode::CopyUid)) {
             return null;
         }
 

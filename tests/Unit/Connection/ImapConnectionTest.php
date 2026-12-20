@@ -15,6 +15,7 @@ use DirectoryTree\Imap\Connection\Responses\UntaggedResponse;
 use DirectoryTree\Imap\Connection\Streams\FakeStream;
 use DirectoryTree\Imap\Connection\Streams\ImapStream;
 use DirectoryTree\Imap\Enums\ImapIdentifier;
+use DirectoryTree\Imap\Enums\ImapResponseCode;
 use DirectoryTree\Imap\Enums\ImapResponseType;
 use DirectoryTree\Imap\Exceptions\ImapCommandException;
 use DirectoryTree\Imap\Exceptions\ImapConnectionClosedException;
@@ -155,7 +156,7 @@ test('response listeners observe subsequent replies without changing the command
     $connection->listen(function (ResponseReceived $event) use (&$events) {
         $events[] = $event;
     })->listen(function (ResponseReceived $event) use (&$alerts) {
-        if ($event->encrypted && $event->response->code()?->name() === 'ALERT') {
+        if ($event->encrypted && $event->response->code()?->is(ImapResponseCode::Alert)) {
             $alerts[] = $event;
         }
     });
