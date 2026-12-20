@@ -270,6 +270,22 @@ class ImapConnection implements ConnectionInterface
     }
 
     /**
+     * Dispatch the event to all registered listeners.
+     */
+    protected function dispatch(ResponseReceived $event): void
+    {
+        try {
+            foreach ($this->listeners as $listener) {
+                $listener($event);
+            }
+        } catch (Throwable $e) {
+            $this->disconnect();
+
+            throw $e;
+        }
+    }
+
+    /**
      * {@inheritDoc}
      */
     public function login(#[SensitiveParameter] string $user, #[SensitiveParameter] string $password): TaggedResponse
@@ -1044,17 +1060,7 @@ class ImapConnection implements ConnectionInterface
         $this->logger?->received($reply);
 
         if ($this->listeners && $reply instanceof Response) {
-            $event = new ResponseReceived($reply, $this->encrypted());
-
-            try {
-                foreach ($this->listeners as $listener) {
-                    $listener($event);
-                }
-            } catch (Throwable $e) {
-                $this->disconnect();
-
-                throw $e;
-            }
+            $this->dispatch(new ResponseReceived($reply, $this->encrypted()));
         }
 
         return $reply;
