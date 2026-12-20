@@ -68,8 +68,7 @@ class ImapTokenizer
     }
 
     /**
-     * Read the flags after an opening parenthesis. Keywords can contain
-     * "[", "<" and ">" and retain their spelling even when they look like NIL.
+     * Read flags as atoms after the opening parenthesis.
      *
      * @return list<Atom>
      */

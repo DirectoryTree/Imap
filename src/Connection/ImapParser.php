@@ -17,6 +17,7 @@ use DirectoryTree\Imap\Connection\Tokens\Number;
 use DirectoryTree\Imap\Connection\Tokens\ResponseCodeClose;
 use DirectoryTree\Imap\Connection\Tokens\ResponseCodeOpen;
 use DirectoryTree\Imap\Connection\Tokens\Token;
+use DirectoryTree\Imap\Enums\ParseContext;
 use DirectoryTree\Imap\Exceptions\ImapParserException;
 use Generator;
 
@@ -43,9 +44,9 @@ class ImapParser
         }
 
         return match ($tag->value) {
-            '+' => new ContinuationResponse($this->parseResponseTokens($tokens, 'continuation')),
-            '*' => new UntaggedResponse($this->parseResponseTokens($tokens, 'untagged')),
-            default => new TaggedResponse($this->parseResponseTokens($tokens, 'tagged')),
+            '+' => new ContinuationResponse($this->parseResponseTokens($tokens, ParseContext::ContinuationResponse)),
+            '*' => new UntaggedResponse($this->parseResponseTokens($tokens, ParseContext::UntaggedResponse)),
+            default => new TaggedResponse($this->parseResponseTokens($tokens, ParseContext::TaggedResponse)),
         };
     }
 
@@ -55,11 +56,11 @@ class ImapParser
      * @param  Generator<int, Token>  $tokens
      * @return list<Token|Data>
      */
-    protected function parseResponseTokens(Generator $tokens, string $type): array
+    protected function parseResponseTokens(Generator $tokens, ParseContext $context): array
     {
         $response = [$tokens->current()];
 
-        if ($type === 'continuation') {
+        if ($context === ParseContext::ContinuationResponse) {
             $tokens = $this->tokenizer->responseText();
         } else {
             $tokens->next();
@@ -70,7 +71,7 @@ class ImapParser
             }
         }
 
-        return $this->parseUntil($tokens, Crlf::class, "$type response", $response);
+        return $this->parseUntil($tokens, Crlf::class, $context, $response);
     }
 
     /**
@@ -94,13 +95,13 @@ class ImapParser
         if ($token instanceof ListOpen) {
             $tokens->next();
 
-            return new ListData($this->parseUntil($tokens, ListClose::class, 'list in response'));
+            return new ListData($this->parseUntil($tokens, ListClose::class, ParseContext::List));
         }
 
         if ($token instanceof ResponseCodeOpen) {
             $tokens->next();
 
-            return new ResponseCodeData($this->parseUntil($tokens, ResponseCodeClose::class, 'bracket group in response'));
+            return new ResponseCodeData($this->parseUntil($tokens, ResponseCodeClose::class, ParseContext::ResponseCode));
         }
 
         return $token;
@@ -114,18 +115,18 @@ class ImapParser
      * @param  list<Token|Data>  $elements
      * @return list<Token|Data>
      */
-    protected function parseUntil(Generator $tokens, string $closing, string $type, array $elements = []): array
+    protected function parseUntil(Generator $tokens, string $closing, ParseContext $context, array $elements = []): array
     {
         while ($token = $tokens->current()) {
             if ($token instanceof $closing) {
                 return $elements;
             }
 
-            if ($token instanceof ListOpen && $this->isFetchList($type, $elements)) {
+            if ($token instanceof ListOpen && $this->isFetchList($context, $elements)) {
                 $tokens->next();
 
-                $elements[] = new ListData($this->parseUntil($tokens, ListClose::class, 'FETCH attributes'));
-            } elseif ($token instanceof ListOpen && $this->isFlagList($type, $elements)) {
+                $elements[] = new ListData($this->parseUntil($tokens, ListClose::class, ParseContext::FetchAttributes));
+            } elseif ($token instanceof ListOpen && $this->isFlagList($context, $elements)) {
                 $elements[] = new ListData($this->tokenizer->readFlags());
             } elseif (! $token instanceof Crlf) {
                 $elements[] = $this->parseElement($tokens);
@@ -134,7 +135,7 @@ class ImapParser
             $tokens->next();
         }
 
-        throw new ImapParserException("Unterminated $type");
+        throw new ImapParserException("Unterminated {$context->value}");
     }
 
     /**
@@ -142,9 +143,9 @@ class ImapParser
      *
      * @param  list<Token|Data>  $elements
      */
-    protected function isFetchList(string $type, array $elements): bool
+    protected function isFetchList(ParseContext $context, array $elements): bool
     {
-        return $type === 'untagged response'
+        return $context === ParseContext::UntaggedResponse
             && count($elements) === 3
             && $elements[1] instanceof Number
             && $elements[2] instanceof Atom
@@ -156,12 +157,15 @@ class ImapParser
      *
      * @param  list<Token|Data>  $elements
      */
-    protected function isFlagList(string $type, array $elements): bool
+    protected function isFlagList(ParseContext $context, array $elements): bool
     {
         $previous = $elements[array_key_last($elements)] ?? null;
 
-        return $previous instanceof Atom
-            && strcasecmp($previous->value, 'FLAGS') === 0
-            && ($type === 'FETCH attributes' || ($type === 'untagged response' && count($elements) === 2));
+        if (! $previous instanceof Atom || strcasecmp($previous->value, 'FLAGS') !== 0) {
+            return false;
+        }
+
+        return $context === ParseContext::FetchAttributes
+            || ($context === ParseContext::UntaggedResponse && count($elements) === 2);
     }
 }
