@@ -122,7 +122,7 @@ test('raw command arguments reject injected commands before writing', function (
 test('the connection redacts login credentials and logs the IDLE exchange', function () {
     $stream = new FakeStream;
     $stream->feed([
-        '* OK Welcome',
+        '* OK [CAPABILITY IMAP4rev1] Welcome',
         'TAG1 OK Logged in',
         '+ idling',
         '* 4 EXISTS',
@@ -140,7 +140,7 @@ test('the connection redacts login credentials and logs the IDLE exchange', func
     $logger->assertSent('[redacted]');
     $logger->assertNotSent('TAG1 LOGIN "user" "secret"');
     $logger->assertSent('DONE');
-    $logger->assertReceived('* OK Welcome');
+    $logger->assertReceived('* OK [CAPABILITY IMAP4rev1] Welcome');
     $logger->assertReceived('* 4 EXISTS');
     $stream->assertWritten("TAG1 LOGIN \"user\" \"secret\"\r\n");
     $stream->assertWritten("DONE\r\n");
@@ -398,21 +398,29 @@ test('a BYE greeting explains the refusal and closes the stream on each connecti
     expect($connection->connected())->toBeFalse();
 })->with([false, true]);
 
-test('login success', function () {
-    $stream = new FakeStream;
-    $stream->open();
-
-    $stream->feed([
-        '* OK Welcome to IMAP',
-        'TAG1 OK Logged in',
-    ]);
-
-    $connection = new ImapConnection($stream);
+test('login requires TLS before sending any commands', function () {
+    $connection = ImapConnection::fake(['* OK Ready']);
     $connection->connect('imap.example.com');
 
-    $connection->login('foo', 'bar');
+    expect(fn () => $connection->login('user', 'secret'))->toThrow(LogicException::class, 'TLS');
 
-    $stream->assertWritten('TAG1 LOGIN "foo" "bar"');
+    $connection->stream()->assertNotWritten('CAPABILITY');
+    $connection->stream()->assertNotWritten('LOGIN');
+});
+
+test('login requests capabilities when the greeting omits them', function () {
+    $connection = ImapConnection::fake([
+        '* OK Ready',
+        '* CAPABILITY IMAP4rev1',
+        'TAG1 OK CAPABILITY completed',
+        'TAG2 OK Logged in',
+    ]);
+    $connection->connect('imap.example.com', options: ['encryption' => 'tls']);
+
+    expect($connection->login('foo', 'bar')->successful())->toBeTrue();
+
+    $connection->stream()->assertWritten('TAG1 CAPABILITY');
+    $connection->stream()->assertWritten('TAG2 LOGIN "foo" "bar"');
 });
 
 test('login failure', function () {
@@ -420,12 +428,12 @@ test('login failure', function () {
     $stream->open();
 
     $stream->feed([
-        '* OK Welcome to IMAP',
+        '* OK [CAPABILITY IMAP4rev1] Welcome',
         'TAG1 BAD Authentication failed',
     ]);
 
     $connection = new ImapConnection($stream);
-    $connection->connect('imap.example.com');
+    $connection->connect('imap.example.com', options: ['encryption' => 'tls']);
 
     $connection->login('foo', 'bar');
 })->throws(ImapCommandException::class, 'IMAP command "TAG1 LOGIN [redacted] [redacted]" failed. Response: "TAG1 BAD Authentication failed"');
@@ -434,12 +442,12 @@ test('login redacts credentials when the server rejects a literal', function () 
     $stream = new FakeStream;
     $stream->open();
     $stream->feed([
-        '* OK Welcome to IMAP',
+        '* OK [CAPABILITY IMAP4rev1] Welcome',
         'TAG1 NO Authentication unavailable',
     ]);
 
     $connection = new ImapConnection($stream);
-    $connection->connect('imap.example.com');
+    $connection->connect('imap.example.com', options: ['encryption' => 'tls']);
 
     expect(fn () => $connection->login('username', 'café-password'))
         ->toThrow(ImapCommandException::class, "TAG1 LOGIN [redacted] {14}\r\n[redacted]");
@@ -448,7 +456,9 @@ test('login redacts credentials when the server rejects a literal', function () 
 });
 
 test('login hides credentials in the stack trace when a literal contains a NUL byte', function () {
-    $connection = ImapConnection::fake();
+    $connection = ImapConnection::fake(['* OK [CAPABILITY IMAP4rev1] Ready']);
+    $connection->connect('imap.example.com', options: ['encryption' => 'tls']);
+
     $ignoreArgs = ini_set('zend.exception_ignore_args', '0');
 
     try {
@@ -468,12 +478,12 @@ test('a rejected login literal hides command arguments in the stack trace', func
     $stream = new FakeStream;
     $stream->open();
     $stream->feed([
-        '* OK Welcome to IMAP',
+        '* OK [CAPABILITY IMAP4rev1] Welcome',
         'TAG1 NO Authentication unavailable',
     ]);
 
     $connection = new ImapConnection($stream);
-    $connection->connect('imap.example.com');
+    $connection->connect('imap.example.com', options: ['encryption' => 'tls']);
 
     $ignoreArgs = ini_set('zend.exception_ignore_args', '0');
 
@@ -697,12 +707,12 @@ test('failed authentication does not expose credentials in the stack trace', fun
     $stream->open();
 
     $stream->feed([
-        '* OK Welcome to IMAP',
+        '* OK [CAPABILITY IMAP4rev1] Welcome',
         'TAG1 NO [AUTHENTICATIONFAILED] Invalid credentials',
     ]);
 
     $connection = new ImapConnection($stream);
-    $connection->connect('imap.example.com');
+    $connection->connect('imap.example.com', options: ['encryption' => 'tls']);
 
     try {
         if ($method === 'login') {
@@ -1439,7 +1449,7 @@ test('a UID search can retrieve the original message bytes with peek', function 
     $raw = "Subject: Welcome\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\nOlá, Montréal!\r\n";
 
     $connection = ImapConnection::fake([
-        '* OK Ready',
+        '* OK [CAPABILITY IMAP4rev1] Ready',
         'TAG1 OK LOGIN completed',
         '* 1 EXISTS',
         'TAG2 OK SELECT completed',
@@ -1452,7 +1462,7 @@ test('a UID search can retrieve the original message bytes with peek', function 
         'TAG5 OK LOGOUT completed',
     ]);
 
-    $connection->connect('imap.example.com');
+    $connection->connect('imap.example.com', options: ['encryption' => 'tls']);
     $connection->login('user', 'password');
     $connection->select('INBOX');
 
@@ -1961,8 +1971,8 @@ test('fetch intersects huge vanished ranges before expanding uids', function (st
 ]);
 
 test('login literal rejection does not expose credentials in exceptions', function (string $username, string $password, array $responses) {
-    $connection = ImapConnection::fake(['* OK Welcome', ...$responses]);
-    $connection->connect('localhost');
+    $connection = ImapConnection::fake(['* OK [CAPABILITY IMAP4rev1] Welcome', ...$responses]);
+    $connection->connect('localhost', options: ['encryption' => 'tls']);
 
     try {
         $connection->login($username, $password);

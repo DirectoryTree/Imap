@@ -54,7 +54,7 @@ interface ConnectionInterface
     /**
      * Send a "LOGIN" command.
      *
-     * Login to a new session.
+     * Requires TLS and a server that does not advertise LOGINDISABLED.
      *
      * @see https://datatracker.ietf.org/doc/html/rfc9051#name-login-command
      */

@@ -1,6 +1,7 @@
 <?php
 
 use DirectoryTree\Imap\Connection\ImapConnection;
+use DirectoryTree\Imap\Exceptions\ImapCapabilityException;
 use DirectoryTree\Imap\Exceptions\ImapCommandException;
 use DirectoryTree\Imap\Exceptions\ImapConnectionClosedException;
 
@@ -35,6 +36,47 @@ test('STARTTLS discards the greeting and requests fresh capabilities once on dem
     expect($connection->capabilities()->supports('AUTH'))->toBeTrue();
     $connection->stream()->assertWritten("TAG2 CAPABILITY\r\n");
     $connection->stream()->assertNotWritten('CAPABILITY');
+});
+
+test('login respects LOGINDISABLED in the TLS greeting without sending a command', function () {
+    $connection = ImapConnection::fake(['* OK [CAPABILITY IMAP4rev1 logindisabled] Ready']);
+    $connection->connect('imap.example.com', options: ['encryption' => 'tls']);
+
+    expect(fn () => $connection->login('user', 'secret'))->toThrow(ImapCapabilityException::class, 'LOGINDISABLED');
+
+    $connection->stream()->assertNotWritten('CAPABILITY');
+    $connection->stream()->assertNotWritten('LOGIN');
+});
+
+test('login respects LOGINDISABLED returned by CAPABILITY', function () {
+    $connection = ImapConnection::fake([
+        '* OK Ready',
+        '* CAPABILITY IMAP4rev1 LOGINDISABLED',
+        'TAG1 OK CAPABILITY completed',
+    ]);
+    $connection->connect('imap.example.com', options: ['encryption' => 'tls']);
+
+    expect(fn () => $connection->login('user', 'café-password'))->toThrow(ImapCapabilityException::class);
+
+    $connection->stream()->assertWritten('TAG1 CAPABILITY');
+    $connection->stream()->assertNotWritten('LOGIN');
+    $connection->stream()->assertNotWritten('café-password');
+});
+
+test('login uses the capabilities advertised after STARTTLS', function () {
+    $connection = ImapConnection::fake([
+        '* OK [CAPABILITY IMAP4rev1 STARTTLS LOGINDISABLED] Ready',
+        'TAG1 OK Begin TLS',
+        '* CAPABILITY IMAP4rev1 AUTH=PLAIN',
+        'TAG2 OK CAPABILITY completed',
+        'TAG3 OK Logged in',
+    ]);
+    $connection->connect('imap.example.com', options: ['encryption' => 'starttls']);
+    $connection->login('user', 'secret');
+
+    $connection->stream()->assertWritten('TAG1 STARTTLS');
+    $connection->stream()->assertWritten('TAG2 CAPABILITY');
+    $connection->stream()->assertWritten('TAG3 LOGIN "user" "secret"');
 });
 
 test('login replaces the advertised capabilities with the tagged response code', function () {
@@ -99,7 +141,7 @@ test('a failed login preserves the capabilities advertised before authentication
 
 test('a tagged success after BYE cannot supply capabilities for a closed connection', function () {
     $connection = ImapConnection::fake([
-        '* OK Ready',
+        '* OK [CAPABILITY IMAP4rev1] Ready',
         '* BYE Closing connection',
         'TAG1 OK [CAPABILITY IMAP4rev1 IDLE] Logged in',
     ]);

@@ -12,7 +12,7 @@ use DirectoryTree\Imap\Enums\ImapResponseType;
 test('IMAP4rev1 selects the inbox, fetches a message and marks it for deletion', function () {
     $stream = new FakeStream;
     $stream->feed([
-        '* OK IMAP4rev1 ready',
+        '* OK [CAPABILITY IMAP4rev1] Ready',
         'TAG1 OK Logged in',
         '* 18 EXISTS',
         '* FLAGS (\\Answered \\Flagged \\Deleted \\Seen \\Draft)',
@@ -140,7 +140,7 @@ test('IMAP4rev2 upgrades to TLS, enables rev2 and fetches a header literal', fun
 test('IMAP4rev1 SEARCH returns message numbers and an empty list for no matches', function () {
     $stream = new FakeStream;
     $stream->feed([
-        '* OK IMAP4rev1 ready',
+        '* OK [CAPABILITY IMAP4rev1] Ready',
         'TAG1 OK Logged in',
         '* 900 EXISTS',
         '* 0 RECENT',
