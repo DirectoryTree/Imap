@@ -66,6 +66,24 @@ tells the server to leave the message's read status unchanged.
 
 For fluent queries, MIME parsing and attachment handling, see [ImapEngine](https://imapengine.com).
 
+## Server capabilities
+
+Use `capabilities()` to check what the server currently advertises.
+
+```php
+$supportsIdle = $connection->capabilities()->supports('IDLE');
+```
+
+The connection remembers the capabilities in the server greeting and discards them after
+`STARTTLS`. When `login()` or `authenticate()` succeeds, the connection replaces the list
+with the one in the server's `[CAPABILITY ...]` response code. If the server omits the
+list, the next call to `capabilities()` requests it.
+
+Call `capability()` to force a refresh and get the raw server response.
+
+`login()` requires TLS and refuses to send credentials if the server advertises
+`LOGINDISABLED`. If the connection has no current list, `login()` requests it first.
+
 ## Listening for responses
 
 Use `listen()` to receive a `ResponseReceived` event for each tagged, untagged and continuation
@@ -165,3 +183,12 @@ Include `ALL` to read the matches through `identifiers()`. With `SAVE` alone, `r
 
 IMAP4rev2 includes these options. IMAP4rev1 servers need `ESEARCH` for result values
 and `SEARCHRES` for `SAVE`.
+
+## Connection API changes in v2
+
+Use the connection's command methods to send commands and `listen()` to observe replies.
+The connection now handles `send()`, `write()` and `read()` internally.
+
+If you configure a custom stream, keep a reference to the stream you pass to `ImapConnection`.
+In tests, `ImapConnection::fake()` still exposes `stream()` for queuing responses and checking
+what was written.

@@ -2,6 +2,11 @@
 
 namespace DirectoryTree\Imap;
 
+use DirectoryTree\Imap\Connection\Responses\Response;
+use DirectoryTree\Imap\Connection\Responses\UntaggedResponse;
+use DirectoryTree\Imap\Connection\Tokens\Token;
+use DirectoryTree\Imap\Enums\ImapResponseCode;
+use DirectoryTree\Imap\Enums\ImapResponseType;
 use DirectoryTree\Imap\Exceptions\ImapCapabilityException;
 
 readonly class Capabilities
@@ -45,6 +50,27 @@ readonly class Capabilities
         }
 
         return new static($items);
+    }
+
+    /**
+     * Read an untagged CAPABILITY response or a [CAPABILITY ...] response code.
+     */
+    public static function fromResponse(Response $response): ?static
+    {
+        $code = $response->code();
+
+        if ($response instanceof UntaggedResponse && $response->is(ImapResponseType::Capability)) {
+            $tokens = $response->data();
+        } elseif ($code?->is(ImapResponseCode::Capability)) {
+            $tokens = $code->tokensAfter(1);
+        } else {
+            return null;
+        }
+
+        return static::from(...array_map(
+            fn (Token $token) => Capability::make($token->value),
+            $tokens,
+        ));
     }
 
     /**
