@@ -62,6 +62,15 @@ test('send validates all tokens before writing a literal command', function () {
     $stream->assertNotWritten('TAG1');
 });
 
+test('send does not retain invalid login literals', function () {
+    $connection = ImapConnection::fake();
+
+    expect(fn () => $connection->send('LOGIN', [['secret-password', 'unused']]))
+        ->toThrow(InvalidArgumentException::class);
+
+    expect(var_export($connection, true))->not->toContain('secret-password');
+});
+
 test('store accepts system flags and custom keywords', function () {
     $stream = new FakeStream;
     $stream->open();
@@ -310,6 +319,23 @@ test('login redacts credentials when the server rejects a literal', function () 
     $stream->assertNotWritten('café-password');
 });
 
+test('login hides credentials in the stack trace when a literal contains a NUL byte', function () {
+    $connection = ImapConnection::fake();
+    $ignoreArgs = ini_set('zend.exception_ignore_args', '0');
+
+    try {
+        expect(fn () => $connection->login('username', "pass\0word"))
+            ->toThrow(function (InvalidArgumentException $exception) {
+                $arguments = array_column($exception->getTrace(), 'args');
+
+                expect($arguments[0][0])->toBeInstanceOf(SensitiveParameterValue::class);
+                expect($arguments[1][0])->toBeInstanceOf(SensitiveParameterValue::class);
+            });
+    } finally {
+        ini_set('zend.exception_ignore_args', $ignoreArgs);
+    }
+});
+
 test('a rejected login literal hides command arguments in the stack trace', function () {
     $stream = new FakeStream;
     $stream->open();
@@ -330,8 +356,10 @@ test('a rejected login literal hides command arguments in the stack trace', func
 
                 expect($arguments['make'][0])->toBeInstanceOf(SensitiveParameterValue::class);
                 expect($arguments['assertContinuationResponse'][0])->toBeInstanceOf(SensitiveParameterValue::class);
+                expect(print_r($arguments['assertNextResponse'], true))->not->toContain('café-password');
                 expect($arguments['send'][1])->toBeInstanceOf(SensitiveParameterValue::class);
                 expect($arguments['execute'][1])->toBeInstanceOf(SensitiveParameterValue::class);
+                expect($arguments['login'][0])->toBeInstanceOf(SensitiveParameterValue::class);
             });
     } finally {
         ini_set('zend.exception_ignore_args', $ignoreArgs);
