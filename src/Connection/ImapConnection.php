@@ -18,6 +18,7 @@ use DirectoryTree\Imap\Enums\ImapAuthMechanism;
 use DirectoryTree\Imap\Enums\ImapIdentifier;
 use DirectoryTree\Imap\Enums\ImapResponseType;
 use DirectoryTree\Imap\Exceptions\Exception as ImapException;
+use DirectoryTree\Imap\Exceptions\ImapCapabilityException;
 use DirectoryTree\Imap\Exceptions\ImapCommandException;
 use DirectoryTree\Imap\Exceptions\ImapConnectionClosedException;
 use DirectoryTree\Imap\Exceptions\ImapConnectionFailedException;
@@ -290,6 +291,14 @@ class ImapConnection implements ConnectionInterface
      */
     public function login(#[SensitiveParameter] string $user, #[SensitiveParameter] string $password): TaggedResponse
     {
+        if (! $this->encrypted()) {
+            throw new LogicException('LOGIN requires a TLS connection.');
+        }
+
+        if ($this->capabilities()->has('LOGINDISABLED')) {
+            throw new ImapCapabilityException('The IMAP server has disabled LOGIN (LOGINDISABLED).');
+        }
+
         $response = $this->execute('LOGIN', CommandArgument::literal([$user, $password]));
 
         $this->capabilities = Capabilities::fromResponse($response);

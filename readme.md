@@ -81,6 +81,9 @@ list, the next call to `capabilities()` requests it.
 
 Call `capability()` to force a refresh and get the raw server response.
 
+`login()` requires TLS and refuses to send credentials if the server advertises
+`LOGINDISABLED`. If the connection has no current list, `login()` requests it first.
+
 ## Listening for responses
 
 Use `listen()` to receive a `ResponseReceived` event for each tagged, untagged and continuation
