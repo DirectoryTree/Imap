@@ -66,6 +66,34 @@ tells the server to leave the message's read status unchanged.
 
 For fluent queries, MIME parsing and attachment handling, see [ImapEngine](https://imapengine.com).
 
+## Listening for responses
+
+Use `listen()` to receive a `ResponseReceived` event for each tagged, untagged and continuation
+response, including during IDLE. Register before `connect()` to include the server greeting.
+
+The event contains the parsed response and tells you whether TLS was active when it arrived.
+For example, you can collect server alerts received over TLS.
+
+```php
+use DirectoryTree\Imap\Connection\Events\ResponseReceived;
+
+$alerts = [];
+
+$connection->listen(function (ResponseReceived $event) use (&$alerts) {
+    if ($event->encrypted && $event->response->code()?->name() === 'ALERT') {
+        $alerts[] = $event->response->text();
+    }
+});
+```
+
+`text()` returns the message without the response code, or `null` if there is no message.
+[IMAP4rev2](https://www.rfc-editor.org/rfc/rfc9051.html#section-7.1) recommends ignoring alerts
+received over an unencrypted connection. If you display them, clearly mark them as potentially suspicious.
+
+Listeners run in registration order while the connection reads a reply. Avoid sending commands
+on the same connection from a listener. If a listener throws, the connection closes and the
+exception propagates to the caller. The destructor suppresses listener errors during automatic logout.
+
 ## Search return options
 
 You can count unread messages and save the matches on the server without downloading every UID.

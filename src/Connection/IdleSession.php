@@ -186,7 +186,7 @@ class IdleSession
 
             $response = $this->connection->read();
         } catch (ImapConnectionTimedOutException $e) {
-            if (! $this->ready) {
+            if ($this->active && ! $this->ready) {
                 $this->connection->disconnect();
 
                 throw new ImapConnectionClosedException('Timed out waiting for the IDLE continuation', previous: $e);

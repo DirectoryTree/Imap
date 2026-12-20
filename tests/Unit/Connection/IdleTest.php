@@ -1,5 +1,6 @@
 <?php
 
+use DirectoryTree\Imap\Connection\Events\ResponseReceived;
 use DirectoryTree\Imap\Connection\IdleSession;
 use DirectoryTree\Imap\Connection\ImapCommand;
 use DirectoryTree\Imap\Connection\ImapConnection;
@@ -183,6 +184,27 @@ test('idle preserves updates before continuation and while ending', function () 
     $stream->assertWritten('TAG2 NOOP');
 });
 
+test('response listeners observe the entire idle exchange without consuming updates', function () {
+    $connection = ImapConnection::fake([
+        '* OK Welcome',
+        '+ idling',
+        '* OK [ALERT] Quota exceeded',
+        'TAG1 OK IDLE completed',
+    ]);
+    $connection->connect('localhost');
+
+    $messages = [];
+    $connection->listen(function (ResponseReceived $event) use (&$messages) {
+        $messages[] = $event->response->text();
+    });
+
+    $session = $connection->idle();
+
+    expect((string) $session->responses()->current())->toBe('* OK [ALERT] Quota exceeded');
+    expect($session->finish())->toBeEmpty();
+    expect($messages)->toBe(['idling', 'Quota exceeded', 'IDLE completed']);
+});
+
 test('idle rejection is reported immediately', function () {
     $stream = new FakeStream;
     $stream->open();
@@ -248,6 +270,22 @@ test('idle can finish after a read timeout without losing queued changes', funct
 
     expect((string) $session->finish()->first())->toBe('* 3 EXPUNGE');
     $stream->assertWritten('DONE');
+});
+
+test('idle preserves a timeout thrown by a listener on the continuation', function () {
+    $connection = ImapConnection::fake(['* OK Welcome', '+ idling']);
+    $connection->connect('localhost');
+
+    $exception = new ImapConnectionTimedOutException('Listener timed out');
+    $connection->listen(fn () => throw $exception);
+
+    $session = $connection->idle();
+
+    expect(fn () => $session->responses()->current())
+        ->toThrow(fn (ImapConnectionTimedOutException $e) => expect($e)->toBe($exception));
+
+    expect($session->active())->toBeFalse();
+    expect($connection->connected())->toBeFalse();
 });
 
 test('a timeout before continuation closes the ambiguous session', function () {

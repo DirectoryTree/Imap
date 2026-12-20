@@ -4,6 +4,7 @@ namespace DirectoryTree\Imap\Connection\Responses;
 
 use DirectoryTree\Imap\Connection\Responses\Data\Data;
 use DirectoryTree\Imap\Connection\Responses\Data\ResponseCodeData;
+use DirectoryTree\Imap\Connection\Tokens\Text;
 use DirectoryTree\Imap\Connection\Tokens\Token;
 use Stringable;
 
@@ -51,6 +52,16 @@ class Response implements Stringable
         $code = $this->tokenAt(static::DATA_OFFSET);
 
         return $code instanceof ResponseCodeData ? $code : null;
+    }
+
+    /**
+     * Get the response text without the optional response code.
+     */
+    public function text(): ?string
+    {
+        $text = $this->tokenAt(count($this->tokens) - 1);
+
+        return $text instanceof Text ? $text->value : null;
     }
 
     /**

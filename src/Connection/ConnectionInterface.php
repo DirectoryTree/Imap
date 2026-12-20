@@ -2,9 +2,11 @@
 
 namespace DirectoryTree\Imap\Connection;
 
+use Closure;
 use DateTimeInterface;
 use DirectoryTree\Imap\AppendResult;
 use DirectoryTree\Imap\Collections\ResponseCollection;
+use DirectoryTree\Imap\Connection\Events\ResponseReceived;
 use DirectoryTree\Imap\Connection\Responses\Data\Data;
 use DirectoryTree\Imap\Connection\Responses\Response;
 use DirectoryTree\Imap\Connection\Responses\TaggedResponse;
@@ -44,6 +46,13 @@ interface ConnectionInterface
      * Determine if the current session is connected.
      */
     public function connected(): bool;
+
+    /**
+     * Register a listener for each response received from the server.
+     *
+     * @param  Closure(ResponseReceived): void  $listener
+     */
+    public function listen(Closure $listener): static;
 
     /**
      * Read and parse the next reply from the stream.
