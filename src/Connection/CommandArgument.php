@@ -5,6 +5,7 @@ namespace DirectoryTree\Imap\Connection;
 use DirectoryTree\Imap\Support\Assert;
 use DirectoryTree\Imap\Support\Str;
 use InvalidArgumentException;
+use SensitiveParameter;
 
 class CommandArgument
 {
@@ -29,7 +30,7 @@ class CommandArgument
     /**
      * Make one or more literals.
      */
-    public static function literal(array|string $string): array|string
+    public static function literal(#[SensitiveParameter] array|string $string): array|string
     {
         if (is_array($string)) {
             $result = [];
