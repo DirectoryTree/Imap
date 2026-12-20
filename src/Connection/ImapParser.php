@@ -17,6 +17,7 @@ use DirectoryTree\Imap\Connection\Tokens\Number;
 use DirectoryTree\Imap\Connection\Tokens\ResponseCodeClose;
 use DirectoryTree\Imap\Connection\Tokens\ResponseCodeOpen;
 use DirectoryTree\Imap\Connection\Tokens\Token;
+use DirectoryTree\Imap\Enums\ImapResponseType;
 use DirectoryTree\Imap\Enums\ParseContext;
 use DirectoryTree\Imap\Exceptions\ImapParserException;
 use Generator;
@@ -80,7 +81,7 @@ class ImapParser
     protected function isStatus(?Token $token): bool
     {
         return $token instanceof Atom
-            && in_array(strtoupper($token->value), ['OK', 'NO', 'BAD', 'PREAUTH', 'BYE'], true);
+            && ImapResponseType::tryFrom(strtoupper($token->value))?->hasStatusText();
     }
 
     /**
@@ -149,7 +150,7 @@ class ImapParser
             && count($elements) === 3
             && $elements[1] instanceof Number
             && $elements[2] instanceof Atom
-            && strcasecmp($elements[2]->value, 'FETCH') === 0;
+            && strcasecmp($elements[2]->value, ImapResponseType::Fetch->value) === 0;
     }
 
     /**
@@ -161,7 +162,7 @@ class ImapParser
     {
         $previous = $elements[array_key_last($elements)] ?? null;
 
-        if (! $previous instanceof Atom || strcasecmp($previous->value, 'FLAGS') !== 0) {
+        if (! $previous instanceof Atom || strcasecmp($previous->value, ImapResponseType::Flags->value) !== 0) {
             return false;
         }
 

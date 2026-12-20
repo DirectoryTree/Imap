@@ -7,6 +7,7 @@ use DirectoryTree\Imap\Collections\MessageCollection;
 use DirectoryTree\Imap\Collections\ResponseCollection;
 use DirectoryTree\Imap\Collections\VanishedCollection;
 use DirectoryTree\Imap\Enums\ImapIdentifier;
+use DirectoryTree\Imap\Enums\ImapResponseType;
 
 class FetchResult
 {
@@ -102,9 +103,15 @@ class FetchResult
         $fetches = [];
         $keysBySequence = [];
 
-        foreach ($responses->untagged('FETCH', 'EXPUNGE', 'VANISHED') as $response) {
-            if ($response->name() !== 'FETCH') {
-                if ($response->name() === 'EXPUNGE' || ! Vanished::fromResponse($response)->earlier()) {
+        $updates = $responses->untagged(
+            ImapResponseType::Fetch,
+            ImapResponseType::Expunge,
+            ImapResponseType::Vanished,
+        );
+
+        foreach ($updates as $response) {
+            if (! $response->is(ImapResponseType::Fetch)) {
+                if ($response->is(ImapResponseType::Expunge) || ! Vanished::fromResponse($response)->earlier()) {
                     $keysBySequence = [];
                 }
 

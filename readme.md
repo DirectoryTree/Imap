@@ -102,6 +102,7 @@ For example, you can track the message count while `noop()` returns its usual ta
 ```php
 use DirectoryTree\Imap\Connection\Events\ResponseReceived;
 use DirectoryTree\Imap\Connection\Responses\UntaggedResponse;
+use DirectoryTree\Imap\Enums\ImapResponseType;
 
 $selection = $connection->select('INBOX');
 $count = $selection->exists();
@@ -113,9 +114,9 @@ $connection->listen(function (ResponseReceived $event) use (&$count) {
         return;
     }
 
-    if ($response->name() === 'EXISTS') {
+    if ($response->is(ImapResponseType::Exists)) {
         $count = $response->number();
-    } elseif ($response->name() === 'EXPUNGE') {
+    } elseif ($response->is(ImapResponseType::Expunge)) {
         $count--;
     }
 });
@@ -132,6 +133,13 @@ During `select()` or `examine()`, listeners can receive updates for both mailbox
 Initialize the new mailbox from the completed selection. `$selection->updates()` excludes
 updates before [`[CLOSED]`](https://www.rfc-editor.org/rfc/rfc9051.html#section-7.1).
 If the server omits that marker, it returns all mailbox updates from the selection.
+
+You can also filter a collection by response type. Both `untagged()` and `is()` accept
+case-insensitive strings, so you can match server extensions alongside known types.
+
+```php
+$responses = $selection->responses()->untagged(ImapResponseType::Exists, 'X-NOTICE');
+```
 
 ## Search return options
 

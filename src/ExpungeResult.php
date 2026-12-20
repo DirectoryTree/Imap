@@ -4,6 +4,7 @@ namespace DirectoryTree\Imap;
 
 use DirectoryTree\Imap\Collections\ResponseCollection;
 use DirectoryTree\Imap\Collections\VanishedCollection;
+use DirectoryTree\Imap\Enums\ImapResponseType;
 
 class ExpungeResult
 {
@@ -25,7 +26,7 @@ class ExpungeResult
     {
         $numbers = [];
 
-        foreach ($responses->untagged('EXPUNGE') as $response) {
+        foreach ($responses->untagged(ImapResponseType::Expunge) as $response) {
             if (($number = $response->number()) !== null) {
                 $numbers[] = $number;
             }

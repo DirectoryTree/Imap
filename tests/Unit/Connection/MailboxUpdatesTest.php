@@ -3,6 +3,7 @@
 use DirectoryTree\Imap\Connection\Events\ResponseReceived;
 use DirectoryTree\Imap\Connection\ImapConnection;
 use DirectoryTree\Imap\Connection\Responses\UntaggedResponse;
+use DirectoryTree\Imap\Enums\ImapResponseType;
 
 test('listeners receive mailbox updates in order without changing the NOOP result', function () {
     $connection = ImapConnection::fake([
@@ -50,7 +51,7 @@ test('listeners see both requested and unsolicited FETCH data while the result s
 
     $updates = [];
     $connection->listen(function (ResponseReceived $event) use (&$updates) {
-        if ($event->response instanceof UntaggedResponse && $event->response->name() === 'FETCH') {
+        if ($event->response instanceof UntaggedResponse && $event->response->is(ImapResponseType::Fetch)) {
             $updates[] = $event->response;
         }
     });

@@ -15,6 +15,7 @@ use DirectoryTree\Imap\Connection\Responses\UntaggedResponse;
 use DirectoryTree\Imap\Connection\Streams\FakeStream;
 use DirectoryTree\Imap\Connection\Streams\ImapStream;
 use DirectoryTree\Imap\Enums\ImapIdentifier;
+use DirectoryTree\Imap\Enums\ImapResponseType;
 use DirectoryTree\Imap\Exceptions\ImapCommandException;
 use DirectoryTree\Imap\Exceptions\ImapConnectionClosedException;
 use DirectoryTree\Imap\Exceptions\ImapConnectionFailedException;
@@ -940,7 +941,7 @@ test('status folder', function () {
 
     $stream->assertWritten('TAG1 STATUS "INBOX" (MESSAGES UNSEEN UIDNEXT UIDVALIDITY)');
 
-    expect($response->type()->is('STATUS'))->toBeTrue();
+    expect($response->is(ImapResponseType::Status))->toBeTrue();
 });
 
 test('status requires an untagged STATUS response even when the command succeeds', function () {
@@ -1605,7 +1606,7 @@ test('search', function () {
     $result = $connection->search(['ALL']);
     $stream->assertWritten('TAG1 UID SEARCH ALL');
 
-    expect($result->response()->type()->is('SEARCH'))->toBeTrue();
+    expect($result->response()->is(ImapResponseType::Search))->toBeTrue();
     expect($result->identifiers()->all())->toBe([1, 2, 3]);
 });
 
@@ -1626,7 +1627,7 @@ test('capability', function () {
 
     $stream->assertWritten('TAG1 CAPABILITY');
 
-    expect($response->type()->is('CAPABILITY'))->toBeTrue();
+    expect($response->is(ImapResponseType::Capability))->toBeTrue();
 });
 
 test('id with no parameters', function () {
@@ -1646,7 +1647,7 @@ test('id with no parameters', function () {
 
     $stream->assertWritten('TAG1 ID NIL');
 
-    expect($response->type()->is('ID'))->toBeTrue();
+    expect($response->is(ImapResponseType::Id))->toBeTrue();
 });
 
 test('id with parameters', function () {
@@ -1670,7 +1671,7 @@ test('id with parameters', function () {
 
     $stream->assertWritten('TAG1 ID ("name" "Acme IMAP Server" "version" "2.0" "support_id" "true")');
 
-    expect($response->type()->is('ID'))->toBeTrue();
+    expect($response->is(ImapResponseType::Id))->toBeTrue();
 });
 
 test('id escapes special characters to prevent command injection', function () {
@@ -1714,7 +1715,7 @@ test('expunge preserves repeated sequence numbers and the complete server respon
     expect($result)->toBeInstanceOf(ExpungeResult::class);
     expect($result->sequenceNumbers())->toBe([3, 3]);
     expect($result->vanished())->toBeEmpty();
-    expect($result->responses()->untagged('EXISTS'))->toHaveCount(1);
+    expect($result->responses()->untagged(ImapResponseType::Exists))->toHaveCount(1);
     expect((string) $result->responses()->last())->toBe('TAG1 OK EXPUNGE completed');
 });
 

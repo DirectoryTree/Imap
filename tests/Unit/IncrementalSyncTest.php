@@ -2,6 +2,7 @@
 
 use DirectoryTree\Imap\Connection\ImapConnection;
 use DirectoryTree\Imap\Connection\Streams\FakeStream;
+use DirectoryTree\Imap\Enums\ImapResponseType;
 use DirectoryTree\Imap\Fetch\ChangedSince;
 use DirectoryTree\Imap\Selection\CondStore;
 use DirectoryTree\Imap\Selection\QuickResync;
@@ -108,7 +109,7 @@ test('selection ignores response names in status text', function () {
 
     expect($result->exists())->toBe(4);
     expect($result->changes()->messages())->toBeEmpty();
-    expect($result->responses()->untagged('OK'))->toHaveCount(2);
+    expect($result->responses()->untagged(ImapResponseType::Ok))->toHaveCount(2);
     $connection->disconnect();
 });
 

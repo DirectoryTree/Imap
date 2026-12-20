@@ -3,6 +3,7 @@
 use DirectoryTree\Imap\Connection\ImapConnection;
 use DirectoryTree\Imap\Connection\Streams\FakeStream;
 use DirectoryTree\Imap\Enums\ImapIdentifier;
+use DirectoryTree\Imap\Enums\ImapResponseType;
 use DirectoryTree\Imap\Enums\ImapSortKey;
 use DirectoryTree\Imap\Fetch\ChangedSince;
 use DirectoryTree\Imap\ImapSort;
@@ -359,7 +360,7 @@ test('list supports selection options multiple patterns and status return data',
 
     $stream->assertWritten('TAG1 LIST (SUBSCRIBED RECURSIVEMATCH) "" ("INBOX" "Shared/*") RETURN (CHILDREN STATUS (MESSAGES UNSEEN))');
     expect($responses)->toHaveCount(2);
-    expect($responses->last()->type()->is('STATUS'))->toBeTrue();
+    expect($responses->last()->is(ImapResponseType::Status))->toBeTrue();
 });
 
 test('list rejects injected selection and return options before writing', function (array $selection, array $return) {

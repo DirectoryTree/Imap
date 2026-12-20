@@ -5,6 +5,7 @@ namespace DirectoryTree\Imap\Selection;
 use DirectoryTree\Imap\Collections\ResponseCollection;
 use DirectoryTree\Imap\Connection\Responses\Data\ListData;
 use DirectoryTree\Imap\Connection\Responses\UntaggedResponse;
+use DirectoryTree\Imap\Enums\ImapResponseType;
 use DirectoryTree\Imap\FetchResult;
 
 class Result
@@ -39,8 +40,8 @@ class Result
 
         foreach ($current->untagged() as $response) {
             match ($response->name()) {
-                'EXISTS' => $exists = $response->number(),
-                'RECENT' => $recent = $response->number(),
+                ImapResponseType::Exists->value => $exists = $response->number(),
+                ImapResponseType::Recent->value => $recent = $response->number(),
                 default => null,
             };
 
@@ -163,7 +164,12 @@ class Result
      */
     public function updates(): ResponseCollection
     {
-        return $this->changes->responses()->untagged('EXISTS', 'EXPUNGE', 'FLAGS', 'FETCH');
+        return $this->changes->responses()->untagged(
+            ImapResponseType::Exists,
+            ImapResponseType::Expunge,
+            ImapResponseType::Flags,
+            ImapResponseType::Fetch,
+        );
     }
 
     /**
