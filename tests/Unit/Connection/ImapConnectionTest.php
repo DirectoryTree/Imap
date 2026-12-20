@@ -215,9 +215,58 @@ test('connect success', function () {
 
     expect($connection->connected())->toBeFalse();
 
-    $connection->connect('imap.example.com', 143);
+    $greeting = $connection->connect('imap.example.com', 143);
 
     expect($connection->connected())->toBeTrue();
+    expect($greeting->name())->toBe('OK');
+});
+
+test('a pre-authenticated connection can select a mailbox immediately', function () {
+    $stream = new FakeStream;
+    $stream->feed([
+        '* PreAuth [CAPABILITY IMAP4rev1] Already authenticated',
+        '* 0 EXISTS',
+        'TAG1 OK SELECT completed',
+    ]);
+
+    $connection = new ImapConnection($stream);
+    $greeting = $connection->connect('imap.example.com', options: ['encryption' => 'tls']);
+
+    expect($greeting->name())->toBe('PREAUTH');
+    expect($greeting->code()->values())->toBe(['CAPABILITY', 'IMAP4rev1']);
+
+    $connection->select('INBOX');
+
+    $stream->assertWritten('TAG1 SELECT "INBOX"');
+});
+
+test('connect returns the original greeting after STARTTLS', function () {
+    $stream = new FakeStream;
+    $stream->feed([
+        '* OK Welcome',
+        'TAG1 OK Begin TLS negotiation',
+    ]);
+
+    $connection = new ImapConnection($stream);
+    $greeting = $connection->connect('imap.example.com', options: ['encryption' => 'starttls']);
+
+    expect((string) $greeting)->toBe('* OK Welcome');
+
+    $stream->assertWritten('TAG1 STARTTLS');
+});
+
+test('connect closes a pre-authenticated connection when STARTTLS is required', function () {
+    $stream = new FakeStream;
+    $stream->feed('* PREAUTH Already authenticated');
+
+    $connection = new ImapConnection($stream);
+
+    expect(fn () => $connection->connect('imap.example.com', options: ['encryption' => 'starttls']))
+        ->toThrow(ImapConnectionFailedException::class);
+
+    expect($connection->connected())->toBeFalse();
+
+    $stream->assertNotWritten('STARTTLS');
 });
 
 test('connect rejects client certificates on a plaintext connection', function () {

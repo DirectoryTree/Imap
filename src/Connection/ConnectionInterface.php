@@ -29,11 +29,11 @@ use SensitiveParameterValue;
 interface ConnectionInterface
 {
     /**
-     * Open a new connection.
+     * Open a new connection and return the server's initial OK or PREAUTH greeting.
      *
      * @see https://datatracker.ietf.org/doc/html/rfc9051#name-state-and-flow-diagram
      */
-    public function connect(string $host, ?int $port = null, #[SensitiveParameter] array $options = []): void;
+    public function connect(string $host, ?int $port = null, #[SensitiveParameter] array $options = []): UntaggedResponse;
 
     /**
      * Close the current connection.
