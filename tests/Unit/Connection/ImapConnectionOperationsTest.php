@@ -226,7 +226,7 @@ test('search saves results for a subsequent fetch without receiving identifiers'
         ->and($result->count())->toBeNull()
         ->and($result->responses()->toArray())->toBe([
             ['*', '5', 'EXISTS'],
-            ['TAG1', 'OK', 'SEARCH', 'completed'],
+            ['TAG1', 'OK', 'SEARCH completed'],
         ]);
 
     $messages = $connection->fetch('$', 'FLAGS')->messages();
