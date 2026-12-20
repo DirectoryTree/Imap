@@ -112,6 +112,7 @@ class FetchResult
             }
 
             $data = FetchedMessageData::fromResponse($response);
+
             $sequence = $data->sequenceNumber();
 
             if ($identifier === ImapIdentifier::MessageNumber) {
