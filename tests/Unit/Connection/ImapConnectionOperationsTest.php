@@ -226,7 +226,7 @@ test('search saves results for a subsequent fetch without receiving identifiers'
         ->and($result->count())->toBeNull()
         ->and($result->responses()->toArray())->toBe([
             ['*', '5', 'EXISTS'],
-            ['TAG1', 'OK', 'SEARCH', 'completed'],
+            ['TAG1', 'OK', 'SEARCH completed'],
         ]);
 
     $messages = $connection->fetch('$', 'FLAGS')->messages();
@@ -382,7 +382,7 @@ test('search results keep the modification sequence separate from identifiers', 
         ->and($result->responses()->toArray())->toBe([
             ['*', '5', 'EXISTS'],
             ['*', $command, '42', '7', ['MODSEQ', '1236']],
-            ['TAG1', 'OK', $command, 'completed'],
+            ['TAG1', 'OK', "$command completed"],
         ]);
 
     $connection->disconnect();
