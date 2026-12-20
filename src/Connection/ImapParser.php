@@ -18,14 +18,10 @@ use DirectoryTree\Imap\Connection\Tokens\ResponseCodeClose;
 use DirectoryTree\Imap\Connection\Tokens\ResponseCodeOpen;
 use DirectoryTree\Imap\Connection\Tokens\Token;
 use DirectoryTree\Imap\Exceptions\ImapParserException;
+use Generator;
 
 class ImapParser
 {
-    /**
-     * The current token being parsed.
-     */
-    protected ?Token $currentToken = null;
-
     /**
      * Constructor.
      */
@@ -34,150 +30,104 @@ class ImapParser
     ) {}
 
     /**
-     * Get the next response from the tokenizer.
+     * Get the next response or standalone value from the stream.
      */
     public function next(): Data|Token|Response|null
     {
-        if (! $this->currentToken) {
-            $this->advance();
+        $tokens = $this->tokenizer->tokens();
+
+        $tag = $tokens->current();
+
+        if (! $tag instanceof Atom && ! $tag instanceof Number) {
+            return $tag ? $this->parseElement($tokens) : null;
         }
 
-        if ($this->currentToken instanceof Atom || $this->currentToken instanceof Number) {
-            return match ($this->currentToken->value) {
-                '*' => new UntaggedResponse($this->parseResponseTokens('untagged')),
-                '+' => new ContinuationResponse($this->parseResponseTokens('continuation')),
-                default => new TaggedResponse($this->parseResponseTokens('tagged')),
-            };
-        }
-
-        return $this->parseElement();
+        return match ($tag->value) {
+            '+' => new ContinuationResponse($this->parseResponseTokens($tokens, 'continuation')),
+            '*' => new UntaggedResponse($this->parseResponseTokens($tokens, 'untagged')),
+            default => new TaggedResponse($this->parseResponseTokens($tokens, 'tagged')),
+        };
     }
 
     /**
      * Read one response through its line ending without reading ahead.
      *
-     * @return array<int, Token|Data>
+     * @param  Generator<int, Token>  $tokens
+     * @return list<Token|Data>
      */
-    protected function parseResponseTokens(string $type): array
+    protected function parseResponseTokens(Generator $tokens, string $type): array
     {
-        $tokens = [];
+        $response = [$tokens->current()];
 
-        while (! $this->currentToken instanceof Crlf) {
-            $tokens[] = $this->parseElement() ?? throw new ImapParserException("Unterminated $type response");
-        }
+        if ($type === 'continuation') {
+            $tokens = $this->tokenizer->responseText();
+        } else {
+            $tokens->next();
 
-        $this->currentToken = null;
-
-        return $tokens;
-    }
-
-    /**
-     * Parses a bracket group of elements delimited by '[' and ']'.
-     *
-     * Bracket groups are used to represent response codes.
-     */
-    protected function parseBracketGroup(): ResponseCodeData
-    {
-        // Consume the opening '[' token.
-        $this->advance();
-
-        $elements = [];
-
-        while (
-            $this->currentToken
-            && ! $this->currentToken instanceof ResponseCodeClose
-        ) {
-            // Skip CRLF tokens that may appear inside bracket groups.
-            if ($this->currentToken instanceof Crlf) {
-                $this->advance();
-
-                continue;
+            if ($this->isStatus($tokens->current())) {
+                $response[] = $tokens->current();
+                $tokens = $this->tokenizer->responseText();
             }
-
-            $elements[] = $this->parseElement();
         }
 
-        if ($this->currentToken === null) {
-            throw new ImapParserException('Unterminated bracket group in response');
-        }
-
-        // Consume the closing ']' token.
-        $this->advance();
-
-        return new ResponseCodeData($elements);
+        return $this->parseUntil($tokens, Crlf::class, "$type response", $response);
     }
 
     /**
-     * Parses a list of elements delimited by '(' and ')'.
+     * Determine whether the token introduces response text.
+     */
+    protected function isStatus(?Token $token): bool
+    {
+        return $token instanceof Atom
+            && in_array(strtoupper($token->value), ['OK', 'NO', 'BAD', 'PREAUTH', 'BYE'], true);
+    }
+
+    /**
+     * Parse the current token, reading further only when it opens a group.
      *
-     * Lists are handled recursively, as a list may contain nested lists.
+     * @param  Generator<int, Token>  $tokens
      */
-    protected function parseList(): ListData
+    protected function parseElement(Generator $tokens): Data|Token
     {
-        // Consume the opening '(' token.
-        $this->advance();
+        $token = $tokens->current();
 
-        $elements = [];
+        if ($token instanceof ListOpen) {
+            $tokens->next();
 
-        // Continue to parse elements until we find the corresponding ')'.
-        while (
-            $this->currentToken
-            && ! $this->currentToken instanceof ListClose
-        ) {
-            // Skip CRLF tokens that appear inside lists (after literals).
-            if ($this->currentToken instanceof Crlf) {
-                $this->advance();
-
-                continue;
-            }
-
-            $elements[] = $this->parseElement();
+            return new ListData($this->parseUntil($tokens, ListClose::class, 'list in response'));
         }
 
-        // If we reached the end without finding a closing ')', throw an exception.
-        if ($this->currentToken === null) {
-            throw new ImapParserException('Unterminated list in response');
+        if ($token instanceof ResponseCodeOpen) {
+            $tokens->next();
+
+            return new ResponseCodeData($this->parseUntil($tokens, ResponseCodeClose::class, 'bracket group in response'));
         }
-
-        // Consume the closing ')' token.
-        $this->advance();
-
-        return new ListData($elements);
-    }
-
-    /**
-     * Parses a single element, which might be a list or a simple token.
-     */
-    protected function parseElement(): Data|Token|null
-    {
-        // If there is no current token, return null.
-        if ($this->currentToken === null) {
-            return null;
-        }
-
-        // If the token indicates the start of a list, parse it as a list.
-        if ($this->currentToken instanceof ListOpen) {
-            return $this->parseList();
-        }
-
-        // If the token indicates the start of a group, parse it as a group.
-        if ($this->currentToken instanceof ResponseCodeOpen) {
-            return $this->parseBracketGroup();
-        }
-
-        // Otherwise, capture the current token.
-        $token = $this->currentToken;
-
-        $this->advance();
 
         return $token;
     }
 
     /**
-     * Advance to the next token from the tokenizer.
+     * Stop on the closing token so the caller decides how to read the next value.
+     *
+     * @param  Generator<int, Token>  $tokens
+     * @param  class-string<Token>  $closing
+     * @param  list<Token|Data>  $elements
+     * @return list<Token|Data>
      */
-    protected function advance(): void
+    protected function parseUntil(Generator $tokens, string $closing, string $type, array $elements = []): array
     {
-        $this->currentToken = $this->tokenizer->nextToken();
+        while ($token = $tokens->current()) {
+            if ($token instanceof $closing) {
+                return $elements;
+            }
+
+            if (! $token instanceof Crlf) {
+                $elements[] = $this->parseElement($tokens);
+            }
+
+            $tokens->next();
+        }
+
+        throw new ImapParserException("Unterminated $type");
     }
 }

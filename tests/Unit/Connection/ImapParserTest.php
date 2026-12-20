@@ -10,6 +10,7 @@ use DirectoryTree\Imap\Connection\Streams\FakeStream;
 use DirectoryTree\Imap\Connection\Tokens\Atom;
 use DirectoryTree\Imap\Connection\Tokens\Literal;
 use DirectoryTree\Imap\Connection\Tokens\QuotedString;
+use DirectoryTree\Imap\Connection\Tokens\Text;
 use DirectoryTree\Imap\Exceptions\ImapParserException;
 
 test('parses an untagged response including the asterisk token', function () {
@@ -24,7 +25,8 @@ test('parses an untagged response including the asterisk token', function () {
     $response = $parser->next();
 
     expect($response)->toBeInstanceOf(UntaggedResponse::class);
-    expect($response->tokens())->toHaveCount(4);
+    expect($response->tokens())->toHaveCount(3);
+    expect($response->tokenAt(2))->toEqual(new Text('Dovecot ready.'));
     expect((string) $response)->toEqual('* OK Dovecot ready.');
 });
 
@@ -55,8 +57,238 @@ test('only a leading bracket group in the response data is a code', function () 
     $response = $parser->next();
 
     expect($response->isOk())->toBeFalse()
-        ->and($response->code())->toBeNull();
+        ->and($response->code())->toBeNull()
+        ->and($response->toArray())->toBe(['*', 'NO', 'Failed [ALERT]']);
 });
+
+test('status text cannot consume the next response', function (string $line) {
+    $stream = new FakeStream;
+    $stream->open();
+    $stream->feedRaw($line."\r\n* 2 FETCH (UID 42)\r\n");
+
+    $parser = new ImapParser(new ImapTokenizer($stream));
+    $response = $parser->next();
+
+    expect((string) $response)->toBe($line)
+        ->and($response->code())->toBeNull()
+        ->and($parser->next()->toArray())->toBe(['*', '2', 'FETCH', ['UID', '42']]);
+})->with([
+    'A1 OK completed (offline',
+    'A2 NO Missing [folder',
+    '123 bAd "Unrecognized command',
+    '* OK [unfinished',
+    'A1 OK [done(offline)] finished',
+    'A1 OK [PERMANENTFLAGS (offline]suffix',
+    'A1 OK [PERMANENTFLAGS (offline] finished',
+    'A1 NO [BADCHARSET ({5}',
+    'A1 NO [BADURL {5}',
+    'A1 NO [REFERRAL {5}',
+    'A1 OK [PERMANENTFLAGS (\Seen {5}',
+    '* NO [Folder]name does not exist',
+    '* OK [PERMANENTFLAGS (\Seen)]name is available',
+    '* NO [UIDNEXT  42]suffix',
+    '* BAD <invalid address',
+    '* PREAUTH Welcome > user',
+    '* BYE Server closing {3}',
+    '+ (ready for data',
+    "A3 OK  repeated  spaces\tand trailing space ",
+]);
+
+test('fragmented bracketed text retains its original bytes', function () {
+    $stream = new FakeStream;
+    $stream->open();
+    $text = "[BADCHARSET ({5}\r\nUTF-8)]suffix";
+    $stream->feedRaw(str_split("A1 NO $text\r\n"))->feed('* 1 EXISTS');
+
+    $parser = new ImapParser(new ImapTokenizer($stream));
+    $response = $parser->next();
+
+    expect($response->code())->toBeNull()
+        ->and($response->data())->toEqual([new Text($text)])
+        ->and((string) $parser->next())->toBe('* 1 EXISTS');
+});
+
+test('an incomplete literal in a response code leaves the next reply available', function () {
+    $stream = new FakeStream;
+    $stream->open();
+    $stream->feedRaw(str_split("A1 NO [BADCHARSET ({5}\r\n* 2 FETCH (UID 42)\r\n"));
+
+    $parser = new ImapParser(new ImapTokenizer($stream));
+
+    expect($parser->next()->toArray())->toBe(['A1', 'NO', '[BADCHARSET ({5}'])
+        ->and($parser->next()->toArray())->toBe(['*', '2', 'FETCH', ['UID', '42']]);
+});
+
+test('a mailbox ID remains a list in a status response', function () {
+    $stream = new FakeStream;
+    $stream->open();
+    $stream->feed('* OK [MAILBOXID (F123)] Selected');
+
+    $response = (new ImapParser(new ImapTokenizer($stream)))->next();
+
+    expect($response->code()->tokenAt(1))->toBeInstanceOf(ListData::class)
+        ->and($response->toArray())->toBe(['*', 'OK', ['MAILBOXID', ['F123']], 'Selected']);
+});
+
+test('a response without a message has no text token', function (string $line, array $expected) {
+    $stream = new FakeStream;
+    $stream->open();
+    $stream->feed($line);
+
+    $response = (new ImapParser(new ImapTokenizer($stream)))->next();
+
+    expect($response->toArray())->toBe($expected);
+})->with([
+    ['+', ['+']],
+    ['A1 OK', ['A1', 'OK']],
+    ['* OK [UIDNEXT 42]', ['*', 'OK', ['UIDNEXT', '42']]],
+]);
+
+test('only the leading response code is structured when status text is fragmented', function (string $prefix) {
+    $stream = new FakeStream;
+    $stream->open();
+    $line = $prefix.' [PERMANENTFLAGS (\Seen \*)] "Flags (permitted [here]';
+    $stream->feedRaw(str_split($line."\r\n"))->timeoutWhenEmpty();
+
+    $response = (new ImapParser(new ImapTokenizer($stream)))->next();
+
+    expect($response->code()->name())->toBe('PERMANENTFLAGS')
+        ->and($response->code()->tokenAt(1)->values())->toBe(['\Seen', '\*'])
+        ->and($response->data()[1])->toEqual(new Text('"Flags (permitted [here]'))
+        ->and((string) $response)->toBe($line)
+        ->and($stream->meta()['timed_out'])->toBeFalse();
+})->with(['A1 OK', '* oK', '+']);
+
+test('response codes can contain literals and quoted closing brackets', function (string $charset, string $value, string $type) {
+    $stream = new FakeStream;
+    $stream->open();
+    $line = "A1 NO [BADCHARSET ($charset)] Unsupported (charset";
+    $stream->feedRaw(str_split($line."\r\n"))->timeoutWhenEmpty();
+
+    $parser = new ImapParser(new ImapTokenizer($stream));
+    $response = $parser->next();
+
+    expect($response->code()->values())->toBe(['BADCHARSET', [$value]])
+        ->and($response->code()->tokenAt(1)->first())->toBeInstanceOf($type)
+        ->and((string) $response)->toBe($line)
+        ->and($stream->meta()['timed_out'])->toBeFalse();
+
+    $stream->feed('* 2 FETCH (UID 42)');
+
+    expect($parser->next()->toArray())->toBe(['*', '2', 'FETCH', ['UID', '42']]);
+})->with([
+    ["{5}\r\nUTF-8", 'UTF-8', Literal::class],
+    ["{5}\r\nUTF]8", 'UTF]8', Literal::class],
+    ["{5}\r\nA\r\nBC", "A\r\nBC", Literal::class],
+    ['UTF]8', 'UTF]8', Atom::class],
+    ['"UTF]8"', 'UTF]8', QuotedString::class],
+    ['"UTF] 8"', 'UTF] 8', QuotedString::class],
+]);
+
+test('brackets around an IPv6 address are part of the response code URL', function (string $name, string $url) {
+    $stream = new FakeStream;
+    $stream->open();
+    $line = "A1 NO [$name $url] Try again";
+    $stream->feedRaw(str_split($line."\r\n"));
+
+    $response = (new ImapParser(new ImapTokenizer($stream)))->next();
+
+    expect($response->code()->values())->toBe([$name, 'imap://[2001:db8::1]/INBOX'])
+        ->and((string) $response)->toBe($line);
+})->with([
+    ['BADURL', '"imap://[2001:db8::1]/INBOX"'],
+    ['REFERRAL', 'imap://[2001:db8::1]/INBOX'],
+    ['BADURL', "{26}\r\nimap://[2001:db8::1]/INBOX"],
+]);
+
+test('an extension code preserves its arguments as text', function (string $text) {
+    $stream = new FakeStream;
+    $stream->open();
+    $stream->feed([
+        "A1 NO [X-INFO $text] Try again",
+        'A2 OK [UIDNEXT 42] Predicted next UID',
+    ]);
+
+    $parser = new ImapParser(new ImapTokenizer($stream));
+    $response = $parser->next();
+
+    expect($response->code()->values())->toBe(['X-INFO', $text])
+        ->and($response->code()->tokenAt(1))->toEqual(new Text($text))
+        ->and((string) $response)->toBe("A1 NO [X-INFO $text] Try again")
+        ->and($parser->next()->toArray())->toBe(['A2', 'OK', ['UIDNEXT', '42'], 'Predicted next UID']);
+})->with([
+    'Missing (folder',
+    'Missing) folder',
+    'a<b>c',
+    'a  "quoted"  message',
+    '{5}',
+]);
+
+test('a run of spaces in status text does not create a token for each space', function () {
+    $stream = new FakeStream;
+    $stream->open();
+    $line = 'A1 OK Message'.str_repeat(' ', 65536).'received ';
+    $stream->feed($line);
+
+    $response = (new ImapParser(new ImapTokenizer($stream)))->next();
+
+    expect($response->tokens())->toHaveCount(3)
+        ->and($response->tokenAt(2))->toBeInstanceOf(Text::class)
+        ->and((string) $response)->toBe($line);
+});
+
+test('temporary empty reads do not interrupt a response code or its text', function (array $chunks, string $line) {
+    $stream = new FakeStream;
+    $stream->open();
+    $stream->feedRaw($chunks)->feed('* 2 FETCH (UID 42)');
+
+    $parser = new ImapParser(new ImapTokenizer($stream));
+
+    expect((string) $parser->next())->toBe($line)
+        ->and($parser->next()->toArray())->toBe(['*', '2', 'FETCH', ['UID', '42']]);
+})->with([
+    [['A1 OK completed ', '', "(offline\r\n"], 'A1 OK completed (offline'],
+    [
+        ['A1 NO ', '', '[BADCHARSET ({5', '', "}\r\nUTF-8)] Unsupported\r", '', "\n"],
+        "A1 NO [BADCHARSET ({5}\r\nUTF-8)] Unsupported",
+    ],
+    [
+        ['A1 NO [BADURL "imap://[', '', '::1]"] Try again'."\r\n"],
+        'A1 NO [BADURL "imap://[::1]"] Try again',
+    ],
+]);
+
+test('the parser resumes at the next reply after a malformed status line', function (string $line) {
+    $stream = new FakeStream;
+    $stream->open();
+    $stream->feedRaw($line."\r\n* 2 FETCH (UID 42)\r\n");
+
+    $parser = new ImapParser(new ImapTokenizer($stream));
+
+    expect(fn () => $parser->next())->toThrow(ImapParserException::class)
+        ->and($parser->next()->toArray())->toBe(['*', '2', 'FETCH', ['UID', '42']]);
+})->with([
+    'A1 NO [BADCHARSET ("unfinished)] Invalid',
+    'A1 NO [BADCHARSET ({5)] Invalid',
+    'A1 NO [BADCHARSET ({5x}',
+    'A1 NO [BADCHARSET ({5x} (more',
+    'A1 NO [BADCHARSET ("UTF-8"{2}',
+    "A1 NO invalid\0 (more",
+    "A1 NO invalid\r (more",
+    'A1 NO [BADCHARSET (UTF-8] Invalid',
+    'A1 NO [BADURL "imap://unfinished] Invalid',
+]);
+
+test('a standalone value leaves the next token untouched until requested', function (string $value) {
+    $stream = new FakeStream;
+    $stream->open();
+    $stream->feedRaw([$value, '>']);
+
+    $parser = new ImapParser(new ImapTokenizer($stream));
+
+    expect((string) $parser->next())->toBe($value)
+        ->and(fn () => $parser->next())->toThrow(ImapParserException::class, 'Unexpected byte 0x3E');
+})->with(['"hello"', "{5}\r\nhello", '(A (B C))', '[UIDNEXT 42]']);
 
 test('parses a list response', function () {
     $stream = new FakeStream;
@@ -163,7 +395,7 @@ test('parses a several lines', function () {
     expect((string) $response1)->toBe('* 2 FETCH (UID 102)');
 
     expect($response2)->toBeInstanceOf(TaggedResponse::class);
-    expect($response2->tokens())->toHaveCount(4);
+    expect($response2->tokens())->toHaveCount(3);
     expect((string) $response2)->toBe('TAG1 OK FETCH completed');
     expect($response2->tag())->toBeInstanceOf(Atom::class);
     expect((string) $response2->tag())->toBe('TAG1');
@@ -177,7 +409,7 @@ test('parses a several lines', function () {
     expect((string) $response4)->toBe("* 4 FETCH (UID 102 RFC822.HEADER {14}\r\nSubject: Bar\r\n)");
 
     expect($response5)->toBeInstanceOf(TaggedResponse::class);
-    expect($response5->tokens())->toHaveCount(4);
+    expect($response5->tokens())->toHaveCount(3);
     expect((string) $response5)->toBe('TAG2 OK FETCH completed');
 });
 
@@ -253,7 +485,7 @@ test('parses quota response', function () {
     expect((string) $response1)->toBe('* QUOTA "#user/testuser" (STORAGE 512 1024)');
 
     expect($response2)->toBeInstanceOf(TaggedResponse::class);
-    expect($response2->tokens())->toHaveCount(4);
+    expect($response2->tokens())->toHaveCount(3);
     expect((string) $response2)->toBe('TAG1 OK GETQUOTA completed');
 });
 
@@ -443,8 +675,8 @@ test('parsed responses retain independent tokens as parsing advances', function 
     $stream = new FakeStream;
     $stream->open();
     $stream->feed([
-        $prefix.' OK [CAPABILITY IMAP4rev1] (SAME SAME ("first" "second"))',
-        $prefix.' OK [CAPABILITY IDLE] (SAME SAME ("third" "fourth"))',
+        $prefix.' [PERMANENTFLAGS (SAME SAME)] First reply',
+        $prefix.' [PERMANENTFLAGS (SAME OTHER)] Second reply',
     ]);
 
     $parser = new ImapParser(new ImapTokenizer($stream));
@@ -452,24 +684,17 @@ test('parsed responses retain independent tokens as parsing advances', function 
     $first = $parser->next();
     $second = $parser->next();
 
-    expect($first->toArray())->toBe([
-        $prefix, 'OK', ['CAPABILITY', 'IMAP4rev1'], ['SAME', 'SAME', ['first', 'second']],
-    ]);
-    expect($second->toArray())->toBe([
-        $prefix, 'OK', ['CAPABILITY', 'IDLE'], ['SAME', 'SAME', ['third', 'fourth']],
-    ]);
+    expect($first->code()->values())->toBe(['PERMANENTFLAGS', ['SAME', 'SAME']]);
+    expect($second->code()->values())->toBe(['PERMANENTFLAGS', ['SAME', 'OTHER']]);
 
     $first->tokens()[0]->value = 'changed';
-    $first->tokens()[3]->tokens()[0]->value = 'changed';
-    $first->tokens()[3]->tokens()[2]->tokens()[0]->value = 'changed';
+    $first->code()->first()->value = 'changed';
+    $first->code()->tokenAt(1)->first()->value = 'changed';
 
-    expect($first->tokens()[3]->tokens()[1]->value)->toBe('SAME');
-    expect($first->tokens()[3]->tokens()[2]->tokens()[1]->value)->toBe('second');
-    expect($second->toArray())->toBe([
-        $prefix, 'OK', ['CAPABILITY', 'IDLE'], ['SAME', 'SAME', ['third', 'fourth']],
-    ]);
+    expect($first->code()->values())->toBe(['changed', ['changed', 'SAME']]);
+    expect((string) $second)->toBe($prefix.' [PERMANENTFLAGS (SAME OTHER)] Second reply');
     expect($parser->next())->toBeNull();
-})->with(['*', '+', 'A001']);
+})->with(['* OK', '+', 'A001 OK']);
 
 test('standalone parsed tokens remain independent as parsing advances', function () {
     $stream = new FakeStream;
