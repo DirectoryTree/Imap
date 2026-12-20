@@ -756,7 +756,7 @@ test('the parser identifies the kind of response that ended before CRLF', functi
 test('preserves flag keywords without changing subsequent fetch fields', function () {
     $stream = new FakeStream;
     $stream->open();
-    $stream->feed('* 1 FETCH (UID 7 FLAGS (work>done work[done work<done> NIL [first <last 001 \Seen) BODY[TEXT]<0> "text")');
+    $stream->feed('* 1 FETCH (UID 7 FLAGS (work>done work[done work<done> NIL [first <last 001 \Seen) BODY[TEXT]<0> "text" THREADID NIL)');
 
     $response = (new ImapParser(new ImapTokenizer($stream)))->next();
     $message = FetchedMessageData::fromResponse($response);
@@ -765,6 +765,7 @@ test('preserves flag keywords without changing subsequent fetch fields', functio
         'work>done', 'work[done', 'work<done>', 'NIL', '[first', '<last', '001', '\Seen',
     ]);
     expect($message->get('BODY[TEXT]<0>'))->toBe('text');
+    expect($message->get('THREADID', 'missing'))->toBeNull();
 });
 
 test('parses extended LIST data for mailboxes named like flag fields', function (string $name) {
@@ -781,19 +782,24 @@ test('parses extended LIST data for mailboxes named like flag fields', function 
 test('preserves keywords in mailbox flags and permanent flags', function () {
     $stream = new FakeStream;
     $stream->open();
-    $stream->feed('* FLAGS (work>done)');
-    $stream->feed('* OK [PERMANENTFLAGS (work[done)] Flags allowed');
+    $stream->feedRaw(str_split("* Flags (work>done nIl 001)\r\n"));
+    $stream->feed('* OK [PERMANENTFLAGS (work[done NIL \*)] Flags allowed');
 
     $parser = new ImapParser(new ImapTokenizer($stream));
 
-    expect($parser->next()->tokenAt(2)->first()->value)->toBe('work>done');
-    expect($parser->next()->tokenAt(2)->tokenAt(1)->first()->value)->toBe('work[done');
+    expect($parser->next()->tokenAt(2)->values())->toBe(['work>done', 'nIl', '001']);
+    expect($parser->next()->code()->tokenAt(1)->values())->toBe(['work[done', 'NIL', '\*']);
 });
 
-test('rejects a flag list that ends at the line break', function () {
+test('rejects malformed flag lists', function (string $line, string $message) {
     $stream = new FakeStream;
     $stream->open();
-    $stream->feed('* FLAGS (work>done');
+    $stream->feed($line);
 
-    (new ImapParser(new ImapTokenizer($stream)))->next();
-})->throws(ImapParserException::class, 'Unterminated flag list');
+    $parser = new ImapParser(new ImapTokenizer($stream));
+
+    expect(fn () => $parser->next())->toThrow(ImapParserException::class, $message);
+})->with([
+    'missing closing parenthesis' => ['* FLAGS (work>done', 'Unterminated flag list'],
+    'control byte in keyword' => ["* 1 FETCH (FLAGS (work\x01done))", 'Unexpected byte 0x01'],
+]);

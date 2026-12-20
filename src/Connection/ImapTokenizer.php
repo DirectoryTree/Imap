@@ -29,11 +29,14 @@ class ImapTokenizer
     protected const DELIMITERS = ' ()[]{<>';
 
     /**
-     * Atom delimiters, control characters (0x00–0x1F), and DEL (0x7F).
+     * Control characters (0x00–0x1F) and DEL (0x7F).
      */
-    protected const ATOM_DELIMITERS = self::DELIMITERS
-        ."\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0A\x0B\x0C\x0D\x0E\x0F"
+    protected const CONTROL_CHARACTERS = "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0A\x0B\x0C\x0D\x0E\x0F"
         ."\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1A\x1B\x1C\x1D\x1E\x1F\x7F";
+
+    protected const ATOM_DELIMITERS = self::DELIMITERS.self::CONTROL_CHARACTERS;
+
+    protected const FLAG_DELIMITERS = ' ()]{'.self::CONTROL_CHARACTERS;
 
     /**
      * The current position in the buffer.
@@ -65,22 +68,28 @@ class ImapTokenizer
     }
 
     /**
-     * Read FLAGS after the opening parenthesis. Brackets and angles here
-     * belong to keywords, not BODY sections or partial offsets.
+     * Read the flags after an opening parenthesis. Keywords can contain
+     * "[", "<" and ">" and retain their spelling even when they look like NIL.
      *
      * @return list<Atom>
      */
     public function readFlags(): array
     {
-        $value = $this->readText('()');
+        $flags = [];
 
-        if (! $this->consume(')')) {
-            throw new ImapParserException('Unterminated flag list in response');
+        while (true) {
+            $this->skipWhitespace();
+
+            if ($this->consume(')')) {
+                return $flags;
+            }
+
+            if (in_array($this->peek(), [null, "\r", "\n"], true)) {
+                throw new ImapParserException('Unterminated flag list in response');
+            }
+
+            $flags[] = new Atom($this->readAtomValue(static::FLAG_DELIMITERS));
         }
-
-        $flags = preg_split('/[ \t]+/', $value, flags: PREG_SPLIT_NO_EMPTY);
-
-        return array_map(fn (string $flag) => new Atom($flag), $flags);
     }
 
     /**
@@ -630,16 +639,22 @@ class ImapTokenizer
     }
 
     /**
-     * Reads an atom token.
-     *
-     * ATOMs are sequences of non-control characters that do not contain delimiters.
+     * Read an atom, interpreting NIL in ordinary response data.
      */
     protected function readAtom(): Atom
     {
-        $value = $this->readUntil(static::ATOM_DELIMITERS);
+        $value = $this->readAtomValue(static::ATOM_DELIMITERS);
 
-        // If no value was read, we will throw an exception since
-        // an atom must contain at least one valid character.
+        return strcasecmp($value, 'NIL') === 0 ? new Nil($value) : new Atom($value);
+    }
+
+    /**
+     * Read at least one character using the delimiters for the current field.
+     */
+    protected function readAtomValue(string $delimiters): string
+    {
+        $value = $this->readUntil($delimiters);
+
         if ($value === '') {
             $char = $this->peek();
 
@@ -654,11 +669,7 @@ class ImapTokenizer
             ));
         }
 
-        if (strcasecmp($value, 'NIL') === 0) {
-            return new Nil($value);
-        }
-
-        return new Atom($value);
+        return $value;
     }
 
     /**

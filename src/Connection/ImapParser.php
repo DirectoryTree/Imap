@@ -121,9 +121,9 @@ class ImapParser
                 return $elements;
             }
 
-            if ($token instanceof ListOpen && $type === 'untagged response' && count($elements) === 3
-                && $elements[1] instanceof Number && strcasecmp((string) $elements[2], 'FETCH') === 0) {
+            if ($token instanceof ListOpen && $this->isFetchList($type, $elements)) {
                 $tokens->next();
+
                 $elements[] = new ListData($this->parseUntil($tokens, ListClose::class, 'FETCH attributes'));
             } elseif ($token instanceof ListOpen && $this->isFlagList($type, $elements)) {
                 $elements[] = new ListData($this->tokenizer->readFlags());
@@ -138,13 +138,30 @@ class ImapParser
     }
 
     /**
+     * Determine if the list follows an untagged message number and FETCH.
+     *
+     * @param  list<Token|Data>  $elements
+     */
+    protected function isFetchList(string $type, array $elements): bool
+    {
+        return $type === 'untagged response'
+            && count($elements) === 3
+            && $elements[1] instanceof Number
+            && $elements[2] instanceof Atom
+            && strcasecmp($elements[2]->value, 'FETCH') === 0;
+    }
+
+    /**
+     * Only mailbox FLAGS and the FLAGS attribute of a FETCH contain flag lists.
+     *
      * @param  list<Token|Data>  $elements
      */
     protected function isFlagList(string $type, array $elements): bool
     {
-        $previous = end($elements);
+        $previous = $elements[array_key_last($elements)] ?? null;
 
-        return ($type === 'FETCH attributes' || ($type === 'untagged response' && count($elements) === 2))
-            && $previous instanceof Atom && strcasecmp($previous->value, 'FLAGS') === 0;
+        return $previous instanceof Atom
+            && strcasecmp($previous->value, 'FLAGS') === 0
+            && ($type === 'FETCH attributes' || ($type === 'untagged response' && count($elements) === 2));
     }
 }
