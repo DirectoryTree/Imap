@@ -1,5 +1,6 @@
 <?php
 
+use DirectoryTree\Imap\Connection\CommandArgument;
 use DirectoryTree\Imap\Connection\ImapConnection;
 use DirectoryTree\Imap\Connection\Responses\TaggedResponse;
 use DirectoryTree\Imap\Connection\Streams\FakeStream;
@@ -7,6 +8,7 @@ use DirectoryTree\Imap\Enums\ImapIdentifier;
 use DirectoryTree\Imap\Enums\ImapSortKey;
 use DirectoryTree\Imap\Exceptions\ImapCommandException;
 use DirectoryTree\Imap\Exceptions\ImapConnectionClosedException;
+use DirectoryTree\Imap\Exceptions\ImapResponseException;
 use DirectoryTree\Imap\ImapSort;
 use DirectoryTree\Imap\SearchResult;
 use DirectoryTree\Imap\SortCriterion;
@@ -206,6 +208,104 @@ test('search returns the ESEARCH response for its command tag and identifier typ
     [ImapIdentifier::MessageNumber, '* ESEARCH (TAG "TAG1") ALL 1:3', [1, 2, 3]],
 ]);
 
+test('search saves results for a subsequent fetch without receiving identifiers', function () {
+    $connection = ImapConnection::fake([
+        '* OK Welcome',
+        '* 5 EXISTS',
+        'TAG1 OK SEARCH completed',
+        '* 2 FETCH (UID 7 FLAGS (\\Seen))',
+        'TAG2 OK FETCH completed',
+    ]);
+    $connection->connect('localhost');
+
+    $result = $connection->search(['UNSEEN'], return: ['SAVE']);
+
+    $connection->stream()->assertWritten("TAG1 UID SEARCH RETURN (SAVE) UNSEEN\r\n");
+    expect($result->response())->toBeNull()
+        ->and($result->identifiers()->isEmpty())->toBeTrue()
+        ->and($result->count())->toBeNull()
+        ->and($result->responses()->toArray())->toBe([
+            ['*', '5', 'EXISTS'],
+            ['TAG1', 'OK', 'SEARCH completed'],
+        ]);
+
+    $messages = $connection->fetch('$', 'FLAGS')->messages();
+
+    $connection->stream()->assertWritten("TAG2 UID FETCH $ (FLAGS)\r\n");
+    expect($messages->first()->uid())->toBe(7);
+});
+
+test('search sends return options before the charset and preserves literal criteria', function () {
+    $connection = ImapConnection::fake([
+        '* OK Welcome',
+        '+ Ready for literal',
+        '* SEARCH 99',
+        '* ESEARCH (TAG "TAG1") UID COUNT 10',
+        '* ESEARCH (TAG "TAG1") max 7 X-INFO (MIN 1) count 3 all 3:4,7 min 3',
+        'TAG1 OK SEARCH completed',
+    ]);
+    $connection->connect('localhost');
+
+    $result = $connection->search(
+        ['SUBJECT', CommandArgument::literal('café')],
+        'UTF-8',
+        ImapIdentifier::MessageNumber,
+        ['SAVE', 'MIN', 'MAX', 'COUNT', 'ALL'],
+    );
+
+    $connection->stream()->assertWritten("TAG1 SEARCH RETURN (SAVE MIN MAX COUNT ALL) CHARSET UTF-8 SUBJECT {5}\r\n");
+    $connection->stream()->assertWritten("café\r\n");
+    expect($result->min())->toBe(3)
+        ->and($result->max())->toBe(7)
+        ->and($result->count())->toBe(3)
+        ->and($result->identifiers()->all())->toBe([3, 4, 7]);
+});
+
+test('search exposes only the values returned by the server', function (string $option, string $items, ?int $min, ?int $max, ?int $count, array $ids) {
+    $connection = ImapConnection::fake([
+        '* OK Welcome',
+        '* ESEARCH (TAG "TAG1") UID'.$items,
+        'TAG1 OK SEARCH completed',
+    ]);
+    $connection->connect('localhost');
+
+    $result = $connection->search(['UNSEEN'], return: [$option]);
+
+    expect($result->min())->toBe($min)
+        ->and($result->max())->toBe($max)
+        ->and($result->count())->toBe($count)
+        ->and($result->identifiers()->all())->toBe($ids);
+})->with([
+    ['MIN', ' MIN 7', 7, null, null, []],
+    ['MAX', ' MAX 9', null, 9, null, []],
+    ['COUNT', ' COUNT 0', null, null, 0, []],
+    ['ALL', ' ALL 7:9', null, null, null, [7, 8, 9]],
+    ['MIN', '', null, null, null, []],
+]);
+
+test('search requires a matching response unless only saving results', function (array $return) {
+    $connection = ImapConnection::fake([
+        '* OK Welcome',
+        '* ESEARCH (TAG "other") UID COUNT 1',
+        '* ESEARCH (TAG "TAG1") COUNT 1',
+        'TAG1 OK SEARCH completed',
+    ]);
+    $connection->connect('localhost');
+
+    expect(fn () => $connection->search(['ALL'], return: $return))->toThrow(ImapResponseException::class);
+})->with([
+    [[]],
+    [['ALL']],
+    [['SAVE', 'COUNT']],
+]);
+
+test('search propagates a rejected save', function () {
+    $connection = ImapConnection::fake(['* OK Welcome', 'TAG1 NO [NOTSAVED] Cannot save results']);
+    $connection->connect('localhost');
+
+    expect(fn () => $connection->search(['ALL'], return: ['save']))->toThrow(ImapCommandException::class);
+});
+
 test('extended search reads identifiers only from the top-level ALL item', function (string $reply, array $expected) {
     $connection = ImapConnection::fake([
         '* OK Welcome',
@@ -282,7 +382,7 @@ test('search results keep the modification sequence separate from identifiers', 
         ->and($result->responses()->toArray())->toBe([
             ['*', '5', 'EXISTS'],
             ['*', $command, '42', '7', ['MODSEQ', '1236']],
-            ['TAG1', 'OK', $command, 'completed'],
+            ['TAG1', 'OK', "$command completed"],
         ]);
 
     $connection->disconnect();

@@ -14,9 +14,12 @@ use DirectoryTree\Imap\Connection\Tokens\Number;
 use DirectoryTree\Imap\Connection\Tokens\QuotedString;
 use DirectoryTree\Imap\Connection\Tokens\ResponseCodeClose;
 use DirectoryTree\Imap\Connection\Tokens\ResponseCodeOpen;
+use DirectoryTree\Imap\Connection\Tokens\Text;
 use DirectoryTree\Imap\Connection\Tokens\Token;
 use DirectoryTree\Imap\Exceptions\ImapParserException;
 use DirectoryTree\Imap\Exceptions\ImapStreamException;
+use DirectoryTree\Imap\Support\Assert;
+use Generator;
 
 class ImapTokenizer
 {
@@ -50,9 +53,123 @@ class ImapTokenizer
     ) {}
 
     /**
+     * Yield tokens only as the parser requests them.
+     *
+     * @return Generator<int, Token>
+     */
+    public function tokens(): Generator
+    {
+        while ($token = $this->nextToken()) {
+            yield $token;
+        }
+    }
+
+    /**
+     * Read FLAGS after the opening parenthesis. Brackets and angles here
+     * belong to keywords, not BODY sections or partial offsets.
+     *
+     * @return list<Atom>
+     */
+    public function readFlags(): array
+    {
+        $value = $this->readText('()');
+
+        if (! $this->consume(')')) {
+            throw new ImapParserException('Unterminated flag list in response');
+        }
+
+        $flags = preg_split('/[ \t]+/', $value, flags: PREG_SPLIT_NO_EMPTY);
+
+        return array_map(fn (string $flag) => new Atom($flag), $flags);
+    }
+
+    /**
+     * A status or continuation can start with a code followed by free-form text.
+     *
+     * @return Generator<int, Token>
+     *
+     * @see https://www.rfc-editor.org/rfc/rfc9051#section-7.1
+     */
+    public function responseText(): Generator
+    {
+        $end = $this->bufferLine();
+
+        if ($end === null) {
+            return;
+        }
+
+        $start = $this->position;
+
+        try {
+            $tokens = $this->readResponseCode();
+        } catch (ImapParserException $e) {
+            // Skip the malformed line so parsing resumes at the next reply.
+            if ($this->position <= $end) {
+                $this->advance($end + 1 - $this->position);
+
+                throw $e;
+            }
+
+            // The apparent literal may belong to the next reply.
+            $tokens = [];
+        }
+
+        // An unmatched opening bracket is part of the original message.
+        if (! $tokens) {
+            $this->position = $start;
+        }
+
+        // Only the first space is a separator. Preserve any extra spaces.
+        if ($this->consume(' ')) {
+            $tokens[] = new Text($this->readText());
+        }
+
+        if (! $this->consume("\r\n")) {
+            $this->readUntil("\n");
+            $this->advance();
+
+            throw new ImapParserException('Invalid response text');
+        }
+
+        $tokens[] = new Crlf("\r\n");
+
+        yield from $tokens;
+    }
+
+    /**
+     * Locate the line ending without consuming it, skipping any literal bytes.
+     */
+    protected function bufferLine(int $skip = 0): ?int
+    {
+        $offset = $this->position + $skip;
+
+        while (true) {
+            $length = strlen($this->buffer);
+
+            if ($offset < $length && ($end = strpos($this->buffer, "\n", $offset)) !== false) {
+                return $end;
+            }
+
+            $offset = max($offset, $length);
+            $data = $this->stream->fgets();
+
+            // Retry once in case the stream paused in the middle of a line.
+            if ($data === '') {
+                $data = $this->stream->fgets();
+            }
+
+            if ($data === false || $data === '') {
+                return null;
+            }
+
+            $this->buffer .= $data;
+        }
+    }
+
+    /**
      * Returns the next token from the stream.
      */
-    public function nextToken(bool $flag = false): ?Token
+    public function nextToken(): ?Token
     {
         $this->skipWhitespace();
 
@@ -104,10 +221,6 @@ class ImapTokenizer
             return new ListClose(')');
         }
 
-        if ($flag) {
-            return $this->readAtom(true);
-        }
-
         // Check for a response group open.
         if ($char === '[') {
             $this->advance();
@@ -155,6 +268,224 @@ class ImapTokenizer
     }
 
     /**
+     * Only a complete bracket group followed by a space or CRLF is a code.
+     *
+     * @return list<Token>
+     *
+     * @see https://www.rfc-editor.org/rfc/rfc9051#section-9
+     */
+    protected function readResponseCode(): array
+    {
+        if (! $this->consume(' [')) {
+            return [];
+        }
+
+        $start = $this->position - 1;
+        $name = $this->readText(' ]');
+
+        if (! Assert::isAtom($name)) {
+            return [];
+        }
+
+        $arguments = [];
+
+        if ($this->consume(' ')) {
+            $arguments = $this->readCodeArguments(strtoupper($name));
+
+            if (! $arguments) {
+                return [];
+            }
+        }
+
+        if (! $this->consume(']')) {
+            return [];
+        }
+
+        // Preserve bracketed text like "[Folder]name" verbatim.
+        if (! in_array($this->peek(), [' ', "\r"], true)) {
+            $prefix = substr($this->buffer, $start, $this->position - $start);
+
+            return [new Text($prefix.$this->readText())];
+        }
+
+        return [new ResponseCodeOpen('['), new Atom($name), ...$arguments, new ResponseCodeClose(']')];
+    }
+
+    /**
+     * Keep extension arguments as text unless their syntax is known.
+     *
+     * @return list<Token>
+     */
+    protected function readCodeArguments(string $name): array
+    {
+        return match ($name) {
+            'BADCHARSET' => $this->readCharsets(),
+            'BADURL', 'REFERRAL' => [$this->readUrl($name)],
+            'PERMANENTFLAGS', 'MAILBOXID' => $this->readAtomList(),
+            'CAPABILITY', 'APPENDUID', 'COPYUID', 'MODIFIED', 'HIGHESTMODSEQ',
+            'UIDNEXT', 'UIDVALIDITY', 'UNSEEN' => $this->readCodeAtoms(),
+            default => [new Text($this->readText(']'))],
+        };
+    }
+
+    /**
+     * Read the atoms and numbers in a space-separated code.
+     *
+     * @return list<Number|Atom>
+     */
+    protected function readCodeAtoms(): array
+    {
+        return array_map(
+            fn (string $value): Atom|Number => ctype_digit($value) ? new Number($value) : new Atom($value),
+            preg_split('/ +/', $this->readText(']'), flags: PREG_SPLIT_NO_EMPTY)
+        );
+    }
+
+    /**
+     * Flags and mailbox IDs are atoms, even when they look like numbers or NIL.
+     *
+     * @return list<Token>
+     */
+    protected function readAtomList(): array
+    {
+        $value = $this->readText(']');
+
+        if (! str_starts_with($value, '(') || ! str_ends_with($value, ')')) {
+            return [];
+        }
+
+        $atoms = preg_split('/ +/', substr($value, 1, -1), flags: PREG_SPLIT_NO_EMPTY);
+
+        return [
+            new ListOpen('('),
+            ...array_map(fn (string $atom) => new Atom($atom), $atoms),
+            new ListClose(')'),
+        ];
+    }
+
+    /**
+     * An unquoted character set can itself contain a closing bracket.
+     *
+     * @return list<Token>
+     */
+    protected function readCharsets(): array
+    {
+        $this->skipWhitespace();
+
+        if ($this->peek() !== '(') {
+            return [new Text($this->readText(']'))];
+        }
+
+        $tokens = [$this->nextToken()];
+
+        while (true) {
+            $this->skipWhitespace();
+
+            if ($this->peek() === ')') {
+                $tokens[] = $this->nextToken();
+
+                return $tokens;
+            }
+
+            $tokens[] = $this->readString(' )');
+
+            if (! in_array($this->peek(), [' ', ')'], true)) {
+                throw new ImapParserException('Expected a space or closing parenthesis after charset');
+            }
+        }
+    }
+
+    /**
+     * A URL may contain a bracketed IPv6 address.
+     */
+    protected function readUrl(string $name): Token
+    {
+        $url = $name === 'REFERRAL' && $this->peek() === '{'
+            ? new Atom($this->readText(']'))
+            : $this->readString(']');
+
+        if ($url instanceof Atom && str_contains($url->value, '[') && $this->consume(']')) {
+            $url->value .= ']'.$this->readText(']');
+        }
+
+        return $url;
+    }
+
+    /**
+     * Read a response code string in any of its three forms.
+     */
+    protected function readString(string $delimiters): Token
+    {
+        if ($this->peek() === '"') {
+            return $this->readQuotedString();
+        }
+
+        if ($this->peek() === '{') {
+            $length = $this->readLiteralLength();
+
+            if ($this->bufferLine($length) === null) {
+                throw new ImapParserException('Incomplete response code literal');
+            }
+
+            return new Literal($this->take($length));
+        }
+
+        $value = $this->readText($delimiters);
+
+        if ($value === '') {
+            throw new ImapParserException('Expected a string in response code');
+        }
+
+        return new Atom($value);
+    }
+
+    /**
+     * Consume the given bytes only if they are next in the stream.
+     */
+    protected function consume(string $value): bool
+    {
+        $length = strlen($value);
+
+        $this->fillBuffer($length);
+
+        if (substr($this->buffer, $this->position, $length) !== $value) {
+            return false;
+        }
+
+        $this->advance($length);
+
+        return true;
+    }
+
+    /**
+     * Read text up to a delimiter, a line break, or a NUL byte.
+     */
+    protected function readText(string $delimiters = ''): string
+    {
+        return $this->readUntil($delimiters."\r\n\0");
+    }
+
+    /**
+     * Read up to the first delimiter, even when the value spans several buffers.
+     */
+    protected function readUntil(string $delimiters): string
+    {
+        $value = '';
+
+        while (true) {
+            $this->fillBuffer(1);
+
+            $length = strcspn($this->buffer, $delimiters, $this->position);
+
+            if ($length === 0) {
+                return $value;
+            }
+
+            $value .= $this->take($length);
+        }
+    }
+
+    /**
      * Skips whitespace characters (spaces and tabs only, preserving CRLF).
      */
     protected function skipWhitespace(): void
@@ -185,22 +516,16 @@ class ImapTokenizer
         $value = '';
 
         while (true) {
-            $this->fillBuffer(1);
-
-            // Consume ordinary characters up to the next delimiter.
-            $length = strcspn($this->buffer, '"\\', $this->position);
-
-            if ($length > 0) {
-                $value .= substr($this->buffer, $this->position, $length);
-
-                $this->advance($length);
-
-                continue;
-            }
-
+            $value .= $this->readUntil("\"\\\r\n");
             $char = $this->peek();
 
-            if ($char === null) {
+            if ($char === '"') {
+                $this->advance();
+
+                return new QuotedString($value);
+            }
+
+            if ($char !== '\\') {
                 throw new ImapParserException(sprintf(
                     'Unterminated quoted string at buffer offset %d. Buffer: "%s"',
                     $this->position,
@@ -208,101 +533,65 @@ class ImapTokenizer
                 ));
             }
 
-            if ($char === '\\') {
-                $this->advance(); // Skip the backslash.
+            $this->advance(); // Skip the backslash.
+            $this->fillBuffer(1);
 
-                $this->fillBuffer(1);
+            $escaped = $this->peek();
 
-                $escapedChar = $this->peek();
-
-                if ($escapedChar === null) {
-                    throw new ImapParserException('Unterminated escape sequence in quoted string');
-                }
-
-                $value .= $escapedChar;
-
-                $this->advance();
-
-                continue;
+            if ($escaped === null || $escaped === "\r" || $escaped === "\n") {
+                throw new ImapParserException('Unterminated escape sequence in quoted string');
             }
 
-            $this->advance(); // Skip the closing quote.
-
-            break;
+            $value .= $escaped;
+            $this->advance();
         }
-
-        return new QuotedString($value);
     }
 
     /**
-     * Reads a literal token.
+     * Read a literal marker and leave the cursor at the start of its data.
      *
      * Literal blocks in IMAP have the form {<length>}\r\n<data>.
      */
-    protected function readLiteral(): Literal
+    protected function readLiteralLength(): int
     {
         // Skip the opening '{'.
         $this->advance();
 
-        // This will contain the size of the literal block in a sequence of digits.
-        // {<size>}\r\n<data>
-        $numStr = '';
+        $numStr = $this->readUntil("}\r\n");
 
-        while (true) {
-            $this->fillBuffer(1);
-
-            $char = $this->peek();
-
-            if ($char === null) {
-                throw new ImapParserException('Unterminated literal specifier');
-            }
-
-            if ($char === '}') {
-                $this->advance(); // Skip the '}'.
-
-                break;
-            }
-
-            $numStr .= $char;
-
-            $this->advance();
+        if ($this->peek() !== '}') {
+            throw new ImapParserException('Unterminated literal specifier');
         }
 
-        // Expect carriage return after the literal specifier.
+        if (! preg_match('/^\d+\+?$/D', $numStr)) {
+            throw new ImapParserException('Invalid literal length');
+        }
+
+        $this->advance();
         $this->fillBuffer(2);
 
-        // Get the carriage return.
-        $crlf = substr($this->buffer, $this->position, 2);
-
-        if ($crlf !== "\r\n") {
+        if (substr($this->buffer, $this->position, 2) !== "\r\n") {
             throw new ImapParserException('Expected CRLF after literal specifier');
         }
 
-        // Skip the CRLF.
-        $this->advance(2);
+        // advance() could discard the marker before we confirm the code.
+        $this->position += 2;
 
-        $length = (int) $numStr;
+        return (int) $numStr;
+    }
 
-        // Use any data that is already in our buffer.
-        $available = strlen($this->buffer) - $this->position;
+    /**
+     * Read a literal from the buffer and stream.
+     */
+    protected function readLiteral(): Literal
+    {
+        $length = $this->readLiteralLength();
 
-        if ($available >= $length) {
-            $literal = substr($this->buffer, $this->position, $length);
+        $literal = $this->take($length);
 
-            $this->advance($length);
-        } else {
-            // Consume whatever is available without flushing the whole buffer.
-            $literal = substr($this->buffer, $this->position);
+        $remaining = $length - strlen($literal);
 
-            $consumed = strlen($literal);
-
-            // Advance the pointer by the number of bytes we took.
-            $this->advance($consumed);
-
-            // Calculate how many bytes are still needed.
-            $remaining = $length - $consumed;
-
-            // Read the missing bytes from the stream.
+        if ($remaining > 0) {
             $data = $this->stream->read($remaining);
 
             if ($data === false || strlen($data) !== $remaining) {
@@ -310,15 +599,6 @@ class ImapTokenizer
             }
 
             $literal .= $data;
-        }
-
-        // Verify that the literal length matches the expected length.
-        if (strlen($literal) !== $length) {
-            throw new ImapParserException(sprintf(
-                'Literal length mismatch: expected %d, got %d',
-                $length,
-                strlen($literal)
-            ));
         }
 
         return new Literal($literal);
@@ -346,11 +626,7 @@ class ImapTokenizer
             return $this->readAtom();
         }
 
-        $value = substr($this->buffer, $this->position, $length);
-
-        $this->advance($length);
-
-        return new Number($value);
+        return new Number($this->take($length));
     }
 
     /**
@@ -358,33 +634,15 @@ class ImapTokenizer
      *
      * ATOMs are sequences of non-control characters that do not contain delimiters.
      */
-    protected function readAtom(bool $flag = false): Atom
+    protected function readAtom(): Atom
     {
-        $delimiters = $flag ? str_replace(['[', '<', '>'], '', static::ATOM_DELIMITERS) : static::ATOM_DELIMITERS;
-        $value = '';
-
-        while (true) {
-            $this->fillBuffer(1);
-
-            // Consume ordinary characters up to the next delimiter.
-            $length = strcspn($this->buffer, $delimiters, $this->position);
-
-            if ($length > 0) {
-                $value .= substr($this->buffer, $this->position, $length);
-
-                $this->advance($length);
-
-                continue;
-            }
-
-            $char = $this->peek();
-
-            break;
-        }
+        $value = $this->readUntil(static::ATOM_DELIMITERS);
 
         // If no value was read, we will throw an exception since
         // an atom must contain at least one valid character.
         if ($value === '') {
+            $char = $this->peek();
+
             if ($char === null) {
                 throw new ImapStreamException('Unexpected end of stream while reading atom');
             }
@@ -396,7 +654,7 @@ class ImapTokenizer
             ));
         }
 
-        if (! $flag && strcasecmp($value, 'NIL') === 0) {
+        if (strcasecmp($value, 'NIL') === 0) {
             return new Nil($value);
         }
 
@@ -412,32 +670,13 @@ class ImapTokenizer
      */
     protected function readEmailAddress(): ?EmailAddress
     {
-        $value = '';
+        $value = $this->readUntil('>');
 
-        while (true) {
-            $this->fillBuffer(1);
-
-            // Consume ordinary characters up to the next delimiter.
-            $length = strcspn($this->buffer, '>', $this->position);
-
-            if ($length > 0) {
-                $value .= substr($this->buffer, $this->position, $length);
-
-                $this->advance($length);
-
-                continue;
-            }
-
-            $char = $this->peek();
-
-            if ($char === null) {
-                throw new ImapParserException('Unterminated email address, expected ">"');
-            }
-
-            $this->advance(); // Skip the closing '>'.
-
-            break;
+        if ($this->peek() === null) {
+            throw new ImapParserException('Unterminated email address, expected ">"');
         }
+
+        $this->advance();
 
         return new EmailAddress($value);
     }
@@ -471,6 +710,18 @@ class ImapTokenizer
     protected function peek(): ?string
     {
         return $this->buffer[$this->position] ?? null;
+    }
+
+    /**
+     * Consume up to the given number of bytes from the current buffer.
+     */
+    protected function take(int $length): string
+    {
+        $value = substr($this->buffer, $this->position, $length);
+
+        $this->advance(strlen($value));
+
+        return $value;
     }
 
     /**

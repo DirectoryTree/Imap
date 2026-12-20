@@ -29,11 +29,11 @@ use SensitiveParameterValue;
 interface ConnectionInterface
 {
     /**
-     * Open a new connection.
+     * Open a new connection and return the server's initial OK or PREAUTH greeting.
      *
      * @see https://datatracker.ietf.org/doc/html/rfc9051#name-state-and-flow-diagram
      */
-    public function connect(string $host, ?int $port = null, #[SensitiveParameter] array $options = []): void;
+    public function connect(string $host, ?int $port = null, #[SensitiveParameter] array $options = []): UntaggedResponse;
 
     /**
      * Close the current connection.
@@ -71,7 +71,7 @@ interface ConnectionInterface
      *
      * @see https://datatracker.ietf.org/doc/html/rfc9051#name-login-command
      */
-    public function login(string $user, #[SensitiveParameter] string $password): TaggedResponse;
+    public function login(#[SensitiveParameter] string $user, #[SensitiveParameter] string $password): TaggedResponse;
 
     /**
      * Send a "LOGOUT" command.
@@ -151,11 +151,12 @@ interface ConnectionInterface
      * The charset is omitted by default and must remain omitted after enabling UTF8=ACCEPT.
      *
      * @param  array<string|array{string, string}|ImapCommandArgument>  $criteria
+     * @param  list<string>  $return  Search return options (MIN, MAX, COUNT, ALL, SAVE).
      *
      * @see https://datatracker.ietf.org/doc/html/rfc9051#name-search-command
      * @see https://www.rfc-editor.org/rfc/rfc9051#section-7.3.4
      */
-    public function search(array $criteria, ?string $charset = null, ImapIdentifier $identifier = ImapIdentifier::Uid): SearchResult;
+    public function search(array $criteria, ?string $charset = null, ImapIdentifier $identifier = ImapIdentifier::Uid, array $return = []): SearchResult;
 
     /**
      * Send a "SORT" command.

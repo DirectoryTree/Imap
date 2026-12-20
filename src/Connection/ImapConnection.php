@@ -16,6 +16,7 @@ use DirectoryTree\Imap\Connection\Streams\StreamInterface;
 use DirectoryTree\Imap\Connection\Tokens\Token;
 use DirectoryTree\Imap\Enums\ImapAuthMechanism;
 use DirectoryTree\Imap\Enums\ImapIdentifier;
+use DirectoryTree\Imap\Exceptions\Exception as ImapException;
 use DirectoryTree\Imap\Exceptions\ImapCommandException;
 use DirectoryTree\Imap\Exceptions\ImapConnectionClosedException;
 use DirectoryTree\Imap\Exceptions\ImapConnectionFailedException;
@@ -105,7 +106,7 @@ class ImapConnection implements ConnectionInterface
     /**
      * {@inheritDoc}
      */
-    public function connect(string $host, ?int $port = null, #[SensitiveParameter] array $options = []): void
+    public function connect(string $host, ?int $port = null, #[SensitiveParameter] array $options = []): UntaggedResponse
     {
         $transport = strtolower($options['encryption'] ?? '') ?: 'tcp';
 
@@ -114,6 +115,8 @@ class ImapConnection implements ConnectionInterface
         } else {
             $port ??= 143;
         }
+
+        $this->result = null;
 
         $this->setParser(
             $this->newParser($this->stream),
@@ -127,15 +130,23 @@ class ImapConnection implements ConnectionInterface
             $this->getSocketOptions($transport, $options),
         );
 
-        $this->assertNextResponse(
+        $greeting = $this->assertNextResponse(
             fn (Response $response) => $response instanceof UntaggedResponse,
-            fn (UntaggedResponse $response) => $response->isOk(),
+            fn (UntaggedResponse $response) => in_array($response->name(), ['OK', 'PREAUTH'], true),
             fn () => new ImapConnectionFailedException("Connection to $host:$port failed"),
         );
 
         if ($transport === 'starttls') {
+            if ($greeting->name() === 'PREAUTH') {
+                $this->disconnect();
+
+                throw new ImapConnectionFailedException('Cannot issue STARTTLS after a PREAUTH greeting.');
+            }
+
             $this->startTls();
         }
+
+        return $greeting;
     }
 
     /**
@@ -218,7 +229,9 @@ class ImapConnection implements ConnectionInterface
         $this->idle?->invalidate();
         $this->idle = null;
 
-        $this->stream->close();
+        if ($this->connected()) {
+            $this->stream->close();
+        }
     }
 
     /**
@@ -232,7 +245,7 @@ class ImapConnection implements ConnectionInterface
     /**
      * {@inheritDoc}
      */
-    public function login(string $user, #[SensitiveParameter] string $password): TaggedResponse
+    public function login(#[SensitiveParameter] string $user, #[SensitiveParameter] string $password): TaggedResponse
     {
         return $this->execute('LOGIN', CommandArgument::literal([$user, $password]));
     }
@@ -305,6 +318,10 @@ class ImapConnection implements ConnectionInterface
     public function startTls(): void
     {
         $this->execute('STARTTLS');
+
+        if ($bye = $this->result->responses()->untagged('BYE')->first()) {
+            throw new ImapConnectionClosedException((string) $bye);
+        }
 
         if ($this->stream->setSocketSetCrypto(true, STREAM_CRYPTO_METHOD_TLS_CLIENT) !== true) {
             $this->disconnect();
@@ -602,17 +619,27 @@ class ImapConnection implements ConnectionInterface
     /**
      * {@inheritDoc}
      */
-    public function search(array $criteria, ?string $charset = null, ImapIdentifier $identifier = ImapIdentifier::Uid): SearchResult
+    public function search(array $criteria, ?string $charset = null, ImapIdentifier $identifier = ImapIdentifier::Uid, array $return = []): SearchResult
     {
         if (! $criteria) {
             throw new InvalidArgumentException('At least one search criterion is required.');
         }
 
-        $tokens = $charset === null ? $criteria : ['CHARSET', CommandArgument::charset($charset), ...$criteria];
+        $tokens = [];
 
-        $response = $this->execute($identifier->command('SEARCH'), $tokens);
+        if ($return) {
+            $tokens[] = 'RETURN';
+            $tokens[] = CommandArgument::list(array_map([CommandArgument::class, 'atom'], $return));
+        }
 
-        return SearchResult::fromSearch($this->result->responses(), $response->tag()->value, $identifier);
+        if ($charset !== null) {
+            $tokens[] = 'CHARSET';
+            $tokens[] = CommandArgument::charset($charset);
+        }
+
+        $response = $this->execute($identifier->command('SEARCH'), [...$tokens, ...$criteria]);
+
+        return SearchResult::fromSearch($this->result->responses(), $response->tag()->value, $identifier, $return);
     }
 
     /**
@@ -708,16 +735,20 @@ class ImapConnection implements ConnectionInterface
 
         $command = new ImapCommand($tag, $name, $tokens);
 
+        $lines = $command->compile();
+
+        $sensitive = $command->isSensitive();
+
         // After every command, we'll overwrite any previous result
         // with the new command and its responses, so that we can
         // easily access the commands responses for assertion.
-        $this->setResult(new Result($command));
+        $this->setResult(new Result($sensitive ? $command->redacted() : $command));
 
-        foreach ($command->compile() as $line) {
-            $this->write($line->value, sensitive: $command->isSensitive());
+        foreach ($lines as $line) {
+            $this->write($line->value, sensitive: $sensitive);
 
             if ($line->synchronizing) {
-                $this->assertContinuationResponse($command);
+                $this->assertContinuationResponse($this->result->command());
             }
         }
     }
@@ -733,7 +764,17 @@ class ImapConnection implements ConnectionInterface
         while ($offset < strlen($line)) {
             // Limit retries to avoid repeatedly copying the rest of a large literal.
             $chunk = $offset === 0 ? $line : substr($line, $offset, 8192);
-            $written = $this->stream->fwrite($chunk);
+
+            try {
+                $written = $this->stream->fwrite($chunk);
+            } catch (Throwable $e) {
+                if (! $sensitive) {
+                    throw $e;
+                }
+
+                // The original exception trace may contain the credentials passed to fwrite().
+                $written = false;
+            }
 
             if ($written === false || $written === 0) {
                 $this->disconnect();
@@ -913,6 +954,8 @@ class ImapConnection implements ConnectionInterface
      *
      * @param  callable(T): bool  $filter
      * @return T|null
+     *
+     * @see https://www.rfc-editor.org/rfc/rfc9051#section-7.1.5
      */
     protected function nextResponse(callable $filter): ?Response
     {
@@ -920,15 +963,36 @@ class ImapConnection implements ConnectionInterface
             throw new LogicException('No parser instance set');
         }
 
-        while ($response = $this->read()) {
-            if (! $response instanceof Response) {
-                continue;
+        $bye = null;
+
+        try {
+            while ($response = $this->read()) {
+                if (! $response instanceof Response) {
+                    continue;
+                }
+
+                $this->result?->addResponse($response);
+
+                if ($response instanceof UntaggedResponse && $response->name() === 'BYE') {
+                    $bye ??= $response;
+                }
+
+                // After BYE, only a matching tagged completion can finish the command.
+                if ((! $bye || $response instanceof TaggedResponse) && $filter($response)) {
+                    return $response;
+                }
+            }
+        } catch (ImapException $e) {
+            if (! $bye) {
+                throw $e;
             }
 
-            $this->result?->addResponse($response);
-
-            if ($filter($response)) {
-                return $response;
+            throw $this->result
+                ? new ImapConnectionClosedException((string) $bye, previous: $e)
+                : new ImapConnectionFailedException((string) $bye, previous: $e);
+        } finally {
+            if ($bye) {
+                $this->disconnect();
             }
         }
 
