@@ -5,10 +5,10 @@ use DirectoryTree\Imap\Authentication;
 use DirectoryTree\Imap\Authentication\External;
 use DirectoryTree\Imap\Authentication\XOAuth2;
 use DirectoryTree\Imap\Connection\CommandArgument;
+use DirectoryTree\Imap\Connection\ConnectionInterface;
 use DirectoryTree\Imap\Connection\Events\ResponseReceived;
 use DirectoryTree\Imap\Connection\ImapConnection;
 use DirectoryTree\Imap\Connection\Loggers\FakeLogger;
-use DirectoryTree\Imap\Connection\Loggers\LoggerInterface;
 use DirectoryTree\Imap\Connection\Responses\Response;
 use DirectoryTree\Imap\Connection\Responses\TaggedResponse;
 use DirectoryTree\Imap\Connection\Responses\UntaggedResponse;
@@ -54,38 +54,38 @@ test('append rejects injected flags before writing to the stream', function () {
     $stream->assertNotWritten('TAG1');
 });
 
-test('send validates all tokens before writing a literal command', function () {
+test('search validates all tokens before writing a literal command', function () {
     $stream = new FakeStream;
     $stream->open();
 
     $connection = new ImapConnection($stream);
 
-    expect(fn () => $connection->send('APPEND', [['{5}', 'hello'], "\r\nX1 NOOP"]))
+    expect(fn () => $connection->search(['TEXT', ['{5}', 'hello'], "\r\nX1 NOOP"]))
         ->toThrow(InvalidArgumentException::class);
 
     $stream->assertNotWritten('TAG1');
 });
 
-test('send rejects NUL bytes in literals before writing', function (string $marker) {
+test('search rejects NUL bytes in literals before writing', function (string $marker) {
     $stream = new FakeStream;
     $stream->feed(['* OK Ready', '+ Ready for message']);
 
     $connection = new ImapConnection($stream);
     $connection->connect('imap.example.com');
 
-    expect(fn () => $connection->send('APPEND', ['"INBOX"', [$marker, "A\0B"]]))
+    expect(fn () => $connection->search(['TEXT', [$marker, "A\0B"]]))
         ->toThrow(InvalidArgumentException::class);
 
     $stream->assertNotWritten('TAG1');
 })->with(['{3}', '{3+}']);
 
-test('send does not retain invalid login literals', function () {
+test('invalid literal arguments are never retained on the connection', function () {
     $connection = ImapConnection::fake();
 
-    expect(fn () => $connection->send('LOGIN', [['secret-password', 'unused']]))
+    expect(fn () => $connection->search(['TEXT', ['invalid-marker', 'sensitive-text']]))
         ->toThrow(InvalidArgumentException::class);
 
-    expect(var_export($connection, true))->not->toContain('secret-password');
+    expect(var_export($connection, true))->not->toContain('sensitive-text');
 });
 
 test('store accepts system flags and custom keywords', function () {
@@ -119,39 +119,31 @@ test('raw command arguments reject injected commands before writing', function (
     ['store', [1, ['\\Seen'], "+FLAGS\r\nX1 NOOP"]],
 ]);
 
-test('connection reads parsed replies and logs protocol lines with optional redaction', function () {
+test('the connection redacts login credentials and logs the IDLE exchange', function () {
     $stream = new FakeStream;
-    $stream->feed(['* OK Welcome', '* 4 EXISTS']);
-    $logger = new class implements LoggerInterface
-    {
-        public array $sent = [];
-
-        public array $received = [];
-
-        public function sent(string $message): void
-        {
-            $this->sent[] = $message;
-        }
-
-        public function received(string $message): void
-        {
-            $this->received[] = $message;
-        }
-    };
+    $stream->feed([
+        '* OK Welcome',
+        'TAG1 OK Logged in',
+        '+ idling',
+        '* 4 EXISTS',
+        'TAG2 OK IDLE completed',
+    ]);
+    $logger = new FakeLogger;
     $connection = new ImapConnection($stream, $logger);
-    $connection->connect('localhost');
+    $connection->connect('localhost', options: ['encryption' => 'tls']);
+    $connection->login('user', 'secret');
 
-    $connection->write('DONE');
-    $connection->write('secret', sensitive: true);
-    $response = $connection->read();
+    $response = $connection->idle()->finish()->first();
 
     expect($response)->toBeInstanceOf(UntaggedResponse::class);
     expect((string) $response)->toBe('* 4 EXISTS');
-    expect($logger->sent)->toBe(['DONE', '[redacted]']);
-    expect($logger->received)->toBe(['* OK Welcome', '* 4 EXISTS']);
+    $logger->assertSent('[redacted]');
+    $logger->assertNotSent('TAG1 LOGIN "user" "secret"');
+    $logger->assertSent('DONE');
+    $logger->assertReceived('* OK Welcome');
+    $logger->assertReceived('* 4 EXISTS');
+    $stream->assertWritten("TAG1 LOGIN \"user\" \"secret\"\r\n");
     $stream->assertWritten("DONE\r\n");
-    $stream->assertWritten("secret\r\n");
-    $connection->disconnect();
 });
 
 test('response listeners observe subsequent replies without changing the command result', function () {
@@ -270,31 +262,9 @@ test('a failed write closes the connection without logging the incomplete comman
     $logger->assertNotSent('TAG1 NOOP');
 })->with([0, false]);
 
-test('connection exposes its underlying stream for transport settings', function (bool $result) {
-    $stream = new class($result) extends FakeStream
-    {
-        public int $timeout = 60;
-
-        public function __construct(
-            protected bool $result
-        ) {}
-
-        public function setTimeout(int $seconds): bool
-        {
-            $this->timeout = $seconds;
-
-            return $this->result;
-        }
-    };
-    $connection = new ImapConnection($stream);
-
-    expect($connection->stream())->toBe($stream);
-    expect($connection->stream()->setTimeout(120))->toBe($result);
-    expect($stream->timeout)->toBe(120);
-})->with([
-    'accepted' => true,
-    'rejected' => false,
-]);
+test('connections keep protocol I/O internal', function (string $connection) {
+    expect(array_intersect(get_class_methods($connection), ['send', 'read', 'write', 'stream']))->toBeEmpty();
+})->with([ConnectionInterface::class, ImapConnection::class]);
 
 test('connect success', function () {
     $stream = new FakeStream;
@@ -1321,22 +1291,17 @@ test('append does not send literal data when the server rejects the command', fu
     $stream->assertNotWritten($message);
 });
 
-test('send does not wait before sending non-synchronizing literal data', function () {
+test('search sends a non-synchronizing literal without waiting for a continuation', function () {
     $stream = new FakeStream;
-    $stream->open();
-
-    $stream->feed('* OK Welcome to IMAP');
-
+    $stream->feed(['* OK Welcome', '* SEARCH 7', 'TAG1 OK SEARCH completed']);
     $connection = new ImapConnection($stream);
     $connection->connect('imap.example.com');
 
-    $connection->send('APPEND', [
-        '"INBOX"',
-        ['{4+}', 'test'],
-    ]);
+    $result = $connection->search(['TEXT', ['{4+}', 'test']]);
 
-    $stream->assertWritten('TAG1 APPEND "INBOX" {4+}');
-    $stream->assertWritten('test');
+    expect($result->identifiers()->all())->toBe([7]);
+    $stream->assertWritten("TAG1 UID SEARCH TEXT {4+}\r\n");
+    $stream->assertWritten("test\r\n");
 });
 
 test('copy messages', function () {

@@ -5,17 +5,15 @@ namespace DirectoryTree\Imap\Connection;
 use Closure;
 use DateTimeInterface;
 use DirectoryTree\Imap\AppendResult;
+use DirectoryTree\Imap\Capabilities;
 use DirectoryTree\Imap\Collections\ResponseCollection;
 use DirectoryTree\Imap\Connection\Events\ResponseReceived;
 use DirectoryTree\Imap\Connection\Loggers\LoggerInterface;
 use DirectoryTree\Imap\Connection\Responses\ContinuationResponse;
-use DirectoryTree\Imap\Connection\Responses\Data\Data;
 use DirectoryTree\Imap\Connection\Responses\Response;
 use DirectoryTree\Imap\Connection\Responses\TaggedResponse;
 use DirectoryTree\Imap\Connection\Responses\UntaggedResponse;
-use DirectoryTree\Imap\Connection\Streams\FakeStream;
 use DirectoryTree\Imap\Connection\Streams\StreamInterface;
-use DirectoryTree\Imap\Connection\Tokens\Token;
 use DirectoryTree\Imap\Enums\ImapAuthMechanism;
 use DirectoryTree\Imap\Enums\ImapIdentifier;
 use DirectoryTree\Imap\Enums\ImapResponseType;
@@ -24,7 +22,6 @@ use DirectoryTree\Imap\Exceptions\ImapCommandException;
 use DirectoryTree\Imap\Exceptions\ImapConnectionClosedException;
 use DirectoryTree\Imap\Exceptions\ImapConnectionFailedException;
 use DirectoryTree\Imap\Exceptions\ImapConnectionTimedOutException;
-use DirectoryTree\Imap\Exceptions\ImapResponseException;
 use DirectoryTree\Imap\Exceptions\ImapStreamException;
 use DirectoryTree\Imap\ExpungeResult;
 use DirectoryTree\Imap\Fetch\ModifierInterface as FetchModifierInterface;
@@ -51,6 +48,11 @@ class ImapConnection implements ConnectionInterface
      * Sequence number used to generate unique command tags.
      */
     protected int $sequence = 0;
+
+    /**
+     * The capabilities advertised for the current session.
+     */
+    protected ?Capabilities $capabilities = null;
 
     /**
      * The result instance.
@@ -85,15 +87,9 @@ class ImapConnection implements ConnectionInterface
     /**
      * Create a new connection with a fake stream.
      */
-    public static function fake(array $responses = []): static
+    public static function fake(array $responses = []): FakeConnection
     {
-        $stream = new FakeStream;
-
-        $stream->open();
-
-        $stream->feed($responses);
-
-        return new static($stream);
+        return new FakeConnection($responses);
     }
 
     /**
@@ -125,6 +121,7 @@ class ImapConnection implements ConnectionInterface
             $port ??= 143;
         }
 
+        $this->capabilities = null;
         $this->result = null;
 
         $this->setParser(
@@ -144,6 +141,8 @@ class ImapConnection implements ConnectionInterface
             fn (UntaggedResponse $response) => $response->isOk() || $response->is(ImapResponseType::PreAuth),
             fn () => new ImapConnectionFailedException("Connection to $host:$port failed"),
         );
+
+        $this->capabilities = Capabilities::fromResponse($greeting);
 
         if ($transport === 'starttls') {
             if ($greeting->is(ImapResponseType::PreAuth)) {
@@ -235,6 +234,7 @@ class ImapConnection implements ConnectionInterface
      */
     public function disconnect(): void
     {
+        $this->capabilities = null;
         $this->idle?->invalidate();
         $this->idle = null;
 
@@ -290,7 +290,11 @@ class ImapConnection implements ConnectionInterface
      */
     public function login(#[SensitiveParameter] string $user, #[SensitiveParameter] string $password): TaggedResponse
     {
-        return $this->execute('LOGIN', CommandArgument::literal([$user, $password]));
+        $response = $this->execute('LOGIN', CommandArgument::literal([$user, $password]));
+
+        $this->capabilities = Capabilities::fromResponse($response);
+
+        return $response;
     }
 
     /**
@@ -329,16 +333,20 @@ class ImapConnection implements ConnectionInterface
             $tokens[] = $initial === '' ? '=' : base64_encode($initial);
         }
 
-        $this->send('AUTHENTICATE', $tokens, $tag);
+        $command = $this->send('AUTHENTICATE', $tokens);
 
-        while ($response = $this->nextResponse(fn (Response $response) => (
-            $response instanceof ContinuationResponse
-            || ($response instanceof TaggedResponse && $response->tag()->is($tag))
-        ))) {
+        while (true) {
+            $response = $this->nextResponse(fn (Response $response) => (
+                $response instanceof ContinuationResponse
+                || ($response instanceof TaggedResponse && $response->tag()->is($command->tag()))
+            ));
+
             if ($response instanceof TaggedResponse) {
-                if ($response->failed()) {
-                    throw ImapCommandException::make($this->result->command(), $response);
+                if (! $response->successful()) {
+                    throw ImapCommandException::make($command, $response);
                 }
+
+                $this->capabilities = Capabilities::fromResponse($response);
 
                 return $response;
             }
@@ -351,8 +359,6 @@ class ImapConnection implements ConnectionInterface
 
             $this->write($answer === null ? '*' : base64_encode($answer), sensitive: true);
         }
-
-        throw new ImapResponseException('No authentication response found');
     }
 
     /**
@@ -371,6 +377,8 @@ class ImapConnection implements ConnectionInterface
 
             throw new ImapConnectionFailedException('Unable to establish TLS encryption.');
         }
+
+        $this->capabilities = null;
     }
 
     /**
@@ -642,9 +650,9 @@ class ImapConnection implements ConnectionInterface
         $tokens[] = $mode.'FLAGS'.($silent ? '.SILENT' : '');
         $tokens[] = CommandArgument::list(array_map([CommandArgument::class, 'flag'], (array) $flags));
 
-        $this->send($identifier->command('STORE'), $tokens, $tag);
+        $command = $this->send($identifier->command('STORE'), $tokens);
 
-        $response = $this->assertTaggedResponse($tag, strict: false);
+        $response = $this->assertTaggedResponse($command, strict: false);
 
         $responses = $this->result->responses();
 
@@ -653,7 +661,7 @@ class ImapConnection implements ConnectionInterface
         $result = StoreResult::fromResponses($responses, $response, $fetches);
 
         if ($response->hasStatus('BAD') || ($response->hasStatus('NO') && $result->modified()->isEmpty())) {
-            throw ImapCommandException::make($this->result->command(), $response);
+            throw ImapCommandException::make($command, $response);
         }
 
         return $result;
@@ -706,11 +714,31 @@ class ImapConnection implements ConnectionInterface
     /**
      * {@inheritDoc}
      */
+    public function capabilities(): Capabilities
+    {
+        if (! $this->connected()) {
+            throw new ImapConnectionClosedException('Cannot retrieve capabilities for a closed connection.');
+        }
+
+        if (is_null($this->capabilities)) {
+            $this->capability();
+        }
+
+        return $this->capabilities;
+    }
+
+    /**
+     * {@inheritDoc}
+     */
     public function capability(): UntaggedResponse
     {
         $this->execute('CAPABILITY');
 
-        return $this->result->responses()->untagged(ImapResponseType::Capability)->firstOrFail();
+        $response = $this->result->responses()->untagged(ImapResponseType::Capability)->firstOrFail();
+
+        $this->capabilities = Capabilities::fromResponse($response);
+
+        return $response;
     }
 
     /**
@@ -756,50 +784,47 @@ class ImapConnection implements ConnectionInterface
      */
     public function idle(): IdleSession
     {
-        $this->send('IDLE');
-
-        return $this->idle = $this->newIdleSession($this->result->command());
+        return $this->idle = $this->newIdleSession($this->send('IDLE'));
     }
 
     /**
-     * Send an IMAP command.
+     * Send a command and return it with sensitive arguments redacted.
      *
-     * @param-out string $tag
+     * @param  array<string|array{string, string}|ImapCommandArgument>  $tokens
      */
-    public function send(string $name, #[SensitiveParameter] array $tokens = [], ?string &$tag = null): void
+    protected function send(string $name, #[SensitiveParameter] array $tokens = []): ImapCommand
     {
         if ($this->idle?->active()) {
             throw new LogicException('Finish the active IDLE session before sending another command.');
         }
 
-        if (! $tag) {
-            $tag = 'TAG'.++$this->sequence;
-        }
-
-        $command = new ImapCommand($tag, $name, $tokens);
+        $command = new ImapCommand('TAG'.++$this->sequence, $name, $tokens);
 
         $lines = $command->compile();
 
         $sensitive = $command->isSensitive();
 
-        // After every command, we'll overwrite any previous result
-        // with the new command and its responses, so that we can
-        // easily access the commands responses for assertion.
-        $this->setResult(new Result($sensitive ? $command->redacted() : $command));
+        if ($sensitive) {
+            $command = $command->redacted();
+        }
+
+        $this->setResult(new Result($command));
 
         foreach ($lines as $line) {
             $this->write($line->value, sensitive: $sensitive);
 
             if ($line->synchronizing) {
-                $this->assertContinuationResponse($this->result->command());
+                $this->assertContinuationResponse($command);
             }
         }
+
+        return $command;
     }
 
     /**
-     * {@inheritDoc}
+     * Write a complete protocol line, redacting sensitive data from the log.
      */
-    public function write(#[SensitiveParameter] string $data, bool $sensitive = false): void
+    protected function write(#[SensitiveParameter] string $data, bool $sensitive = false): void
     {
         $line = $data."\r\n";
         $offset = 0;
@@ -887,9 +912,7 @@ class ImapConnection implements ConnectionInterface
      */
     protected function execute(string $name, #[SensitiveParameter] array $tokens = []): TaggedResponse
     {
-        $this->send($name, $tokens, $tag);
-
-        return $this->assertTaggedResponse($tag);
+        return $this->assertTaggedResponse($this->send($name, $tokens));
     }
 
     /**
@@ -913,7 +936,13 @@ class ImapConnection implements ConnectionInterface
      */
     protected function newIdleSession(ImapCommand $command): IdleSession
     {
-        return new IdleSession($command, $this);
+        return new IdleSession(
+            command: $command,
+            connection: $this,
+            stream: $this->stream,
+            read: $this->read(...),
+            done: fn () => $this->write('DONE'),
+        );
     }
 
     /**
@@ -935,15 +964,15 @@ class ImapConnection implements ConnectionInterface
     /**
      * Read the matching tagged response, requiring an OK status in strict mode.
      */
-    protected function assertTaggedResponse(string $tag, bool $strict = true): TaggedResponse
+    protected function assertTaggedResponse(ImapCommand $command, bool $strict = true): TaggedResponse
     {
         return $this->assertNextResponse(
             fn (Response $response): bool => (
-                $response instanceof TaggedResponse && $response->tag()->is($tag)
+                $response instanceof TaggedResponse && $response->tag()->is($command->tag())
             ),
             fn (TaggedResponse $response): bool => ! $strict || $response->successful(),
             fn (TaggedResponse $response): ImapCommandException => (
-                ImapCommandException::make($this->result->command(), $response)
+                ImapCommandException::make($command, $response)
             ),
         );
     }
@@ -974,20 +1003,16 @@ class ImapConnection implements ConnectionInterface
      * @param  callable(T): bool  $assertion
      * @param  callable(T): Throwable  $exception
      * @return T
-     *
-     * @throws ImapResponseException
      */
     protected function assertNextResponse(callable $filter, callable $assertion, callable $exception): Response
     {
-        while ($response = $this->nextResponse($filter)) {
-            if ($assertion($response)) {
-                return $response;
-            }
+        $response = $this->nextResponse($filter);
 
+        if (! $assertion($response)) {
             throw $exception($response);
         }
 
-        throw new ImapResponseException('No matching response found');
+        return $response;
     }
 
     /**
@@ -996,23 +1021,17 @@ class ImapConnection implements ConnectionInterface
      * @template T of Response
      *
      * @param  callable(T): bool  $filter
-     * @return T|null
+     * @return T
      *
      * @see https://www.rfc-editor.org/rfc/rfc9051#section-7.1.5
      */
-    protected function nextResponse(callable $filter): ?Response
+    protected function nextResponse(callable $filter): Response
     {
-        if (! $this->parser) {
-            throw new LogicException('No parser instance set');
-        }
-
         $bye = null;
 
         try {
-            while ($response = $this->read()) {
-                if (! $response instanceof Response) {
-                    continue;
-                }
+            while (true) {
+                $response = $this->read();
 
                 $this->result?->addResponse($response);
 
@@ -1038,39 +1057,37 @@ class ImapConnection implements ConnectionInterface
                 $this->disconnect();
             }
         }
-
-        return null;
     }
 
     /**
-     * {@inheritDoc}
+     * Read the next complete response for a command or IDLE session.
      */
-    public function read(): Data|Token|Response|null
+    protected function read(): Response
     {
-        if (! $reply = $this->parser->next()) {
-            $meta = $this->stream->meta();
-
-            throw match (true) {
-                $meta['timed_out'] ?? false => new ImapConnectionTimedOutException('Stream timed out, no response'),
-                $meta['eof'] ?? false => new ImapConnectionClosedException('Server closed the connection (EOF)'),
-                default => new ImapConnectionFailedException('Unknown stream error. Metadata: '.json_encode($meta)),
-            };
+        if (! $this->parser) {
+            throw new LogicException('No parser instance set');
         }
 
-        $this->logger?->received($reply);
+        while ($reply = $this->parser->next()) {
+            $this->logger?->received($reply);
 
-        if ($this->listeners && $reply instanceof Response) {
-            $this->dispatch(new ResponseReceived($reply, $this->encrypted()));
+            if (! $reply instanceof Response) {
+                continue;
+            }
+
+            if ($this->listeners) {
+                $this->dispatch(new ResponseReceived($reply, $this->encrypted()));
+            }
+
+            return $reply;
         }
 
-        return $reply;
-    }
+        $meta = $this->stream->meta();
 
-    /**
-     * {@inheritDoc}
-     */
-    public function stream(): StreamInterface
-    {
-        return $this->stream;
+        throw match (true) {
+            $meta['timed_out'] ?? false => new ImapConnectionTimedOutException('Stream timed out, no response'),
+            $meta['eof'] ?? false => new ImapConnectionClosedException('Server closed the connection (EOF)'),
+            default => new ImapConnectionFailedException('Unknown stream error. Metadata: '.json_encode($meta)),
+        };
     }
 }
