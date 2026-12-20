@@ -235,7 +235,9 @@ test('partial writes preserve the complete APPEND command and message literal', 
 test('a failed write closes the connection without logging the incomplete command', function (int|false $result) {
     $stream = new class([3, $result]) extends FakeStream
     {
-        public function __construct(protected array $writes) {}
+        public function __construct(
+            protected array $writes
+        ) {}
 
         public function fwrite(string $data): int|false
         {
@@ -258,7 +260,9 @@ test('connection exposes its underlying stream for transport settings', function
     {
         public int $timeout = 60;
 
-        public function __construct(protected bool $result) {}
+        public function __construct(
+            protected bool $result
+        ) {}
 
         public function setTimeout(int $seconds): bool
         {
@@ -783,7 +787,9 @@ test('start tls cannot negotiate encryption after BYE even with a tagged OK', fu
 test('start tls disconnects when encryption is not established', function (bool|int $result) {
     $stream = new class($result) extends FakeStream
     {
-        public function __construct(protected bool|int $result) {}
+        public function __construct(
+            protected bool|int $result
+        ) {}
 
         public function setSocketSetCrypto(bool $enabled, ?int $method): bool|int
         {

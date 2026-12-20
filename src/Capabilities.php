@@ -27,21 +27,11 @@ readonly class Capabilities
     ];
 
     /**
-     * The mailbox capabilities.
-     *
-     * @var array<string, Capability>
-     */
-    protected array $items;
-
-    /**
-     * Constructor.
-     *
      * @param  array<string, Capability>  $items
      */
-    protected function __construct(array $items)
-    {
-        $this->items = $items;
-    }
+    protected function __construct(
+        protected array $items
+    ) {}
 
     /**
      * Create a capability collection from the given items.
