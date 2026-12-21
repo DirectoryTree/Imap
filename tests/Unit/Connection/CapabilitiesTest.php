@@ -27,6 +27,20 @@ test('the greeting supplies capabilities until explicitly refreshed', function (
     $connection->stream()->assertNotWritten('CAPABILITY');
 })->with(['OK', 'PREAUTH']);
 
+test('listeners can read capabilities from the greeting', function (string $status) {
+    $connection = ImapConnection::fake(["* $status [CAPABILITY IMAP4rev1 IDLE] Ready"]);
+    $advertised = [];
+
+    $connection->listen(function () use ($connection, &$advertised) {
+        $advertised = $connection->capabilities()->advertised();
+    });
+
+    $connection->connect('imap.example.com');
+
+    expect($advertised)->toBe(['IMAP4REV1', 'IDLE']);
+    $connection->stream()->assertNotWritten('CAPABILITY');
+})->with(['OK', 'PREAUTH']);
+
 test('STARTTLS discards the greeting and requests fresh capabilities once on demand', function () {
     $connection = ImapConnection::fake([
         '* OK [CAPABILITY IMAP4rev1 STARTTLS LOGINDISABLED] Ready',
@@ -74,10 +88,10 @@ test('login respects LOGINDISABLED returned by CAPABILITY', function () {
     $connection->stream()->assertNotWritten('café-password');
 });
 
-test('login respects an unsolicited capability update received during NOOP', function () {
+test('login respects an unsolicited capability update received during NOOP', function (string $update) {
     $connection = ImapConnection::fake([
         '* OK [CAPABILITY IMAP4rev1 AUTH=PLAIN] Ready',
-        '* CAPABILITY IMAP4rev1 LOGINDISABLED',
+        $update,
         'TAG1 OK NOOP completed',
     ]);
     $connection->connect('imap.example.com', options: ['encryption' => 'tls']);
@@ -88,7 +102,10 @@ test('login respects an unsolicited capability update received during NOOP', fun
 
     $connection->stream()->assertNotWritten('LOGIN');
     $connection->stream()->assertNotWritten('secret');
-});
+})->with([
+    '* CAPABILITY IMAP4rev1 LOGINDISABLED',
+    '* OK [CAPABILITY IMAP4rev1 LOGINDISABLED] Updated',
+]);
 
 test('the connection closes if logging a capability update fails', function () {
     $stream = new FakeStream;
@@ -185,6 +202,31 @@ test('a refresh returns and caches the last capability list', function () {
 
     expect($connection->capability()->toArray())->toBe(['*', 'CAPABILITY', 'IMAP4rev1', 'LOGINDISABLED']);
     expect(fn () => $connection->login('user', 'secret'))->toThrow(ImapCapabilityException::class, 'LOGINDISABLED');
+    $connection->stream()->assertNotWritten('LOGIN');
+});
+
+test('a refresh returns the raw list and respects a later capability code', function () {
+    $connection = ImapConnection::fake([
+        '* OK Ready',
+        '* CAPABILITY IMAP4rev1 AUTH=PLAIN',
+        '* OK [CAPABILITY IMAP4rev1 LOGINDISABLED] Updated',
+        'TAG1 OK CAPABILITY completed',
+    ]);
+    $connection->connect('imap.example.com', options: ['encryption' => 'tls']);
+
+    expect($connection->capability()->toArray())->toBe(['*', 'CAPABILITY', 'IMAP4rev1', 'AUTH=PLAIN']);
+    expect($connection->capabilities()->isAdvertised('LOGINDISABLED'))->toBeTrue();
+});
+
+test('a timeout during a capability refresh closes the connection', function () {
+    $connection = ImapConnection::fake(['* OK [CAPABILITY IMAP4rev1 AUTH=PLAIN] Ready']);
+    $connection->stream()->timeoutWhenEmpty();
+    $connection->connect('imap.example.com', options: ['encryption' => 'tls']);
+
+    expect(fn () => $connection->capability())->toThrow(ImapConnectionTimedOutException::class);
+    expect($connection->connected())->toBeFalse();
+    expect(fn () => $connection->login('user', 'secret'))->toThrow(ImapConnectionClosedException::class);
+
     $connection->stream()->assertNotWritten('LOGIN');
 });
 
@@ -529,12 +571,12 @@ test('enabled extensions accumulate across successful commands and survive capab
     expect($connection->capabilities()->enabled())->toBe(['UTF8=ACCEPT', 'IMAP4REV2']);
 });
 
-test('a rejected refresh invalidates the advertisement but keeps enabled extensions', function () {
+test('a rejected refresh invalidates the advertisement but keeps enabled extensions', function (string $update) {
     $connection = ImapConnection::fake([
         '* PREAUTH [CAPABILITY IMAP4rev1 ENABLE UTF8=ACCEPT] Ready',
         '* ENABLED UTF8=ACCEPT',
         'TAG1 OK ENABLE completed',
-        '* CAPABILITY IMAP4rev1 MOVE',
+        $update,
         'TAG2 NO Try again',
         '* CAPABILITY IMAP4rev1 IDLE',
         'TAG3 OK CAPABILITY completed',
@@ -545,7 +587,10 @@ test('a rejected refresh invalidates the advertisement but keeps enabled extensi
     expect(fn () => $connection->capability())->toThrow(ImapCommandException::class);
     expect($connection->capabilities()->advertised())->toBe(['IMAP4REV1', 'IDLE']);
     expect($connection->capabilities()->usesUtf8())->toBeTrue();
-});
+})->with([
+    '* CAPABILITY IMAP4rev1 MOVE',
+    '* OK [CAPABILITY IMAP4rev1 MOVE] Updated',
+]);
 
 test('an unsolicited capability update during IDLE preserves enabled extensions', function () {
     $connection = ImapConnection::fake([

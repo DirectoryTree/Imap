@@ -17,6 +17,7 @@ use DirectoryTree\Imap\Connection\Streams\StreamInterface;
 use DirectoryTree\Imap\Connection\Tokens\Token;
 use DirectoryTree\Imap\Enums\ImapAuthMechanism;
 use DirectoryTree\Imap\Enums\ImapIdentifier;
+use DirectoryTree\Imap\Enums\ImapResponseCode;
 use DirectoryTree\Imap\Enums\ImapResponseType;
 use DirectoryTree\Imap\Exceptions\Exception as ImapException;
 use DirectoryTree\Imap\Exceptions\ImapCapabilityException;
@@ -151,8 +152,6 @@ class ImapConnection implements ConnectionInterface
             fn (UntaggedResponse $response) => $response->isOk() || $response->is(ImapResponseType::PreAuth),
             fn () => new ImapConnectionFailedException("Connection to $host:$port failed"),
         );
-
-        $this->capabilities = Capabilities::fromResponse($greeting);
 
         if ($transport === 'starttls') {
             if ($greeting->is(ImapResponseType::PreAuth)) {
@@ -440,13 +439,7 @@ class ImapConnection implements ConnectionInterface
             throw new InvalidArgumentException('At least one capability is required.');
         }
 
-        $command = $this->send('ENABLE', CommandArgument::atoms($capabilities));
-
-        try {
-            $this->assertTaggedResponse($command);
-        } finally {
-            $this->disconnectIfPending($command);
-        }
+        $this->execute('ENABLE', CommandArgument::atoms($capabilities));
 
         return $this->result->responses()->untagged(ImapResponseType::Enabled);
     }
@@ -790,12 +783,17 @@ class ImapConnection implements ConnectionInterface
 
         $this->assertConnected();
 
-        $response = $this->result->responses()->untagged(ImapResponseType::Capability)->last()
+        $responses = $this->result->responses()->untagged();
+
+        $capability = $responses->untagged(ImapResponseType::Capability)->last()
             ?? throw new ImapResponseException('Expected CAPABILITY response missing from server reply.');
 
-        $this->updateCapabilities($response);
+        // A later [CAPABILITY ...] code can supersede the raw list we return.
+        foreach ($responses as $response) {
+            $this->updateCapabilities($response);
+        }
 
-        return $response;
+        return $capability;
     }
 
     /**
@@ -805,16 +803,22 @@ class ImapConnection implements ConnectionInterface
     {
         return match ($response->name()) {
             ImapResponseType::Capability->value => true,
+            ImapResponseType::Ok->value,
+            ImapResponseType::PreAuth->value => $response->code()?->is(ImapResponseCode::Capability) ?? false,
             ImapResponseType::Enabled->value => $this->result?->isPending('ENABLE') ?? false,
             default => false,
         };
     }
 
     /**
-     * Apply a CAPABILITY or ENABLED response to the current session.
+     * Update the advertised or enabled capabilities for the current session.
      */
     protected function updateCapabilities(UntaggedResponse $response): void
     {
+        if (! $this->isCapabilityUpdate($response)) {
+            return;
+        }
+
         // An explicit refresh must succeed before we can trust the new list.
         if ($this->result?->isPending('CAPABILITY')) {
             $this->capabilities = $this->capabilities->withoutAdvertised();
@@ -822,7 +826,8 @@ class ImapConnection implements ConnectionInterface
             return;
         }
 
-        $names = array_map(fn (Token $token) => $token->value, $response->data());
+        $tokens = $response->code()?->tokensAfter(1) ?? $response->data();
+        $names = array_map(fn (Token $token) => $token->value, $tokens);
 
         $this->capabilities = $response->is(ImapResponseType::Enabled)
             ? $this->capabilities->withEnabled(...$names)
@@ -1080,15 +1085,21 @@ class ImapConnection implements ConnectionInterface
      */
     protected function assertTaggedResponse(ImapCommand $command, bool $strict = true): TaggedResponse
     {
-        return $this->assertNextResponse(
-            fn (Response $response): bool => (
-                $response instanceof TaggedResponse && $response->tag()->is($command->tag())
-            ),
-            fn (TaggedResponse $response): bool => ! $strict || $response->successful(),
-            fn (TaggedResponse $response): ImapCommandException => (
-                ImapCommandException::make($command, $response)
-            ),
-        );
+        try {
+            return $this->assertNextResponse(
+                fn (Response $response): bool => (
+                    $response instanceof TaggedResponse && $response->tag()->is($command->tag())
+                ),
+                fn (TaggedResponse $response): bool => ! $strict || $response->successful(),
+                fn (TaggedResponse $response): ImapCommandException => (
+                    ImapCommandException::make($command, $response)
+                ),
+            );
+        } catch (Throwable $e) {
+            $this->disconnectIfPending($command);
+
+            throw $e;
+        }
     }
 
     /**
@@ -1194,7 +1205,7 @@ class ImapConnection implements ConnectionInterface
                     continue;
                 }
 
-                if ($reply instanceof UntaggedResponse && $this->isCapabilityUpdate($reply)) {
+                if ($reply instanceof UntaggedResponse) {
                     $this->updateCapabilities($reply);
                 }
 

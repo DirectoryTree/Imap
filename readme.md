@@ -102,10 +102,13 @@ The connection remembers the capabilities in the server greeting and discards th
 with the one in the server's `[CAPABILITY ...]` response code. If the server omits the
 list, the next call to `capabilities()` requests it.
 
-The connection also picks up unsolicited `CAPABILITY` responses. Call `capability()` to
-force a refresh and get the last raw `CAPABILITY` response. If the server sends a new
-list but rejects the command, the next call to `capabilities()` requests a fresh list.
-Refreshing the list preserves the extensions the server confirmed with `ENABLED`.
+The connection picks up unsolicited `CAPABILITY` responses and `[CAPABILITY ...]` codes
+on untagged `OK` and `PREAUTH` replies before notifying listeners.
+
+Call `capability()` to force a refresh and get the last raw `CAPABILITY` response.
+The connection uses the latest list once the command succeeds and preserves enabled
+extensions. If the server sends a list but rejects the command, the next call to
+`capabilities()` requests a fresh list. If the refresh times out, the connection closes.
 
 You can also build a snapshot without sending any commands.
 
