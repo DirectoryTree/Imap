@@ -37,7 +37,7 @@ class Assert
 
         if (! static::isAtom($name)
             || ImapCommandName::tryFrom($name)
-            || in_array($name, ['UID', 'UNAUTHENTICATE'], true)) {
+            || in_array($name, ['UID', 'UNAUTHENTICATE', 'COMPRESS'], true)) {
             throw new InvalidArgumentException('Invalid or reserved IMAP extension command name.');
         }
     }
