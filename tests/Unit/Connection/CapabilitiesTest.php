@@ -491,6 +491,51 @@ test('a failed capability request can be retried without reusing the rejected li
     expect($connection->capabilities()->advertised())->toBe(['IMAP4REV1', 'AUTH=PLAIN']);
 });
 
+test('enabling rev2 permits non-synchronizing literals on a dual-version server', function () {
+    $connection = ImapConnection::fake([
+        '* PREAUTH [CAPABILITY IMAP4rev1 IMAP4rev2 ENABLE] Ready',
+        '* ENABLED IMAP4rev2',
+        'TAG1 OK ENABLE completed',
+        '* CAPABILITY IMAP4rev1 IMAP4rev2 ENABLE',
+        'TAG2 OK CAPABILITY completed',
+        '* SEARCH 7',
+        'TAG3 OK SEARCH completed',
+    ]);
+    $connection->connect('imap.example.com');
+
+    expect($connection->capabilities()->isSupported('LITERAL-'))->toBeFalse();
+
+    $connection->enable('IMAP4rev2');
+
+    expect($connection->capabilities()->isSupported('LITERAL-'))->toBeTrue();
+
+    $connection->capability();
+    $connection->search(['TEXT', ['{4+}', 'test']]);
+
+    $connection->stream()->assertWritten('TAG3 UID SEARCH TEXT {4+}');
+});
+
+test('only extensions confirmed by the server are enabled for the current connection', function () {
+    $connection = ImapConnection::fake([
+        '* PREAUTH Ready',
+        '* ENABLED IMAP4rev2',
+        'TAG1 OK ENABLE completed',
+        '* CAPABILITY IMAP4rev1 IMAP4rev2 ENABLE QRESYNC',
+        'TAG2 OK CAPABILITY completed',
+    ]);
+    $connection->connect('imap.example.com');
+    $connection->enable('IMAP4rev2', 'QRESYNC');
+
+    expect($connection->capabilities()->usesImap4Rev2())->toBeTrue();
+    expect($connection->capabilities()->isEnabled('QRESYNC'))->toBeFalse();
+
+    $connection->disconnect();
+    $connection->stream()->feed('* PREAUTH [CAPABILITY IMAP4rev1 IMAP4rev2 ENABLE] Ready');
+    $connection->connect('imap.example.com');
+
+    expect($connection->capabilities()->usesImap4Rev2())->toBeFalse();
+});
+
 test('reconnecting without a capability code discards the previous server list', function () {
     $connection = ImapConnection::fake(['* OK [CAPABILITY IMAP4rev1 IDLE] Ready']);
     $connection->connect('imap.example.com');

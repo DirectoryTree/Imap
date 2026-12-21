@@ -905,6 +905,12 @@ class ImapConnection implements ConnectionInterface
 
         $lines = $command->compile();
 
+        foreach ($lines as $line) {
+            if ($line->capability !== null) {
+                $this->capabilities()->require($line->capability);
+            }
+        }
+
         $sensitive = $command->isSensitive();
 
         if ($sensitive) {
@@ -915,6 +921,11 @@ class ImapConnection implements ConnectionInterface
 
         try {
             foreach ($lines as $line) {
+                // The server may have updated its capabilities while we waited for a continuation.
+                if ($line->capability !== null) {
+                    $this->capabilities->require($line->capability);
+                }
+
                 $this->write($line->value, sensitive: $sensitive);
 
                 if ($line->synchronizing) {

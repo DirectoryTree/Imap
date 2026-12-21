@@ -7,6 +7,7 @@ use DirectoryTree\Imap\Authentication\XOAuth2;
 use DirectoryTree\Imap\Connection\CommandArgument;
 use DirectoryTree\Imap\Connection\ConnectionInterface;
 use DirectoryTree\Imap\Connection\Events\ResponseReceived;
+use DirectoryTree\Imap\Connection\ImapCommandArgument;
 use DirectoryTree\Imap\Connection\ImapConnection;
 use DirectoryTree\Imap\Connection\Loggers\FakeLogger;
 use DirectoryTree\Imap\Connection\Responses\Response;
@@ -17,6 +18,7 @@ use DirectoryTree\Imap\Connection\Streams\ImapStream;
 use DirectoryTree\Imap\Enums\ImapIdentifier;
 use DirectoryTree\Imap\Enums\ImapResponseCode;
 use DirectoryTree\Imap\Enums\ImapResponseType;
+use DirectoryTree\Imap\Exceptions\ImapCapabilityException;
 use DirectoryTree\Imap\Exceptions\ImapCommandException;
 use DirectoryTree\Imap\Exceptions\ImapConnectionClosedException;
 use DirectoryTree\Imap\Exceptions\ImapConnectionFailedException;
@@ -65,6 +67,16 @@ test('search validates all tokens before writing a literal command', function ()
 
     $stream->assertNotWritten('TAG1');
 });
+
+test('search rejects a mismatched literal byte count before writing', function (string $marker) {
+    $connection = ImapConnection::fake(['* OK Ready']);
+    $connection->connect('imap.example.com');
+
+    expect(fn () => $connection->search(['TEXT', [$marker, 'café']]))
+        ->toThrow(InvalidArgumentException::class);
+
+    $connection->stream()->assertNotWritten('TAG');
+})->with(['{4}', '{6+}']);
 
 test('search rejects NUL bytes in literals before writing', function (string $marker) {
     $stream = new FakeStream;
@@ -1301,17 +1313,78 @@ test('append does not send literal data when the server rejects the command', fu
     $stream->assertNotWritten($message);
 });
 
-test('search sends a non-synchronizing literal without waiting for a continuation', function () {
-    $stream = new FakeStream;
-    $stream->feed(['* OK Welcome', '* SEARCH 7', 'TAG1 OK SEARCH completed']);
-    $connection = new ImapConnection($stream);
+test('search sends supported non-synchronizing literals without waiting for a continuation', function (string $capabilities, int $size) {
+    $connection = ImapConnection::fake([
+        "* PREAUTH [CAPABILITY $capabilities] Ready",
+        '* SEARCH 7',
+        'TAG1 OK SEARCH completed',
+    ]);
     $connection->connect('imap.example.com');
 
-    $result = $connection->search(['TEXT', ['{4+}', 'test']]);
+    $text = str_repeat('a', $size);
+    $marker = '{'.$size.'+}';
+
+    $result = $connection->search(['TEXT', [$marker, $text]]);
 
     expect($result->identifiers()->all())->toBe([7]);
-    $stream->assertWritten("TAG1 UID SEARCH TEXT {4+}\r\n");
-    $stream->assertWritten("test\r\n");
+    $connection->stream()->assertWritten("TAG1 UID SEARCH TEXT $marker\r\n");
+    $connection->stream()->assertWritten("$text\r\n");
+})->with([
+    ['IMAP4rev1 LITERAL-', 4096],
+    ['IMAP4rev2', 4096],
+    ['IMAP4rev1 LITERAL+', 4],
+    ['IMAP4rev1 LITERAL+', 4097],
+]);
+
+test('search rejects unsupported non-synchronizing literals before writing any part of the command', function (string $capabilities, int $size) {
+    $connection = ImapConnection::fake(["* PREAUTH [CAPABILITY $capabilities] Ready"]);
+    $connection->connect('imap.example.com');
+
+    $argument = new ImapCommandArgument(['(TEXT ', ['{'.$size.'+}', str_repeat('a', $size)], ')']);
+
+    expect(fn () => $connection->search(['SUBJECT', ['{5}', 'hello'], $argument]))
+        ->toThrow(ImapCapabilityException::class);
+
+    $connection->stream()->assertNotWritten('SEARCH');
+})->with([
+    ['IMAP4rev1', 0],
+    ['IMAP4rev1 IMAP4rev2', 1],
+    ['IMAP4rev1 LITERAL-', 4097],
+    ['IMAP4rev2', 4097],
+]);
+
+test('search stops before a later literal if the server withdraws LITERAL+ during a continuation', function () {
+    $connection = ImapConnection::fake([
+        '* PREAUTH [CAPABILITY IMAP4rev1 LITERAL+] Ready',
+        '* CAPABILITY IMAP4rev1 LITERAL-',
+        '+ Continue',
+        '* SEARCH 7',
+        'TAG1 OK SEARCH completed',
+    ]);
+    $connection->connect('imap.example.com');
+
+    $text = str_repeat('a', 4097);
+
+    expect(fn () => $connection->search(['SUBJECT', ['{5}', 'hello'], 'TEXT', ['{4097+}', $text]]))
+        ->toThrow(ImapCapabilityException::class, 'LITERAL+');
+
+    $connection->stream()->assertWritten('TAG1 UID SEARCH SUBJECT {5}');
+    $connection->stream()->assertNotWritten('{4097+}');
+    $connection->stream()->assertNotWritten($text);
+    $connection->stream()->assertNotWritten('CAPABILITY');
+    expect($connection->connected())->toBeFalse();
+});
+
+test('search can send a large synchronizing literal without looking up capabilities', function () {
+    $connection = ImapConnection::fake(['* PREAUTH Ready', '+ Continue', '* SEARCH 7', 'TAG1 OK SEARCH completed']);
+    $connection->connect('imap.example.com');
+
+    $text = str_repeat('a', 4097);
+    $connection->search(['TEXT', ['{4097}', $text]]);
+
+    $connection->stream()->assertNotWritten('CAPABILITY');
+    $connection->stream()->assertWritten('TAG1 UID SEARCH TEXT {4097}');
+    $connection->stream()->assertWritten("$text\r\n");
 });
 
 test('copy messages', function () {

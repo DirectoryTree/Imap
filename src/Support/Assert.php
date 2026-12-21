@@ -3,6 +3,7 @@
 namespace DirectoryTree\Imap\Support;
 
 use InvalidArgumentException;
+use SensitiveParameter;
 
 class Assert
 {
@@ -23,6 +24,36 @@ class Assert
     {
         if (preg_match('/[\x00-\x1F\x7F]/', $token)) {
             throw new InvalidArgumentException('IMAP command syntax cannot contain control characters.');
+        }
+    }
+
+    /**
+     * Ensure an IMAP string contains no NUL bytes.
+     */
+    public static function hasNoNullBytes(#[SensitiveParameter] string $value): void
+    {
+        if (str_contains($value, "\0")) {
+            throw new InvalidArgumentException('IMAP strings cannot contain NUL bytes.');
+        }
+    }
+
+    /**
+     * Ensure a literal token contains a marker and a string payload.
+     */
+    public static function isValidLiteralToken(#[SensitiveParameter] array $token): void
+    {
+        if (count($token) !== 2 || ! is_string($token[0] ?? null) || ! is_string($token[1] ?? null)) {
+            throw new InvalidArgumentException('Invalid IMAP literal token.');
+        }
+    }
+
+    /**
+     * Ensure the literal contains the declared number of bytes.
+     */
+    public static function hasValidLiteralSize(#[SensitiveParameter] string $literal, int $size): void
+    {
+        if (strlen($literal) !== $size) {
+            throw new InvalidArgumentException('IMAP literal length does not match its byte count.');
         }
     }
 
