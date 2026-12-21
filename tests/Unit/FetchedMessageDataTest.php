@@ -74,6 +74,29 @@ test('it preserves multiple body sections and partial offsets', function () {
     expect($data->get('BINARY.SIZE[1.2]'))->toBe(100);
 });
 
+test('header field lookups preserve the section, field set and partial offset', function () {
+    $data = new FetchedMessageData([
+        'BODY[1.HEADER.FIELDS ("Subject" From)]<0>' => 'headers',
+        'BODY[1.HEADER.FIELDS.NOT (Subject From)]<0>' => 'other headers',
+    ]);
+
+    $key = 'BODY.PEEK[1.HEADER.FIELDS (FROM SUBJECT)]<0.20>';
+
+    expect($data->only($key)->get($key))->toBe('headers')
+        ->and($data->get('BODY[1.HEADER.FIELDS.NOT (FROM SUBJECT)]<0>'))->toBe('other headers')
+        ->and($data->has('BODY[1.HEADER.FIELDS (FROM)]<0>'))->toBeFalse()
+        ->and($data->has('BODY[2.HEADER.FIELDS (FROM SUBJECT)]<0>'))->toBeFalse()
+        ->and($data->has('BODY[1.HEADER.FIELDS (FROM SUBJECT)]<5>'))->toBeFalse();
+});
+
+test('merging equivalent header fields updates the original response key', function () {
+    $data = new FetchedMessageData(['BODY[HEADER.FIELDS (FROM SUBJECT)]' => 'first']);
+
+    $merged = $data->merge(['BODY[HEADER.FIELDS ("Subject" From)]' => 'second']);
+
+    expect($merged->toArray())->toBe(['BODY[HEADER.FIELDS (FROM SUBJECT)]' => 'second']);
+});
+
 test('merging fetch requests keeps one response key per section and offset', function () {
     $data = new FetchedMessageData([
         'body.peek[1]' => 'complete',

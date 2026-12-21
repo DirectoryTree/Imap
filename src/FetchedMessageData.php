@@ -82,7 +82,7 @@ class FetchedMessageData
      */
     public function has(FetchItemInterface|string $key): bool
     {
-        return array_key_exists($this->normalizeKey($key), $this->attributes);
+        return array_key_exists($this->resolveKey($key), $this->attributes);
     }
 
     /**
@@ -90,7 +90,7 @@ class FetchedMessageData
      */
     public function get(FetchItemInterface|string $key, mixed $default = null): mixed
     {
-        $key = $this->normalizeKey($key);
+        $key = $this->resolveKey($key);
 
         return array_key_exists($key, $this->attributes)
             ? $this->value($this->attributes[$key])
@@ -102,7 +102,7 @@ class FetchedMessageData
      */
     public function only(FetchItemInterface|string ...$keys): static
     {
-        $keys = array_map($this->normalizeKey(...), $keys);
+        $keys = array_map($this->resolveKey(...), $keys);
 
         $copy = clone $this;
         $copy->attributes = array_intersect_key($this->attributes, array_flip($keys));
@@ -118,8 +118,11 @@ class FetchedMessageData
         $data = is_array($attributes) ? new static($attributes) : $attributes;
 
         $merged = clone $this;
-        $merged->attributes = array_replace($this->attributes, $data->attributes);
         $merged->sequenceNumber = $data->sequenceNumber ?? $this->sequenceNumber;
+
+        foreach ($data->attributes as $key => $value) {
+            $merged->attributes[$merged->resolveKey($key)] = $value;
+        }
 
         return $merged;
     }
@@ -210,7 +213,51 @@ class FetchedMessageData
     }
 
     /**
-     * Resolve the response key for a fetch item or attribute name.
+     * Find the stored response key for a fetch item or attribute name.
+     */
+    protected function resolveKey(FetchItemInterface|string $key): string
+    {
+        $key = $this->normalizeKey($key);
+
+        if (! str_contains($key, 'HEADER.FIELDS') || array_key_exists($key, $this->attributes)) {
+            return $key;
+        }
+
+        $normalized = $this->normalizeHeaderFields($key);
+
+        foreach (array_keys($this->attributes) as $attribute) {
+            if ($this->normalizeHeaderFields($attribute) === $normalized) {
+                return $attribute;
+            }
+        }
+
+        return $key;
+    }
+
+    /**
+     * Normalize the spelling and order of the header names in a BODY section.
+     */
+    protected function normalizeHeaderFields(string $key): string
+    {
+        if (! preg_match('/\A(BODY\[(?:\d+\.)*HEADER\.FIELDS(?:\.NOT)?) \((.+)\)\](<\d+>)?\z/s', $key, $matches)) {
+            return $key;
+        }
+
+        $fields = array_map(function (string $field) {
+            if (str_starts_with($field, '"')) {
+                return strtr(substr($field, 1, -1), ['\\"' => '"', '\\\\' => '\\']);
+            }
+
+            return preg_replace('/\A\{\d+\}\r\n/', '', $field);
+        }, explode(' ', $matches[2]));
+
+        sort($fields, SORT_STRING);
+
+        return $matches[1].' ('.implode(' ', array_unique($fields)).')]'.($matches[3] ?? '');
+    }
+
+    /**
+     * Normalize a requested fetch item to its response form.
      */
     protected function normalizeKey(FetchItemInterface|string $key): string
     {

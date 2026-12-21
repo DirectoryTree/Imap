@@ -188,6 +188,10 @@ test('sequence fetch accepts both request and response keys for peek and partial
     ['BODY[1]<10.5>', 'BODY[1]<10>'],
     ['BINARY.PEEK[1]<10.5>', 'BINARY[1]<10>'],
     ['BODY.PEEK[HEADER.FIELDS (SUBJECT FROM)]', 'BODY[HEADER.FIELDS (SUBJECT FROM)]'],
+    ['BODY.PEEK[HEADER.FIELDS (Subject From)]', 'BODY[HEADER.FIELDS ("SUBJECT" FROM)]'],
+    ['BODY.PEEK[HEADER.FIELDS (SUBJECT FROM)]', 'BODY[HEADER.FIELDS (FROM SUBJECT)]'],
+    ['BODY.PEEK[HEADER.FIELDS (SUBJECT FROM)]', "BODY[HEADER.FIELDS ({4}\r\nFROM SUBJECT)]"],
+    ['BODY.PEEK[1.2.HEADER.FIELDS.NOT ("To" Cc)]<10.5>', 'BODY[1.2.HEADER.FIELDS.NOT (CC TO)]<10>'],
 ]);
 
 test('message operations accept raw sequence sets', function (string $method, array $arguments, string $command) {
