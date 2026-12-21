@@ -86,12 +86,16 @@ class ImapParser
      *
      * @param  Generator<int, Token>  $tokens
      */
-    protected function parseElement(Generator $tokens): Data|Token
+    protected function parseElement(Generator $tokens, ?ImapParseContext $parent = null): Data|Token
     {
         $token = $tokens->current();
 
         if ($token instanceof ListOpen) {
-            $tokens->next();
+            if ($parent === ImapParseContext::FetchSection) {
+                $tokens = $this->tokenizer->tokens(allowBrackets: true);
+            } else {
+                $tokens->next();
+            }
 
             return new ListData($this->parseUntil($tokens, ListClose::class, ImapParseContext::List));
         }
@@ -99,7 +103,11 @@ class ImapParser
         if ($token instanceof ResponseCodeOpen) {
             $tokens->next();
 
-            return new ResponseCodeData($this->parseUntil($tokens, ResponseCodeClose::class, ImapParseContext::ResponseCode));
+            $context = $parent === ImapParseContext::FetchAttributes
+                ? ImapParseContext::FetchSection
+                : ImapParseContext::ResponseCode;
+
+            return new ResponseCodeData($this->parseUntil($tokens, ResponseCodeClose::class, $context));
         }
 
         return $token;
@@ -127,7 +135,7 @@ class ImapParser
             } elseif ($token instanceof ListOpen && $this->isFlagList($context, $elements)) {
                 $elements[] = new ListData($this->tokenizer->readFlags());
             } elseif (! $token instanceof Crlf) {
-                $elements[] = $this->parseElement($tokens);
+                $elements[] = $this->parseElement($tokens, $context);
             }
 
             $tokens->next();

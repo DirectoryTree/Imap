@@ -776,6 +776,22 @@ test('preserves flag keywords without changing subsequent fetch fields', functio
     expect($message->get('THREADID', 'missing'))->toBeNull();
 });
 
+test('preserves brackets in header names without consuming the section or offset', function () {
+    $stream = new FakeStream;
+    $stream->open();
+    $stream->feed([
+        '* 1 FETCH (BODY[1.HEADER.FIELDS.NOT (X-Test[1] A>B X[A)]<0> "headers" BODY[TEXT]<5> "text")',
+        'TAG1 OK Done',
+    ]);
+
+    $parser = new ImapParser(new ImapTokenizer($stream));
+    $message = FetchedMessageData::fromResponse($parser->next());
+
+    expect($message->get('BODY[1.HEADER.FIELDS.NOT (X-Test[1] A>B X[A)]<0>'))->toBe('headers');
+    expect($message->get('BODY[TEXT]<5>'))->toBe('text');
+    expect((string) $parser->next())->toBe('TAG1 OK Done');
+});
+
 test('preserves unquoted mailbox names and the following response', function (string $line, array $data) {
     $stream = new FakeStream;
     $stream->open();
