@@ -183,6 +183,7 @@ test('search supports both identifier types without changing search criteria', f
     $stream->feed([
         '* PREAUTH Welcome to IMAP',
         'TAG1 OK SELECT completed',
+        '* ESEARCH (TAG "other") UID ALL 99',
         '* SEARCH 2 3',
         'TAG2 OK SEARCH completed',
     ]);
@@ -206,10 +207,12 @@ test('search returns the ESEARCH response for its command tag and identifier typ
     $connection = ImapConnection::fake([
         '* PREAUTH Welcome',
         'TAG1 OK SELECT completed',
+        '* SEARCH 99',
         '* ESEARCH UID ALL 99',
         '* ESEARCH (TAG "tag2") UID ALL 88',
         '* ESEARCH (TAG "TAG2") ALL 1:3',
         '* ESEARCH (TAG "TAG2") UID ALL 7:9',
+        '* SEARCH 77',
         'TAG2 OK SEARCH completed',
     ]);
     $connection->connect('localhost');
@@ -313,6 +316,7 @@ test('search requires a matching response unless only saving results', function 
         'TAG1 OK SELECT completed',
         '* ESEARCH (TAG "other") UID COUNT 1',
         '* ESEARCH (TAG "TAG2") COUNT 1',
+        ...($return ? ['* SEARCH 99'] : []),
         'TAG2 OK SEARCH completed',
     ]);
     $connection->connect('localhost');
