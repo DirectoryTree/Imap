@@ -79,7 +79,12 @@ The connection remembers the capabilities in the server greeting and discards th
 with the one in the server's `[CAPABILITY ...]` response code. If the server omits the
 list, the next call to `capabilities()` requests it.
 
-Call `capability()` to force a refresh and get the raw server response.
+The connection also picks up unsolicited `CAPABILITY` responses. Call `capability()` to
+force a refresh and get the raw server response. Refreshing the list preserves the
+extensions the server confirmed with `ENABLED`.
+
+While `authenticate()` is waiting for a challenge response, you can read cached
+capabilities. Finish the exchange before issuing another command, including a refresh.
 
 `login()` requires TLS and refuses to send credentials if the server advertises
 `LOGINDISABLED`. If the connection has no current list, `login()` requests it first.

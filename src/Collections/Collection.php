@@ -58,7 +58,7 @@ abstract class Collection implements ArrayAccess, Countable, IteratorAggregate
      */
     public function last(): mixed
     {
-        return $this->items[array_key_last($this->items)] ?? null;
+        return $this->isEmpty() ? null : $this->items[array_key_last($this->items)];
     }
 
     /**

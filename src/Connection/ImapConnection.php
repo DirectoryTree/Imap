@@ -6,6 +6,7 @@ use Closure;
 use DateTimeInterface;
 use DirectoryTree\Imap\AppendResult;
 use DirectoryTree\Imap\Capabilities;
+use DirectoryTree\Imap\Capability;
 use DirectoryTree\Imap\Collections\ResponseCollection;
 use DirectoryTree\Imap\Connection\Events\ResponseReceived;
 use DirectoryTree\Imap\Connection\Loggers\LoggerInterface;
@@ -54,6 +55,13 @@ class ImapConnection implements ConnectionInterface
      * The capabilities advertised for the current session.
      */
     protected ?Capabilities $capabilities = null;
+
+    /**
+     * Extensions the server has enabled for this connection.
+     *
+     * @var array<string, Capability>
+     */
+    protected array $enabled = [];
 
     /**
      * The result instance.
@@ -123,6 +131,7 @@ class ImapConnection implements ConnectionInterface
         }
 
         $this->capabilities = null;
+        $this->enabled = [];
         $this->result = null;
 
         $this->setParser(
@@ -236,6 +245,7 @@ class ImapConnection implements ConnectionInterface
     public function disconnect(): void
     {
         $this->capabilities = null;
+        $this->enabled = [];
         $this->idle?->invalidate();
         $this->idle = null;
 
@@ -250,6 +260,18 @@ class ImapConnection implements ConnectionInterface
     public function connected(): bool
     {
         return $this->stream->opened();
+    }
+
+    /**
+     * Require an open connection, preserving the server's reason for closing it.
+     */
+    protected function assertConnected(): void
+    {
+        if (! $this->connected()) {
+            $bye = $this->result?->responses()->untagged(ImapResponseType::Bye)->first();
+
+            throw new ImapConnectionClosedException($bye ? (string) $bye : 'The IMAP connection is closed.');
+        }
     }
 
     /**
@@ -291,6 +313,8 @@ class ImapConnection implements ConnectionInterface
      */
     public function login(#[SensitiveParameter] string $user, #[SensitiveParameter] string $password): TaggedResponse
     {
+        $this->assertConnected();
+
         if (! $this->encrypted()) {
             throw new LogicException('LOGIN requires a TLS connection.');
         }
@@ -327,6 +351,8 @@ class ImapConnection implements ConnectionInterface
      */
     public function authenticate(string $mechanism, #[SensitiveParameter] ?string $initial = null): Generator
     {
+        $this->assertConnected();
+
         $requiresTls = in_array($mechanism, [
             ImapAuthMechanism::External->value,
             ImapAuthMechanism::Plain->value,
@@ -362,6 +388,10 @@ class ImapConnection implements ConnectionInterface
 
             $answer = yield base64_decode(trim(substr((string) $response, 1)));
 
+            if (! $this->connected() || $this->result?->command() !== $command) {
+                throw new ImapConnectionClosedException('The authentication exchange is no longer active.');
+            }
+
             if ($answer instanceof SensitiveParameterValue) {
                 $answer = $answer->getValue();
             }
@@ -377,9 +407,7 @@ class ImapConnection implements ConnectionInterface
     {
         $this->execute('STARTTLS');
 
-        if ($bye = $this->result->responses()->untagged(ImapResponseType::Bye)->first()) {
-            throw new ImapConnectionClosedException((string) $bye);
-        }
+        $this->assertConnected();
 
         if ($this->stream->setSocketSetCrypto(true, STREAM_CRYPTO_METHOD_TLS_CLIENT) !== true) {
             $this->disconnect();
@@ -388,6 +416,7 @@ class ImapConnection implements ConnectionInterface
         }
 
         $this->capabilities = null;
+        $this->enabled = [];
     }
 
     /**
@@ -401,7 +430,18 @@ class ImapConnection implements ConnectionInterface
 
         $this->execute('ENABLE', array_map([CommandArgument::class, 'atom'], $capabilities));
 
-        return $this->result->responses()->untagged(ImapResponseType::Enabled);
+        $responses = $this->result->responses()->untagged(ImapResponseType::Enabled);
+
+        foreach ($responses as $response) {
+            foreach ($response->data() as $token) {
+                $capability = Capability::make($token->value, enabled: true);
+                $this->enabled[$capability->name()] = $capability;
+            }
+        }
+
+        $this->applyEnabledCapabilities();
+
+        return $responses;
     }
 
     /**
@@ -725,9 +765,7 @@ class ImapConnection implements ConnectionInterface
      */
     public function capabilities(): Capabilities
     {
-        if (! $this->connected()) {
-            throw new ImapConnectionClosedException('Cannot retrieve capabilities for a closed connection.');
-        }
+        $this->assertConnected();
 
         if (is_null($this->capabilities)) {
             $this->capability();
@@ -743,11 +781,34 @@ class ImapConnection implements ConnectionInterface
     {
         $this->execute('CAPABILITY');
 
+        $this->assertConnected();
+
         $response = $this->result->responses()->untagged(ImapResponseType::Capability)->firstOrFail();
 
         $this->capabilities = Capabilities::fromResponse($response);
+        $this->applyEnabledCapabilities();
 
         return $response;
+    }
+
+    /**
+     * CAPABILITY lists advertised extensions without indicating which are enabled.
+     */
+    protected function applyEnabledCapabilities(): void
+    {
+        if (! $this->capabilities || ! $this->enabled) {
+            return;
+        }
+
+        $items = $this->capabilities->items();
+
+        foreach ($this->enabled as $name => $capability) {
+            if (isset($items[$name])) {
+                $items[$name] = $capability;
+            }
+        }
+
+        $this->capabilities = Capabilities::from(...array_values($items));
     }
 
     /**
@@ -805,6 +866,10 @@ class ImapConnection implements ConnectionInterface
     {
         if ($this->idle?->active()) {
             throw new LogicException('Finish the active IDLE session before sending another command.');
+        }
+
+        if ($this->result?->isPending('AUTHENTICATE')) {
+            throw new LogicException('Finish authentication before sending another command.');
         }
 
         $command = new ImapCommand('TAG'.++$this->sequence, $name, $tokens);
@@ -1082,6 +1147,15 @@ class ImapConnection implements ConnectionInterface
 
             if (! $reply instanceof Response) {
                 continue;
+            }
+
+            if (
+                $reply instanceof UntaggedResponse
+                && $reply->is(ImapResponseType::Capability)
+                && ! $this->result?->isPending('CAPABILITY')
+            ) {
+                $this->capabilities = Capabilities::fromResponse($reply);
+                $this->applyEnabledCapabilities();
             }
 
             if ($this->listeners) {
