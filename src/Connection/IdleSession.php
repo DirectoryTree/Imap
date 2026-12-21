@@ -56,7 +56,7 @@ class IdleSession
      * @param  Closure(): void  $done
      */
     public function __construct(
-        protected ImapCommand $command,
+        protected TaggedCommand $command,
         protected ConnectionInterface $connection,
         protected StreamInterface $stream,
         protected Closure $read,

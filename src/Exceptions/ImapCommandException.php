@@ -2,8 +2,8 @@
 
 namespace DirectoryTree\Imap\Exceptions;
 
-use DirectoryTree\Imap\Connection\ImapCommand;
 use DirectoryTree\Imap\Connection\Responses\Response;
+use DirectoryTree\Imap\Connection\TaggedCommand;
 use SensitiveParameter;
 
 class ImapCommandException extends Exception
@@ -16,16 +16,14 @@ class ImapCommandException extends Exception
     /**
      * The failed IMAP command.
      */
-    protected ImapCommand $command;
+    protected TaggedCommand $command;
 
     /**
      * Make a new instance from a failed command and response.
      */
-    public static function make(#[SensitiveParameter] ImapCommand $command, Response $response): static
+    public static function make(#[SensitiveParameter] TaggedCommand $command, Response $response): static
     {
-        if ($command->name()->isSensitive()) {
-            $command = $command->redacted();
-        }
+        $command = $command->redacted();
 
         $exception = new static(sprintf('IMAP command "%s" failed. Response: "%s"', $command, $response));
 
@@ -38,7 +36,7 @@ class ImapCommandException extends Exception
     /**
      * Get the failed IMAP command.
      */
-    public function command(): ImapCommand
+    public function command(): TaggedCommand
     {
         return $this->command;
     }

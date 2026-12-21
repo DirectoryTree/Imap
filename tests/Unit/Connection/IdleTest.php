@@ -2,10 +2,10 @@
 
 use DirectoryTree\Imap\Connection\Events\ResponseReceived;
 use DirectoryTree\Imap\Connection\IdleSession;
-use DirectoryTree\Imap\Connection\ImapCommand;
 use DirectoryTree\Imap\Connection\ImapConnection;
 use DirectoryTree\Imap\Connection\Responses\UntaggedResponse;
 use DirectoryTree\Imap\Connection\Streams\FakeStream;
+use DirectoryTree\Imap\Connection\TaggedCommand;
 use DirectoryTree\Imap\Exceptions\ImapCommandException;
 use DirectoryTree\Imap\Exceptions\ImapConnectionClosedException;
 use DirectoryTree\Imap\Exceptions\ImapConnectionTimedOutException;
@@ -26,7 +26,7 @@ test('idle completion uses the supplied timeout', function (?int $timeout, int $
     $stream->feed(['* PREAUTH Welcome', '+ idling', '* 4 EXISTS', 'TAG1 OK IDLE completed']);
     $connection = new class($stream) extends ImapConnection
     {
-        protected function newIdleSession(ImapCommand $command): TimedIdleSession
+        protected function newIdleSession(TaggedCommand $command): TimedIdleSession
         {
             return new TimedIdleSession(
                 command: $command,

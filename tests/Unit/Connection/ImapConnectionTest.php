@@ -192,6 +192,24 @@ test('response listeners observe subsequent replies without changing the command
     expect($alerts)->toBe([$events[0], $events[2]]);
 });
 
+test('a command keeps its result when a listener reconnects on completion', function () {
+    $connection = ImapConnection::fake([
+        '* OK Ready',
+        'TAG1 OK First reply',
+        '* OK Reconnected',
+        'TAG2 OK Second reply',
+    ]);
+    $connection->connect('imap.example.com');
+    $connection->listen(function (ResponseReceived $event) use ($connection) {
+        if ($event->response instanceof TaggedResponse && $event->response->tag()->is('TAG1')) {
+            $connection->connect('imap.example.com');
+        }
+    });
+
+    expect($connection->noop()->text())->toBe('First reply');
+    expect($connection->noop()->text())->toBe('Second reply');
+});
+
 test('response listeners receive the encryption state at the time of each reply', function () {
     $connection = ImapConnection::fake([
         '* OK Welcome',
@@ -529,8 +547,8 @@ test('a rejected login literal hides command arguments in the stack trace', func
                 expect($arguments['make'][0])->toBeInstanceOf(SensitiveParameterValue::class);
                 expect($arguments['assertContinuationResponse'][0])->toBeInstanceOf(SensitiveParameterValue::class);
                 expect(print_r($arguments, true))->not->toContain('café-password');
-                expect($arguments['send'][1])->toBeInstanceOf(SensitiveParameterValue::class);
-                expect($arguments['execute'][1])->toBeInstanceOf(SensitiveParameterValue::class);
+                expect($arguments['send'][0])->toBeInstanceOf(SensitiveParameterValue::class);
+                expect($arguments['execute'][0])->toBeInstanceOf(SensitiveParameterValue::class);
                 expect($arguments['login'][0])->toBeInstanceOf(SensitiveParameterValue::class);
             });
     } finally {

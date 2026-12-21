@@ -46,6 +46,61 @@ enum ImapCommandName: string
     case Unsubscribe = 'UNSUBSCRIBE';
 
     /**
+     * Determine whether the command can run in the given session state.
+     *
+     * @see https://www.rfc-editor.org/rfc/rfc9051#section-6
+     */
+    public function isAllowedIn(ImapSessionState $state): bool
+    {
+        return match ($this) {
+            self::Capability,
+            self::Id,
+            self::Logout,
+            self::Noop => true,
+
+            self::Authenticate,
+            self::Login,
+            self::StartTls => $state === ImapSessionState::NotAuthenticated,
+
+            self::Enable => $state === ImapSessionState::Authenticated,
+
+            self::Append,
+            self::Create,
+            self::Delete,
+            self::Examine,
+            self::GetQuota,
+            self::GetQuotaRoot,
+            self::Idle,
+            self::List,
+            self::Lsub,
+            self::Namespace,
+            self::Rename,
+            self::Select,
+            self::Status,
+            self::Subscribe,
+            self::Unsubscribe => $state !== ImapSessionState::NotAuthenticated,
+
+            self::Check,
+            self::Close,
+            self::Copy,
+            self::Expunge,
+            self::Fetch,
+            self::Move,
+            self::Search,
+            self::Sort,
+            self::Store,
+            self::UidCopy,
+            self::UidExpunge,
+            self::UidFetch,
+            self::UidMove,
+            self::UidSearch,
+            self::UidSort,
+            self::UidStore,
+            self::Unselect => $state === ImapSessionState::Selected,
+        };
+    }
+
+    /**
      * Determine whether the command carries credentials.
      */
     public function isSensitive(): bool

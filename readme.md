@@ -267,15 +267,91 @@ If you configure a custom stream, keep a reference to the stream you pass to `Im
 In tests, `ImapConnection::fake()` still exposes `stream()` for queuing responses and checking
 what was written.
 
-### Command names
+### Commands
 
-Pass an `ImapCommandName` case when constructing an `ImapCommand`. For example,
-use `ImapCommandName::UidFetch` for `UID FETCH`. The command's `name()` method
-returns the enum case. Use `$command->name()->value` for the wire name and
-`$command->name()->isSensitive()` to check whether it carries credentials.
+An `ImapCommand` contains a built-in command name and its arguments. The connection
+assigns a new tag each time it sends the command. To compile a command yourself,
+wrap it in a `TaggedCommand`.
 
-`ImapIdentifier::command()` also accepts and returns an `ImapCommandName`.
+```php
+use DirectoryTree\Imap\Connection\ImapCommand;
+use DirectoryTree\Imap\Connection\TaggedCommand;
+use DirectoryTree\Imap\Enums\ImapCommandName;
+
+$command = new ImapCommand(ImapCommandName::UidFetch, ['1:*', '(FLAGS)']);
+$tagged = new TaggedCommand('A001', $command);
+
+echo $command->name(), PHP_EOL; // UID FETCH
+echo $tagged; // A001 UID FETCH 1:* (FLAGS)
+```
+
+The protected `execute()` method returns an `ImapCommandResult`. Use `response()`
+for the matching tagged completion and `responses()` for all replies in order.
+
+`ImapCommandException::command()` and `ImapCommandResult::command()` return the
+`TaggedCommand`. The connection redacts sensitive arguments before storing it.
+Use `name()` for the command string and `type()` for the corresponding
+`ImapCommandName` case, or `null` for a custom command.
+
+`ImapIdentifier::command()` accepts and returns an `ImapCommandName`.
 To check a pending command by name, use `$result->isPending(ImapCommandName::Enable)`.
+
+### Custom commands
+
+If your server supports a command the library doesn't implement, pass a
+`CommandInterface` instance to `custom()`. For example,
+[GETACL](https://www.rfc-editor.org/rfc/rfc4314.html#section-3.3) returns a
+mailbox's access control list in an untagged `ACL` response.
+
+```php
+$connection->capabilities()->require('ACL');
+
+$responses = $connection->custom(new GetAcl('INBOX'));
+$acl = $responses->untagged('ACL')->firstOrFail();
+```
+
+`custom()` returns a `ResponseCollection` with all replies in order, including
+the matching tagged response. It throws an `ImapCommandException` if the
+server rejects the command.
+
+The command supplies its name, formatted arguments, allowed session states
+and whether its arguments should be redacted.
+
+```php
+use DirectoryTree\Imap\Connection\CommandArgumentFormatter;
+use DirectoryTree\Imap\Connection\CommandInterface;
+use DirectoryTree\Imap\Enums\ImapSessionState;
+
+class GetAcl implements CommandInterface
+{
+    public function __construct(protected string $mailbox) {}
+
+    public function name(): string
+    {
+        return 'GETACL';
+    }
+
+    public function tokens(): array
+    {
+        return [CommandArgumentFormatter::literal($this->mailbox)];
+    }
+
+    public function isAllowedIn(ImapSessionState $state): bool
+    {
+        return $state !== ImapSessionState::NotAuthenticated;
+    }
+
+    public function isSensitive(): bool
+    {
+        return false;
+    }
+}
+```
+
+Use a single IMAP atom for the name. Built-in commands and the `UID` prefix are
+reserved. The connection supplies the tag and line endings. It handles
+continuations for literals only. Return `true` from `isSensitive()` to redact
+arguments in logs, command results and exceptions.
 
 ### Capabilities
 

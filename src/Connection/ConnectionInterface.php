@@ -52,6 +52,11 @@ interface ConnectionInterface
     public function listen(Closure $listener): static;
 
     /**
+     * Execute a custom command and return its responses in the order received.
+     */
+    public function custom(#[SensitiveParameter] CommandInterface $command): ResponseCollection;
+
+    /**
      * Authenticate with a username and password over TLS.
      *
      * The server must not advertise LOGINDISABLED.

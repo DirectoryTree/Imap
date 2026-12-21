@@ -14,6 +14,7 @@ use DirectoryTree\Imap\Enums\ImapResponseType;
 use DirectoryTree\Imap\Enums\ImapSessionState;
 use DirectoryTree\Imap\Exceptions\ImapResponseException;
 use LogicException;
+use SensitiveParameter;
 
 /**
  * @internal
@@ -51,15 +52,23 @@ class ImapSession
     /**
      * Begin collecting responses for the next command.
      */
-    public function startCommand(ImapCommand $command): void
+    public function startCommand(TaggedCommand $command): void
     {
         $this->result = new ImapCommandResult($command);
     }
 
     /**
+     * Get the result of the current command.
+     */
+    public function result(): ImapCommandResult
+    {
+        return $this->result ?? throw new LogicException('No command has been issued.');
+    }
+
+    /**
      * Determine whether the given command is awaiting completion.
      */
-    public function isPending(ImapCommandName|ImapCommand $command): bool
+    public function isPending(ImapCommandName|TaggedCommand $command): bool
     {
         return $this->result?->isPending($command) ?? false;
     }
@@ -101,7 +110,7 @@ class ImapSession
     /**
      * Ensure the session permits a new command.
      */
-    public function assertAllowed(ImapCommandName $command): void
+    public function assertAllowed(#[SensitiveParameter] CommandInterface $command): void
     {
         if ($this->idle?->active()) {
             throw new LogicException('Finish the active IDLE session before sending another command.');
@@ -111,7 +120,9 @@ class ImapSession
             throw new LogicException('Finish authentication before sending another command.');
         }
 
-        $this->state->assertAllowed($command);
+        if (! $command->isAllowedIn($this->state)) {
+            throw new LogicException("Cannot issue {$command->name()} in the {$this->state->value} state.");
+        }
     }
 
     /**
@@ -136,10 +147,8 @@ class ImapSession
             }
         }
 
-        $this->result?->addResponse($response);
-
-        if ($response instanceof TaggedResponse && $this->result?->command()->isCompletedBy($response)) {
-            $this->handleCompletion($response);
+        if ($completion = $this->result?->addResponse($response)) {
+            $this->handleCompletion($completion);
         }
     }
 
@@ -166,7 +175,10 @@ class ImapSession
      */
     protected function handleCompletion(TaggedResponse $response): void
     {
-        $name = $this->result->command()->name();
+        if (! $name = $this->result->command()->type()) {
+            return;
+        }
+
         $successful = $response->successful();
 
         $this->state = $this->state->after($name, $successful);
@@ -209,6 +221,7 @@ class ImapSession
         }
 
         $tokens = $response->code()?->tokensAfter(1) ?? $response->data();
+
         $names = array_map(fn (Token $token) => $token->value, $tokens);
 
         $this->capabilities = $response->is(ImapResponseType::Enabled)
