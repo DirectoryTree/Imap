@@ -219,7 +219,7 @@ $connection->listen(function (ResponseReceived $event) use (&$count) {
 $connection->noop();
 ```
 
-Listeners receive untagged `EXISTS`, `EXPUNGE`, `FLAGS` and `FETCH` responses in order, including during IDLE.
+Listeners receive untagged `EXISTS`, `RECENT`, `EXPUNGE`, `FLAGS` and `FETCH` responses in order, including during IDLE.
 An `EXPUNGE` number is the position of the removed message. Two removals can have the same
 number because the remaining messages shift down. A requested `FETCH` also reaches the listener,
 so avoid applying the same change again from the command result.
