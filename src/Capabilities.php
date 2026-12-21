@@ -239,15 +239,14 @@ readonly class Capabilities
      */
     protected function isImplicitlySupported(string $capability): bool
     {
-        if ($capability === 'CONDSTORE') {
-            return $this->isAdvertised('QRESYNC') || $this->isEnabled('QRESYNC');
-        }
-
-        if ($capability === 'LITERAL-' && $this->isAdvertised('LITERAL+')) {
+        if ($this->usesImap4Rev2() && in_array($capability, static::IMAP4REV2_CAPABILITIES, true)) {
             return true;
         }
 
-        return $this->usesImap4Rev2()
-            && in_array($capability, static::IMAP4REV2_CAPABILITIES, true);
+        return match ($capability) {
+            'CONDSTORE' => $this->isAdvertised('QRESYNC') || $this->isEnabled('QRESYNC'),
+            'LITERAL-' => $this->isAdvertised('LITERAL+') || $this->isEnabled('LITERAL+'),
+            default => false,
+        };
     }
 }

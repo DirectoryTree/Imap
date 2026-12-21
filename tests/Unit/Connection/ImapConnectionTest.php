@@ -1353,6 +1353,28 @@ test('search rejects unsupported non-synchronizing literals before writing any p
     ['IMAP4rev2', 4097],
 ]);
 
+test('search stops before a later literal if the server withdraws LITERAL+ during a continuation', function () {
+    $connection = ImapConnection::fake([
+        '* PREAUTH [CAPABILITY IMAP4rev1 LITERAL+] Ready',
+        '* CAPABILITY IMAP4rev1 LITERAL-',
+        '+ Continue',
+        '* SEARCH 7',
+        'TAG1 OK SEARCH completed',
+    ]);
+    $connection->connect('imap.example.com');
+
+    $text = str_repeat('a', 4097);
+
+    expect(fn () => $connection->search(['SUBJECT', ['{5}', 'hello'], 'TEXT', ['{4097+}', $text]]))
+        ->toThrow(ImapCapabilityException::class, 'LITERAL+');
+
+    $connection->stream()->assertWritten('TAG1 UID SEARCH SUBJECT {5}');
+    $connection->stream()->assertNotWritten('{4097+}');
+    $connection->stream()->assertNotWritten($text);
+    $connection->stream()->assertNotWritten('CAPABILITY');
+    expect($connection->connected())->toBeFalse();
+});
+
 test('search can send a large synchronizing literal without looking up capabilities', function () {
     $connection = ImapConnection::fake(['* PREAUTH Ready', '+ Continue', '* SEARCH 7', 'TAG1 OK SEARCH completed']);
     $connection->connect('imap.example.com');

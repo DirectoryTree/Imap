@@ -91,6 +91,15 @@ test('qresync implies condstore support without advertising or enabling it separ
     'enabled' => [[], ['QRESYNC']],
 ]);
 
+test('enabled LITERAL+ still implies LITERAL- after a capability refresh', function () {
+    $capabilities = Capabilities::from('IMAP4rev1', 'LITERAL+')
+        ->withEnabled('LITERAL+')
+        ->withAdvertised('IMAP4rev1');
+
+    expect($capabilities->isSupported('LITERAL+'))->toBeTrue();
+    expect($capabilities->isSupported('LITERAL-'))->toBeTrue();
+});
+
 test('enabled extensions leave the advertised capabilities and previous snapshot unchanged', function () {
     $advertised = Capabilities::from('QRESYNC', 'AUTH=PLAIN', 'AUTH=XOAUTH2');
 
