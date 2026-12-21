@@ -349,9 +349,12 @@ class GetAcl implements CommandInterface
 ```
 
 Use a single IMAP atom for the name. Built-in commands and the `UID` prefix are
-reserved. The connection supplies the tag and line endings. It handles
-continuations for literals only. Return `true` from `isSensitive()` to redact
-arguments in logs, command results and exceptions.
+reserved. `custom()` also rejects [`UNAUTHENTICATE`](https://datatracker.ietf.org/doc/html/rfc8437#section-3)
+because it resets the session's authentication state and enabled extensions.
+
+The connection supplies the tag and line endings. It handles continuations for
+literals only. Return `true` from `isSensitive()` to redact arguments in logs,
+command results and exceptions.
 
 ### Capabilities
 

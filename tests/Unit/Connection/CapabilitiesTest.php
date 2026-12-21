@@ -1,7 +1,9 @@
 <?php
 
+use DirectoryTree\Imap\Connection\Events\ResponseReceived;
 use DirectoryTree\Imap\Connection\ImapConnection;
 use DirectoryTree\Imap\Connection\Loggers\FakeLogger;
+use DirectoryTree\Imap\Connection\Responses\TaggedResponse;
 use DirectoryTree\Imap\Connection\Streams\FakeStream;
 use DirectoryTree\Imap\Connection\Streams\ImapStream;
 use DirectoryTree\Imap\Exceptions\ImapCapabilityException;
@@ -196,6 +198,24 @@ test('listeners can read capabilities during a refresh without starting another 
     expect($connection->capabilities()->advertised())->toBe(['IMAP4REV1', 'MOVE']);
     $connection->stream()->assertWritten('TAG1 CAPABILITY');
     $connection->stream()->assertNotWritten('CAPABILITY');
+});
+
+test('a capability refresh stays with its original session when a listener reconnects on completion', function () {
+    $connection = ImapConnection::fake([
+        '* OK Ready',
+        '* CAPABILITY IMAP4rev1 IDLE',
+        'TAG1 OK CAPABILITY completed',
+        '* OK [CAPABILITY IMAP4rev2] Reconnected',
+    ]);
+    $connection->connect('imap.example.com');
+    $connection->listen(function (ResponseReceived $event) use ($connection) {
+        if ($event->response instanceof TaggedResponse && $event->response->tag()->is('TAG1')) {
+            $connection->connect('other.example.com');
+        }
+    });
+
+    expect($connection->capability()->toArray())->toBe(['*', 'CAPABILITY', 'IMAP4rev1', 'IDLE']);
+    expect($connection->capabilities()->advertised())->toBe(['IMAP4REV2']);
 });
 
 test('a refresh returns and caches the last capability list', function () {

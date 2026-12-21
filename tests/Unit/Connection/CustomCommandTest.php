@@ -97,13 +97,35 @@ test('a custom command checks the session and gets a new tag on each execution',
     $connection->stream()->assertWritten('TAG3 SETQUOTA "user" (STORAGE 512)');
 });
 
-test('custom command names must be a single atom and cannot replace built-in commands', function (string $name) {
+test('custom command names must be a single unreserved atom', function (string $name) {
     $connection = ImapConnection::fake(['* PREAUTH Ready']);
     $connection->connect('imap.example.com');
 
     expect(fn () => $connection->custom(new CustomCommand($name)))->toThrow(InvalidArgumentException::class);
     $connection->stream()->assertNotWritten('TAG');
-})->with(['', 'login', 'sElEcT', 'UID', 'UID FETCH', 'X-TEST arg', "X-TEST\r\nTAG2 NOOP"]);
+})->with(['', 'login', 'sElEcT', 'UID', 'UID FETCH', 'unauthenticate', 'X-TEST arg', "X-TEST\r\nTAG2 NOOP"]);
+
+test('rejected sensitive custom command tokens are hidden in stack traces', function (string|array $token) {
+    $connection = ImapConnection::fake(['* PREAUTH Ready']);
+    $connection->connect('imap.example.com');
+    $command = new CustomCommand('X-TOKEN', [$token], sensitive: true);
+
+    $ignoreArgs = ini_set('zend.exception_ignore_args', '0');
+
+    try {
+        expect(fn () => $connection->custom($command))
+            ->toThrow(function (InvalidArgumentException $exception) {
+                expect($exception->getTrace()[0]['args'][0])->toBeInstanceOf(SensitiveParameterValue::class);
+            });
+    } finally {
+        ini_set('zend.exception_ignore_args', $ignoreArgs);
+    }
+
+    $connection->stream()->assertNotWritten('TAG');
+})->with([
+    'command part' => ["secret\r"],
+    'literal marker' => [['secret', 'value']],
+]);
 
 test('a sensitive custom command keeps literal framing and redacts its arguments after sending', function () {
     $stream = new FakeStream;

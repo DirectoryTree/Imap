@@ -29,13 +29,15 @@ class Assert
     }
 
     /**
-     * Ensure the extension uses a single atom distinct from built-in commands.
+     * Ensure the extension command name is a single unreserved IMAP atom.
      */
     public static function isValidExtensionCommandName(string $name): void
     {
         $name = strtoupper($name);
 
-        if (! static::isAtom($name) || $name === 'UID' || ImapCommandName::tryFrom($name)) {
+        if (! static::isAtom($name)
+            || ImapCommandName::tryFrom($name)
+            || in_array($name, ['UID', 'UNAUTHENTICATE'], true)) {
             throw new InvalidArgumentException('Invalid or reserved IMAP extension command name.');
         }
     }

@@ -804,11 +804,13 @@ class ImapConnection implements ConnectionInterface
      */
     public function capability(): UntaggedResponse
     {
+        $session = $this->session;
+
         $this->execute(new ImapCommand(ImapCommandName::Capability));
 
         $this->assertConnected();
 
-        return $this->session->applyCapabilityRefresh();
+        return $session->applyCapabilityRefresh();
     }
 
     /**

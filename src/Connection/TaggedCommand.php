@@ -164,7 +164,7 @@ class TaggedCommand implements Stringable
     /**
      * Parse the byte count declared by a literal marker.
      */
-    protected function parseLiteralSize(string $marker): int
+    protected function parseLiteralSize(#[SensitiveParameter] string $marker): int
     {
         if (! preg_match('/\A\(?\{(\d+)\+?\}\z/', $marker, $matches)) {
             throw new InvalidArgumentException('Invalid IMAP literal marker.');
