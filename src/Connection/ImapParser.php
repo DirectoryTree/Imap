@@ -66,22 +66,19 @@ class ImapParser
         } else {
             $tokens->next();
 
-            if ($this->isStatus($tokens->current())) {
-                $response[] = $tokens->current();
+            $name = $tokens->current();
+            $type = $name instanceof Atom ? ImapResponseType::tryFrom(strtoupper($name->value)) : null;
+
+            if ($type?->hasStatusText()) {
+                $response[] = $name;
                 $tokens = $this->tokenizer->responseText();
+            } elseif ($context === ImapParseContext::UntaggedResponse && $type?->hasMailboxOrCapabilityNames()) {
+                $response[] = $name;
+                $tokens = $this->tokenizer->tokens(allowBrackets: true);
             }
         }
 
         return $this->parseUntil($tokens, Crlf::class, $context, $response);
-    }
-
-    /**
-     * Determine whether the token introduces response text.
-     */
-    protected function isStatus(?Token $token): bool
-    {
-        return $token instanceof Atom
-            && ImapResponseType::tryFrom(strtoupper($token->value))?->hasStatusText();
     }
 
     /**
@@ -160,7 +157,11 @@ class ImapParser
      */
     protected function isFlagList(ImapParseContext $context, array $elements): bool
     {
-        $previous = $elements[array_key_last($elements)] ?? null;
+        if (! $elements) {
+            return false;
+        }
+
+        $previous = $elements[array_key_last($elements)];
 
         if (! $previous instanceof Atom || strcasecmp($previous->value, ImapResponseType::Flags->value) !== 0) {
             return false;

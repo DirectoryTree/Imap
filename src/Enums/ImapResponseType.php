@@ -43,4 +43,19 @@ enum ImapResponseType: string
     {
         return in_array($this, [self::Ok, self::No, self::Bad, self::PreAuth, self::Bye], true);
     }
+
+    /**
+     * Determine whether the response carries mailbox or capability names.
+     */
+    public function hasMailboxOrCapabilityNames(): bool
+    {
+        return in_array($this, [
+            self::Capability,
+            self::Enabled,
+            self::List,
+            self::Lsub,
+            self::QuotaRoot,
+            self::Status,
+        ], true);
+    }
 }

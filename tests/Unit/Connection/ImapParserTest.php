@@ -776,6 +776,59 @@ test('preserves flag keywords without changing subsequent fetch fields', functio
     expect($message->get('THREADID', 'missing'))->toBeNull();
 });
 
+test('preserves unquoted mailbox names and the following response', function (string $line, array $data) {
+    $stream = new FakeStream;
+    $stream->open();
+    $stream->feedRaw(str_split($line."\r\n"));
+    $stream->feed('TAG1 OK Done');
+
+    $parser = new ImapParser(new ImapTokenizer($stream));
+
+    expect($parser->next()->toArray())->toBe($data);
+    expect((string) $parser->next())->toBe('TAG1 OK Done');
+})->with([
+    ['* LIST () "/" Projects[2025', ['*', 'LIST', [], '/', 'Projects[2025']],
+    ['* LSUB () NIL A]B', ['*', 'LSUB', [], 'NIL', 'A]B']],
+    ['* Status A>B (MESSAGES 4)', ['*', 'Status', 'A>B', ['MESSAGES', '4']]],
+    ['* QUOTAROOT 123[work "root"', ['*', 'QUOTAROOT', '123[work', 'root']],
+    ['* LIST () "/" <new> (OLDNAME (A>B))', ['*', 'LIST', [], '/', '<new>', ['OLDNAME', ['A>B']]]],
+]);
+
+test('keeps quoted and literal mailbox names intact', function (string $name, string $type) {
+    $stream = new FakeStream;
+    $stream->open();
+    $stream->feed('* LIST () "/" '.$name);
+
+    $response = (new ImapParser(new ImapTokenizer($stream)))->next();
+
+    expect($response->tokenAt(4))->toBeInstanceOf($type)
+        ->and($response->tokenAt(4)->value)->toBe('[My Folder]');
+})->with([
+    ['"[My Folder]"', QuotedString::class],
+    ["{11}\r\n[My Folder]", Literal::class],
+]);
+
+test('preserves capability names as atoms', function (string $type) {
+    $stream = new FakeStream;
+    $stream->open();
+    $stream->feed(["* $type IMAP4rev1 X>TEST X[ONE X<TWO>", 'TAG1 OK Done']);
+
+    $parser = new ImapParser(new ImapTokenizer($stream));
+
+    expect($parser->next()->toArray())->toBe(['*', $type, 'IMAP4rev1', 'X>TEST', 'X[ONE', 'X<TWO>']);
+    expect((string) $parser->next())->toBe('TAG1 OK Done');
+})->with(['CAPABILITY', 'Enabled']);
+
+test('parses multiple personal namespaces', function () {
+    $stream = new FakeStream;
+    $stream->open();
+    $stream->feed('* NAMESPACE (("" "/") ("Shared." ".")) NIL NIL');
+
+    $response = (new ImapParser(new ImapTokenizer($stream)))->next();
+
+    expect($response->tokenAt(2)->values())->toBe([['', '/'], ['Shared.', '.']]);
+});
+
 test('parses extended LIST data for mailboxes named like flag fields', function (string $name) {
     $stream = new FakeStream;
     $stream->open();

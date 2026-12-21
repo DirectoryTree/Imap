@@ -27,7 +27,9 @@ class ImapTokenizer
     /**
      * Response token delimiters. Only readLiteral() treats "}" as a delimiter.
      */
-    protected const DELIMITERS = ' ()[]{<>';
+    protected const NAME_DELIMITERS = ' (){';
+
+    protected const DELIMITERS = self::NAME_DELIMITERS.'[]<>';
 
     /**
      * Control characters (0x00–0x1F) and DEL (0x7F).
@@ -35,9 +37,7 @@ class ImapTokenizer
     protected const CONTROL_CHARACTERS = "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0A\x0B\x0C\x0D\x0E\x0F"
         ."\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1A\x1B\x1C\x1D\x1E\x1F\x7F";
 
-    protected const ATOM_DELIMITERS = self::DELIMITERS.self::CONTROL_CHARACTERS;
-
-    protected const FLAG_DELIMITERS = ' ()]{'.self::CONTROL_CHARACTERS;
+    protected const FLAG_DELIMITERS = self::NAME_DELIMITERS.']'.self::CONTROL_CHARACTERS;
 
     /**
      * The current position in the buffer.
@@ -61,9 +61,9 @@ class ImapTokenizer
      *
      * @return Generator<int, Token>
      */
-    public function tokens(): Generator
+    public function tokens(bool $allowBrackets = false): Generator
     {
-        while ($token = $this->nextToken()) {
+        while ($token = $this->nextToken($allowBrackets)) {
             yield $token;
         }
     }
@@ -178,7 +178,7 @@ class ImapTokenizer
     /**
      * Returns the next token from the stream.
      */
-    public function nextToken(): ?Token
+    public function nextToken(bool $allowBrackets = false): ?Token
     {
         $this->skipWhitespace();
 
@@ -230,6 +230,18 @@ class ImapTokenizer
             return new ListClose(')');
         }
 
+        if ($char === '"') {
+            return $this->readQuotedString();
+        }
+
+        if ($char === '{') {
+            return $this->readLiteral();
+        }
+
+        if ($allowBrackets) {
+            return $this->readNumberOrAtom(static::NAME_DELIMITERS);
+        }
+
         // Check for a response group open.
         if ($char === '[') {
             $this->advance();
@@ -251,16 +263,6 @@ class ImapTokenizer
             return $this->readEmailAddress();
         }
 
-        // Check for quoted string.
-        if ($char === '"') {
-            return $this->readQuotedString();
-        }
-
-        // Check for literal block open.
-        if ($char === '{') {
-            return $this->readLiteral();
-        }
-
         // BINARY fetch responses use the same literal framing with a "~" prefix.
         if ($char === '~') {
             $this->fillBuffer(2);
@@ -273,7 +275,7 @@ class ImapTokenizer
         }
 
         // Otherwise, parse a number or atom.
-        return $this->readNumberOrAtom();
+        return $this->readNumberOrAtom(static::DELIMITERS);
     }
 
     /**
@@ -613,36 +615,16 @@ class ImapTokenizer
     }
 
     /**
-     * Reads a number or atom token.
+     * Read a number, NIL or an atom using the delimiters for this response.
      */
-    protected function readNumberOrAtom(): Token
+    protected function readNumberOrAtom(string $delimiters): Token
     {
-        $length = 0;
+        $value = $this->readAtomValue($delimiters.static::CONTROL_CHARACTERS);
+        $next = $this->peek();
 
-        // Look ahead without consuming digits until we can classify the token.
-        do {
-            $this->fillBuffer($length + 1);
-
-            $digits = strspn($this->buffer, '0123456789', $this->position + $length);
-
-            $length += $digits;
-        } while ($digits > 0 && ! isset($this->buffer[$this->position + $length]));
-
-        $next = $this->buffer[$this->position + $length] ?? null;
-
-        if ($length === 0 || ($next !== null && ! $this->isDelimiter($next))) {
-            return $this->readAtom();
+        if (ctype_digit($value) && ($next === null || str_contains($delimiters, $next))) {
+            return new Number($value);
         }
-
-        return new Number($this->take($length));
-    }
-
-    /**
-     * Read an atom, interpreting NIL in ordinary response data.
-     */
-    protected function readAtom(): Atom
-    {
-        $value = $this->readAtomValue(static::ATOM_DELIMITERS);
 
         return strcasecmp($value, 'NIL') === 0 ? new Nil($value) : new Atom($value);
     }
@@ -750,13 +732,5 @@ class ImapTokenizer
     {
         $this->buffer = '';
         $this->position = 0;
-    }
-
-    /**
-     * Determine if the given character is a delimiter for tokenizing responses.
-     */
-    protected function isDelimiter(string $char): bool
-    {
-        return str_contains(static::DELIMITERS, $char);
     }
 }
