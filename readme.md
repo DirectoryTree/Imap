@@ -90,7 +90,9 @@ For example, advertising `QRESYNC` implies support for `CONDSTORE`. If the serve
 `QRESYNC` appears in `advertised()`.
 
 Call `$connection->capabilities()` again after `$connection->enable('QRESYNC')`
-to see which extensions the server enabled.
+to see which extensions the server enabled. The connection records each `ENABLED`
+reply before notifying listeners. If the exchange is interrupted before the server
+finishes the command, the connection closes.
 
 Use `usesImap4Rev2()` and `usesUtf8()` to check the current session mode. For example,
 an IMAP4rev2-only session uses UTF-8 even when `isEnabled('UTF8=ACCEPT')` is false.

@@ -437,6 +437,47 @@ test('reconnecting without a capability code discards the previous server list',
     expect($connection->capabilities()->advertised())->toBe(['IMAP4REV1', 'STARTTLS']);
 });
 
+test('listeners see enabled extensions as soon as the server confirms them', function () {
+    $connection = ImapConnection::fake([
+        '* PREAUTH [CAPABILITY IMAP4rev1 ENABLE UTF8=ACCEPT QRESYNC] Ready',
+        '* ENABLED UTF8=ACCEPT',
+        'TAG1 OK ENABLE completed',
+    ]);
+    $connection->connect('imap.example.com');
+
+    $connection->listen(function () use ($connection) {
+        expect($connection->capabilities()->enabled())->toBe(['UTF8=ACCEPT']);
+    });
+
+    $connection->enable('UTF8=ACCEPT', 'QRESYNC');
+});
+
+test('a timeout during ENABLE closes the connection', function (array $responses) {
+    $connection = ImapConnection::fake($responses);
+    $connection->stream()->timeoutWhenEmpty();
+    $connection->connect('imap.example.com');
+
+    expect(fn () => $connection->enable('UTF8=ACCEPT'))->toThrow(ImapConnectionTimedOutException::class);
+    expect($connection->connected())->toBeFalse();
+})->with([
+    'before confirmation' => [['* PREAUTH Ready']],
+    'after confirmation' => [['* PREAUTH Ready', '* ENABLED UTF8=ACCEPT']],
+]);
+
+test('an ENABLED reply after a rejected ENABLE cannot change the session', function () {
+    $connection = ImapConnection::fake([
+        '* PREAUTH [CAPABILITY IMAP4rev1 ENABLE UTF8=ACCEPT] Ready',
+        'TAG1 BAD ENABLE rejected',
+        '* ENABLED UTF8=ACCEPT',
+        'TAG2 OK NOOP completed',
+    ]);
+    $connection->connect('imap.example.com');
+
+    expect(fn () => $connection->enable('UTF8=ACCEPT'))->toThrow(ImapCommandException::class);
+    expect($connection->noop()->successful())->toBeTrue();
+    expect($connection->capabilities()->enabled())->toBe([]);
+});
+
 test('enabled extensions accumulate across successful commands and survive capability refreshes', function () {
     $connection = ImapConnection::fake([
         '* PREAUTH [CAPABILITY IMAP4rev1 IMAP4rev2 ENABLE UTF8=ACCEPT QRESYNC] Ready',

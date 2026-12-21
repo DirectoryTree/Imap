@@ -444,15 +444,15 @@ class ImapConnection implements ConnectionInterface
             throw new InvalidArgumentException('At least one capability is required.');
         }
 
-        $this->execute('ENABLE', array_map([CommandArgument::class, 'atom'], $capabilities));
+        $command = $this->send('ENABLE', CommandArgument::atoms($capabilities));
 
-        $responses = $this->result->responses()->untagged(ImapResponseType::Enabled);
-
-        foreach ($responses as $response) {
-            $this->updateCapabilities($response);
+        try {
+            $this->assertTaggedResponse($command);
+        } finally {
+            $this->disconnectIfPending($command);
         }
 
-        return $responses;
+        return $this->result->responses()->untagged(ImapResponseType::Enabled);
     }
 
     /**
@@ -800,6 +800,18 @@ class ImapConnection implements ConnectionInterface
         $this->updateCapabilities($response);
 
         return $response;
+    }
+
+    /**
+     * Determine whether the response updates the current session's capabilities.
+     */
+    protected function isCapabilityUpdate(UntaggedResponse $response): bool
+    {
+        return match ($response->name()) {
+            ImapResponseType::Capability->value => true,
+            ImapResponseType::Enabled->value => $this->result?->isPending('ENABLE') ?? false,
+            default => false,
+        };
     }
 
     /**
@@ -1185,7 +1197,7 @@ class ImapConnection implements ConnectionInterface
                 continue;
             }
 
-            if ($reply instanceof UntaggedResponse && $reply->is(ImapResponseType::Capability)) {
+            if ($reply instanceof UntaggedResponse && $this->isCapabilityUpdate($reply)) {
                 $this->updateCapabilities($reply);
             }
 
