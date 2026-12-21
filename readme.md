@@ -68,21 +68,70 @@ For fluent queries, MIME parsing and attachment handling, see [ImapEngine](https
 
 ## Server capabilities
 
-Use `capabilities()` to check what the server currently advertises.
+Use `capabilities()` to get a read-only snapshot of the current connection.
 
 ```php
-$supportsIdle = $connection->capabilities()->supports('IDLE');
+$capabilities = $connection->capabilities();
+
+$advertised = $capabilities->advertised();
+$enabled = $capabilities->enabled();
+
+$isAdvertised = $capabilities->isAdvertised('CONDSTORE');
+$isEnabled = $capabilities->isEnabled('CONDSTORE');
+$isSupported = $capabilities->isSupported('CONDSTORE');
 ```
+
+Both lists contain uppercase names. All checks are case-insensitive. `isAdvertised()`
+and `isEnabled()` check exact names in their respective lists. `isSupported()` checks
+both lists and recognizes capability families such as `AUTH` for `AUTH=PLAIN`.
+
+For example, advertising `QRESYNC` implies support for `CONDSTORE`. If the server replies with
+`* ENABLED CONDSTORE QRESYNC`, both extensions appear in `enabled()` even if only
+`QRESYNC` appears in `advertised()`.
+
+Call `$connection->capabilities()` again after `$connection->enable('QRESYNC')`
+to see which extensions the server enabled. The connection records each `ENABLED`
+reply before notifying listeners. If the exchange is interrupted before the server
+finishes the command, the connection closes.
+
+Use `usesImap4Rev2()` and `usesUtf8()` to check the current session mode. For example,
+an IMAP4rev2-only session uses UTF-8 even when `isEnabled('UTF8=ACCEPT')` is false.
 
 The connection remembers the capabilities in the server greeting and discards them after
 `STARTTLS`. When `login()` or `authenticate()` succeeds, the connection replaces the list
 with the one in the server's `[CAPABILITY ...]` response code. If the server omits the
 list, the next call to `capabilities()` requests it.
 
-Call `capability()` to force a refresh and get the raw server response.
+The connection picks up unsolicited `CAPABILITY` responses and `[CAPABILITY ...]` codes
+on untagged `OK` and `PREAUTH` replies before notifying listeners.
+
+Call `capability()` to force a refresh and get the last raw `CAPABILITY` response.
+The connection uses the latest list once the command succeeds and preserves enabled
+extensions. If the server sends a list but rejects the command, the next call to
+`capabilities()` requests a fresh list. If the refresh times out, the connection closes.
+
+You can also build a snapshot without sending any commands.
+
+```php
+use DirectoryTree\Imap\Capabilities;
+
+$capabilities = Capabilities::from('IMAP4rev1', 'ENABLE', 'QRESYNC')
+    ->withEnabled('QRESYNC', 'CONDSTORE');
+```
+
+`withAdvertised()` replaces the advertised list and `withEnabled()` adds enabled
+extensions. `withoutAdvertised()` keeps enabled extensions and marks the advertised
+list as unknown. Use `isKnown()` to distinguish an unknown list from an empty one.
+
+While `authenticate()` is waiting for a challenge response, you can read cached
+capabilities. Finish the exchange before issuing another command, including a refresh.
+If the exchange times out or you discard the generator before it finishes, the
+connection closes.
 
 `login()` requires TLS and refuses to send credentials if the server advertises
 `LOGINDISABLED`. If the connection has no current list, `login()` requests it first.
+If the server disables `LOGIN` while the client waits to send a username or password
+literal, the client closes the connection before sending the literal.
 
 ## Listening for responses
 
@@ -112,9 +161,10 @@ by name with `$response->code()?->is('X-INFO')`. Names are case-insensitive.
 [IMAP4rev2](https://www.rfc-editor.org/rfc/rfc9051.html#section-7.1) recommends ignoring alerts
 received over an unencrypted connection. If you display them, clearly mark them as potentially suspicious.
 
-Listeners run in registration order while the connection reads a reply. Avoid sending commands
-on the same connection from a listener. If a listener throws, the connection closes and the
-exception propagates to the caller. The destructor suppresses listener errors during automatic logout.
+Listeners run in registration order while the connection reads a reply. They can read cached
+capabilities. Sending a command on the same connection, including a capability refresh, throws
+a `LogicException`. If an exception escapes a listener, the connection closes and the exception
+propagates to the caller. The destructor suppresses listener errors during automatic logout.
 
 ### Mailbox updates
 
@@ -192,3 +242,18 @@ The connection now handles `send()`, `write()` and `read()` internally.
 If you configure a custom stream, keep a reference to the stream you pass to `ImapConnection`.
 In tests, `ImapConnection::fake()` still exposes `stream()` for queuing responses and checking
 what was written.
+
+### Capabilities
+
+Pass names directly to `Capabilities::from()`. The individual `Capability` class has been
+removed. If a response omits its capability list, `Capabilities::fromResponse()` returns
+a snapshot whose `isKnown()` method returns `false`.
+
+| Previous call | v2 equivalent |
+| --- | --- |
+| `all()` or `items()` | `advertised()` returns a list of names |
+| `has($name)` | `isAdvertised($name)` |
+| `supports($name)` | `isSupported($name)` |
+| `enabled($name)` | `isEnabled($name)` |
+
+Use `enabled()` without arguments to get all enabled names.

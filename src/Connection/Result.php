@@ -4,6 +4,7 @@ namespace DirectoryTree\Imap\Connection;
 
 use DirectoryTree\Imap\Collections\ResponseCollection;
 use DirectoryTree\Imap\Connection\Responses\Response;
+use DirectoryTree\Imap\Connection\Responses\TaggedResponse;
 
 class Result
 {
@@ -25,6 +26,20 @@ class Result
     public function command(): ImapCommand
     {
         return $this->command;
+    }
+
+    /**
+     * Check for a pending command by name or by the exact command instance.
+     */
+    public function isPending(string|ImapCommand $command): bool
+    {
+        if ($command !== $this->command && $command !== $this->command->command()) {
+            return false;
+        }
+
+        $last = $this->responses()->last();
+
+        return ! $last instanceof TaggedResponse || $last->tag()->isNot($this->command->tag());
     }
 
     /**

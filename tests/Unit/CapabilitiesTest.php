@@ -1,124 +1,162 @@
 <?php
 
 use DirectoryTree\Imap\Capabilities;
-use DirectoryTree\Imap\Capability;
+use DirectoryTree\Imap\Connection\Responses\UntaggedResponse;
+use DirectoryTree\Imap\Connection\Tokens\Atom;
 use DirectoryTree\Imap\Exceptions\ImapCapabilityException;
 
-test('it creates readonly capabilities through a factory', function () {
-    $capability = Capability::make('qresync', enabled: true);
+test('a response without a capability list leaves the advertised names unknown', function () {
+    $greeting = new UntaggedResponse([new Atom('*'), new Atom('OK')]);
 
-    expect($capability->name())->toBe('QRESYNC');
-    expect($capability->enabled())->toBeTrue();
-    expect((new ReflectionClass($capability))->isReadOnly())->toBeTrue();
-    expect((new ReflectionMethod(Capability::class, '__construct'))->isProtected())->toBeTrue();
+    $capabilities = Capabilities::fromResponse($greeting);
+
+    expect($capabilities->isKnown())->toBeFalse();
+    expect($capabilities->advertised())->toBe([]);
+    expect($capabilities->enabled())->toBe([]);
+});
+
+test('advertised names can be read directly from a capability response', function () {
+    $response = new UntaggedResponse([
+        new Atom('*'), new Atom('CAPABILITY'), new Atom('IMAP4rev1'), new Atom('idle'),
+    ]);
+
+    $capabilities = Capabilities::fromResponse($response);
+
+    expect($capabilities->isKnown())->toBeTrue();
+    expect($capabilities->advertised())->toBe(['IMAP4REV1', 'IDLE']);
+    expect($capabilities->enabled())->toBe([]);
 });
 
 test('it determines supported capabilities', function () {
-    $capabilities = Capabilities::from(
-        Capability::make('IMAP4rev1'),
-        Capability::make('STARTTLS'),
-        Capability::make('starttls'),
-        Capability::make('AUTH=PLAIN'),
-    );
+    $capabilities = Capabilities::from('IMAP4rev1', 'STARTTLS', 'starttls', 'AUTH=PLAIN');
 
-    expect($capabilities->all())->toBe([
+    expect($capabilities->advertised())->toBe([
         'IMAP4REV1',
         'STARTTLS',
         'AUTH=PLAIN',
     ]);
-    expect($capabilities->supports('imap4rev1'))->toBeTrue();
-    expect($capabilities->supports('AUTH'))->toBeTrue();
-    expect($capabilities->supports('AUTH=PLAIN'))->toBeTrue();
-    expect($capabilities->supports('AUTH=LOGIN'))->toBeFalse();
-    expect($capabilities->supports('START'))->toBeFalse();
-    expect($capabilities->has('auth'))->toBeFalse();
-    expect($capabilities->has('auth=plain'))->toBeTrue();
-    expect($capabilities->has('START'))->toBeFalse();
+    expect($capabilities->isSupported('imap4rev1'))->toBeTrue();
+    expect($capabilities->isSupported('AUTH'))->toBeTrue();
+    expect($capabilities->isSupported('AUTH=PLAIN'))->toBeTrue();
+    expect($capabilities->isSupported('AUTH=LOGIN'))->toBeFalse();
+    expect($capabilities->isSupported('START'))->toBeFalse();
+    expect($capabilities->isAdvertised('auth'))->toBeFalse();
+    expect($capabilities->isAdvertised('auth=plain'))->toBeTrue();
+    expect($capabilities->isAdvertised('START'))->toBeFalse();
 });
 
 test('rev2 supports built-in capabilities without advertising or enabling them separately', function (string $name) {
-    $capabilities = Capabilities::from(Capability::make('IMAP4rev2'));
+    $capabilities = Capabilities::from('IMAP4rev2');
 
-    expect($capabilities->supports($name))->toBeTrue();
-    expect($capabilities->has($name))->toBeFalse();
-    expect($capabilities->enabled($name))->toBeFalse();
-    expect($capabilities->all())->toBe(['IMAP4REV2']);
+    expect($capabilities->isSupported($name))->toBeTrue();
+    expect($capabilities->isAdvertised($name))->toBeFalse();
+    expect($capabilities->isEnabled($name))->toBeFalse();
+    expect($capabilities->advertised())->toBe(['IMAP4REV2']);
 })->with([
     'ENABLE', 'ESEARCH', 'IDLE', 'LIST-STATUS', 'LITERAL-', 'move',
     'NAMESPACE', 'SASL-IR', 'SEARCHRES', 'STATUS=SIZE', 'UIDPLUS', 'UNSELECT',
 ]);
 
 test('rev2 requires partially incorporated extensions to be advertised separately', function (string $name) {
-    $capabilities = Capabilities::from(Capability::make('IMAP4rev2'));
+    $capabilities = Capabilities::from('IMAP4rev2');
 
-    expect($capabilities->supports($name))->toBeFalse();
+    expect($capabilities->isSupported($name))->toBeFalse();
 
-    $capabilities = Capabilities::from(Capability::make('IMAP4rev2'), Capability::make($name));
+    $capabilities = Capabilities::from('IMAP4rev2', $name);
 
-    expect($capabilities->supports($name))->toBeTrue();
+    expect($capabilities->isSupported($name))->toBeTrue();
 })->with(['BINARY', 'LIST-EXTENDED', 'SPECIAL-USE']);
 
-test('it determines whether the session uses UTF-8', function (bool $expected, Capability ...$capabilities) {
-    expect(Capabilities::from(...$capabilities)->usesUtf8())->toBe($expected);
+test('it determines whether the session uses UTF-8', function (array $advertised, array $enabled, bool $expected) {
+    $capabilities = Capabilities::from(...$advertised)->withEnabled(...$enabled);
+
+    expect($capabilities->usesUtf8())->toBe($expected);
 })->with([
-    'rev1' => [false, Capability::make('IMAP4rev1')],
-    'UTF-8 advertised' => [false, Capability::make('IMAP4rev1'), Capability::make('UTF8=ACCEPT')],
-    'UTF-8 enabled' => [true, Capability::make('IMAP4rev1'), Capability::make('UTF8=ACCEPT', enabled: true)],
-    'rev2 only' => [true, Capability::make('IMAP4rev2')],
-    'dual-version server' => [false, Capability::make('IMAP4rev1'), Capability::make('IMAP4rev2')],
-    'rev2 enabled' => [true, Capability::make('IMAP4rev1'), Capability::make('IMAP4rev2', enabled: true)],
+    'rev1' => [['IMAP4rev1'], [], false],
+    'UTF-8 advertised' => [['IMAP4rev1', 'UTF8=ACCEPT'], [], false],
+    'UTF-8 enabled' => [['IMAP4rev1', 'UTF8=ACCEPT'], ['UTF8=ACCEPT'], true],
+    'rev2 only' => [['IMAP4rev2'], [], true],
+    'dual-version server' => [['IMAP4rev1', 'IMAP4rev2'], [], false],
+    'rev2 enabled' => [['IMAP4rev1', 'IMAP4rev2'], ['IMAP4rev2'], true],
 ]);
 
-test('qresync implies condstore support without advertising or enabling it separately', function () {
-    $capabilities = Capabilities::from(Capability::make('QRESYNC'));
+test('qresync implies condstore support without advertising or enabling it separately', function (array $advertised, array $enabled) {
+    $capabilities = Capabilities::from(...$advertised)->withEnabled(...$enabled);
 
-    expect($capabilities->supports('condstore'))->toBeTrue();
-    expect($capabilities->has('CONDSTORE'))->toBeFalse();
-    expect($capabilities->enabled('CONDSTORE'))->toBeFalse();
+    expect($capabilities->isSupported('condstore'))->toBeTrue();
+    expect($capabilities->isAdvertised('CONDSTORE'))->toBeFalse();
+    expect($capabilities->isEnabled('CONDSTORE'))->toBeFalse();
+})->with([
+    'advertised' => [['QRESYNC'], []],
+    'enabled' => [[], ['QRESYNC']],
+]);
+
+test('enabled extensions leave the advertised capabilities and previous snapshot unchanged', function () {
+    $advertised = Capabilities::from('QRESYNC', 'AUTH=PLAIN', 'AUTH=XOAUTH2');
+
+    $capabilities = $advertised->withEnabled('auth=xoauth2');
+
+    expect($advertised->isEnabled('AUTH=XOAUTH2'))->toBeFalse();
+    expect($capabilities->advertised())->toBe($advertised->advertised());
+    expect($capabilities->isEnabled('QRESYNC'))->toBeFalse();
+    expect($capabilities->isEnabled('AUTH'))->toBeFalse();
+    expect($capabilities->isEnabled('AUTH=PLAIN'))->toBeFalse();
+    expect($capabilities->isEnabled('AUTH=XOAUTH2'))->toBeTrue();
+    expect((new ReflectionClass($capabilities))->isReadOnly())->toBeTrue();
 });
 
-test('it determines enabled capabilities', function () {
-    $capabilities = Capabilities::from(
-        Capability::make('QRESYNC'),
-        Capability::make('AUTH=PLAIN'),
-        Capability::make('auth=xoauth2', enabled: true),
-    );
+test('advertised names replace the previous list while enabled names accumulate', function () {
+    $original = Capabilities::from('imap4rev1', 'IDLE')->withEnabled('utf8=accept');
 
-    expect($capabilities->enabled('QRESYNC'))->toBeFalse();
-    expect($capabilities->enabled('AUTH'))->toBeFalse();
-    expect($capabilities->enabled('AUTH=PLAIN'))->toBeFalse();
-    expect($capabilities->enabled('AUTH=XOAUTH2'))->toBeTrue();
-    expect((new ReflectionClass($capabilities))->isReadOnly())->toBeTrue();
+    $updated = $original
+        ->withAdvertised('IMAP4rev1', 'move', 'MOVE')
+        ->withEnabled('QRESYNC', 'condstore', 'UTF8=ACCEPT', 'qresync');
 
-    $items = $capabilities->items();
-    $items['QRESYNC'] = Capability::make('QRESYNC', enabled: true);
+    expect($original->advertised())->toBe(['IMAP4REV1', 'IDLE']);
+    expect($original->enabled())->toBe(['UTF8=ACCEPT']);
+    expect($updated->advertised())->toBe(['IMAP4REV1', 'MOVE']);
+    expect($updated->enabled())->toBe(['UTF8=ACCEPT', 'QRESYNC', 'CONDSTORE']);
+    expect($updated->isEnabled('utf8=accept'))->toBeTrue();
+});
 
-    expect($capabilities->enabled('QRESYNC'))->toBeFalse();
+test('forgetting the advertised list is distinct from receiving an empty list', function () {
+    $capabilities = Capabilities::from('IMAP4rev1', 'UTF8=ACCEPT')->withEnabled('UTF8=ACCEPT');
+
+    $unknown = $capabilities->withoutAdvertised();
+    $empty = $capabilities->withAdvertised();
+
+    expect($capabilities->isKnown())->toBeTrue();
+    expect($unknown->isKnown())->toBeFalse();
+    expect($unknown->advertised())->toBe([]);
+    expect($unknown->usesUtf8())->toBeTrue();
+    expect($empty->isKnown())->toBeTrue();
+    expect($empty->advertised())->toBe([]);
+    expect($empty->usesUtf8())->toBeTrue();
 });
 
 test('it returns only distinct capabilities that still need enabling in request order', function () {
-    $capabilities = Capabilities::from(
-        Capability::make('QRESYNC'),
-        Capability::make('UTF8=ACCEPT'),
-        Capability::make('CONDSTORE', enabled: true),
-    );
+    $capabilities = Capabilities::from('QRESYNC', 'UTF8=ACCEPT', 'CONDSTORE')->withEnabled('CONDSTORE');
 
     expect($capabilities->toEnable('condstore', 'utf8=accept', 'qresync', 'UTF8=ACCEPT'))
         ->toBe(['UTF8=ACCEPT', 'QRESYNC']);
-    expect($capabilities->enabled('QRESYNC'))->toBeFalse();
+    expect($capabilities->isEnabled('QRESYNC'))->toBeFalse();
     expect($capabilities->toEnable('CONDSTORE'))->toBe([]);
     expect($capabilities->toEnable())->toBe([]);
 });
 
 test('it requires an exact advertisement even when support is implied', function () {
-    $capabilities = Capabilities::from(Capability::make('QRESYNC'));
+    $capabilities = Capabilities::from('QRESYNC');
 
     expect(fn (): array => $capabilities->toEnable('qresync', 'condstore'))->toThrow(
         ImapCapabilityException::class,
-        'Unable to enable capability [CONDSTORE]. IMAP server does not support it.',
+        'Unable to enable capability [CONDSTORE]. The IMAP server did not advertise it.',
     );
 });
 
-test('it accepts only capability instances', function () {
-    expect(fn () => Capabilities::from('QRESYNC'))->toThrow(TypeError::class);
+test('requiring a capability uses the same rules as checking support', function () {
+    $capabilities = Capabilities::from('QRESYNC');
+
+    $capabilities->require('condstore');
+
+    expect(fn () => $capabilities->require('IDLE'))->toThrow(ImapCapabilityException::class, 'IDLE');
 });
