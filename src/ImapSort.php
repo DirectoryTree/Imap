@@ -12,7 +12,7 @@ class ImapSort
     public array $criteria;
 
     /**
-     * Constructor.
+     * Define the sort criteria in order of precedence.
      */
     public function __construct(SortCriterion $criterion, SortCriterion ...$criteria)
     {

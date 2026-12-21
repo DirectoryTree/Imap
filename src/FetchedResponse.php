@@ -9,7 +9,7 @@ use DirectoryTree\Imap\Connection\Responses\UntaggedResponse;
 class FetchedResponse
 {
     /**
-     * Constructor.
+     * Pair a FETCH response with its parsed message data.
      */
     public function __construct(
         protected UntaggedResponse $response,

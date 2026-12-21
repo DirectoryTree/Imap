@@ -18,7 +18,7 @@ class Response implements Stringable
     protected const DATA_OFFSET = 2;
 
     /**
-     * Constructor.
+     * Create a server response from its parsed tokens.
      */
     public function __construct(
         protected array $tokens
@@ -65,7 +65,7 @@ class Response implements Stringable
     }
 
     /**
-     * Get the instance as an array.
+     * Get the response token values as a nested array.
      */
     public function toArray(): array
     {
@@ -77,7 +77,7 @@ class Response implements Stringable
     }
 
     /**
-     * Get a JSON representation of the response tokens.
+     * Join the response tokens with spaces.
      */
     public function __toString(): string
     {

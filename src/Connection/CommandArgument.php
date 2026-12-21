@@ -10,7 +10,7 @@ use SensitiveParameter;
 class CommandArgument
 {
     /**
-     * Make a list with literals or nested lists.
+     * Format the values as a parenthesized IMAP list, including nested lists.
      */
     public static function list(array $list): string
     {
@@ -28,7 +28,7 @@ class CommandArgument
     }
 
     /**
-     * Make one or more literals.
+     * Format one or more strings as quoted strings or IMAP literals.
      */
     public static function literal(#[SensitiveParameter] array|string $string): array|string
     {
@@ -52,7 +52,7 @@ class CommandArgument
     }
 
     /**
-     * Make an IMAP charset name.
+     * Validate the charset name and quote it when needed.
      */
     public static function charset(string $charset): string
     {
@@ -68,7 +68,7 @@ class CommandArgument
     }
 
     /**
-     * Make an IMAP atom.
+     * Validate and return an IMAP atom.
      */
     public static function atom(string $atom): string
     {
@@ -80,7 +80,7 @@ class CommandArgument
     }
 
     /**
-     * Make a nested list of IMAP atoms.
+     * Validate the atoms in a list, preserving nested lists.
      */
     public static function atoms(array $atoms): array
     {
@@ -93,7 +93,7 @@ class CommandArgument
     }
 
     /**
-     * Make an IMAP flag.
+     * Validate and return an IMAP flag.
      */
     public static function flag(string $flag): string
     {
@@ -103,7 +103,7 @@ class CommandArgument
     }
 
     /**
-     * Make a SASL mechanism name.
+     * Validate and return a SASL mechanism name.
      */
     public static function mechanism(string $mechanism): string
     {

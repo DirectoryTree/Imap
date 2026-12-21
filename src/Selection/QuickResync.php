@@ -9,7 +9,7 @@ use InvalidArgumentException;
 class QuickResync implements OptionInterface, RequiresEnablementInterface
 {
     /**
-     * Constructor.
+     * Create a QRESYNC option from the last known mailbox state.
      *
      * Sequence matches pair ascending message numbers with their corresponding UIDs.
      *
@@ -57,7 +57,7 @@ class QuickResync implements OptionInterface, RequiresEnablementInterface
     }
 
     /**
-     * Make a UID set that can be used in a QRESYNC parameter.
+     * Format a set of message numbers or UIDs for QRESYNC.
      */
     protected function sequenceSet(array|int|string $set): string
     {
@@ -71,7 +71,7 @@ class QuickResync implements OptionInterface, RequiresEnablementInterface
     }
 
     /**
-     * Make and validate the message sequence match data.
+     * Validate and format the paired sets of message numbers and UIDs.
      */
     protected function sequenceMatch(): array
     {

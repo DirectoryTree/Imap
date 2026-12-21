@@ -7,7 +7,7 @@ use Stringable;
 class ImapCommandLine implements Stringable
 {
     /**
-     * Constructor.
+     * Create a command line with its continuation and capability requirements.
      */
     public function __construct(
         public string $value,

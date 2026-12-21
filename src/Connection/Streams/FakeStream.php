@@ -94,7 +94,7 @@ class FakeStream implements StreamInterface
     }
 
     /**
-     * Feed a line to the stream buffer with a newline character.
+     * Queue one or more lines with CRLF endings.
      */
     public function feed(array|string $lines): self
     {
@@ -111,7 +111,7 @@ class FakeStream implements StreamInterface
     }
 
     /**
-     * Feed a raw line to the stream buffer.
+     * Queue the given bytes without changing line endings.
      */
     public function feedRaw(array|string $lines): self
     {
@@ -121,7 +121,7 @@ class FakeStream implements StreamInterface
     }
 
     /**
-     * Set the timed out status.
+     * Set a metadata attribute on the fake stream.
      */
     public function setMeta(string $attribute, mixed $value): self
     {

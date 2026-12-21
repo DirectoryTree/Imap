@@ -5,7 +5,7 @@ namespace DirectoryTree\Imap\Connection\Tokens;
 class QuotedString extends Token
 {
     /**
-     * Get the token's value.
+     * Enclose the token value in double quotes.
      */
     public function __toString(): string
     {

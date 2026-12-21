@@ -5,7 +5,7 @@ namespace DirectoryTree\Imap\Connection\Loggers;
 class FileLogger extends Logger
 {
     /**
-     * Constructor.
+     * Create a logger that appends messages to the given file.
      */
     public function __construct(
         protected string $path

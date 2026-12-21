@@ -9,7 +9,7 @@ use SensitiveParameter;
 class XOAuth2 implements AuthenticatorInterface
 {
     /**
-     * Constructor.
+     * Create an XOAUTH2 authenticator for the given user and access token.
      */
     public function __construct(
         protected string $user,

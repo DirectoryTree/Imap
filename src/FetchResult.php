@@ -12,7 +12,7 @@ use DirectoryTree\Imap\Enums\ImapResponseType;
 class FetchResult
 {
     /**
-     * Constructor.
+     * Collect fetched messages, vanished UIDs and the original replies.
      */
     public function __construct(
         protected MessageCollection $messages = new MessageCollection,
@@ -21,7 +21,7 @@ class FetchResult
     ) {}
 
     /**
-     * Collect the data for each message before filtering on the requested items.
+     * Build a result for the requested message set and FETCH items.
      *
      * @param  list<string>  $items
      */
@@ -43,7 +43,7 @@ class FetchResult
     }
 
     /**
-     * Create a fetch result from IMAP responses and selected fetched responses.
+     * Build a result from the server replies and any prefiltered FETCH and VANISHED data.
      */
     public static function fromResponses(
         ResponseCollection $responses,
@@ -93,8 +93,7 @@ class FetchResult
     }
 
     /**
-     * A server may send a message's flags or MODSEQ in a separate FETCH
-     * without repeating its UID. Only live removals invalidate sequence numbers.
+     * Merge FETCH responses for the same message by UID or sequence number.
      *
      * @see https://www.rfc-editor.org/rfc/rfc7162#section-3.2.10
      */
@@ -111,6 +110,7 @@ class FetchResult
 
         foreach ($updates as $response) {
             if (! $response->is(ImapResponseType::Fetch)) {
+                // Only live removals can shift the remaining message sequence numbers.
                 if ($response->is(ImapResponseType::Expunge) || ! Vanished::fromResponse($response)->earlier()) {
                     $keysBySequence = [];
                 }

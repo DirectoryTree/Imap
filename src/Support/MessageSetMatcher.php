@@ -110,7 +110,7 @@ class MessageSetMatcher
     }
 
     /**
-     * Include individual message numbers in the merged ranges.
+     * Get the entire message set as non-overlapping ranges.
      *
      * @return array<int, array{0: int, 1: int}>
      */

@@ -25,7 +25,7 @@ use Generator;
 class ImapParser
 {
     /**
-     * Constructor.
+     * Create a response parser for the given tokenizer.
      */
     public function __construct(
         protected ImapTokenizer $tokenizer
@@ -109,7 +109,7 @@ class ImapParser
     }
 
     /**
-     * Stop on the closing token so the caller decides how to read the next value.
+     * Parse the elements up to the closing token and leave the iterator on that token.
      *
      * @param  Generator<int, Token>  $tokens
      * @param  class-string<Token>  $closing
@@ -140,7 +140,7 @@ class ImapParser
     }
 
     /**
-     * Determine if the list follows an untagged message number and FETCH.
+     * Determine whether the next list contains FETCH attributes.
      *
      * @param  list<Token|Data>  $elements
      */
@@ -154,7 +154,7 @@ class ImapParser
     }
 
     /**
-     * Only mailbox FLAGS and the FLAGS attribute of a FETCH contain flag lists.
+     * Determine whether the next list contains mailbox or message flags.
      *
      * @param  list<Token|Data>  $elements
      */

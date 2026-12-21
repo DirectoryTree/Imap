@@ -32,7 +32,7 @@ class Identifiers implements IteratorAggregate
     }
 
     /**
-     * Determine whether the result has any identifiers.
+     * Determine whether the result contains no identifiers.
      */
     public function isEmpty(): bool
     {
@@ -43,7 +43,7 @@ class Identifiers implements IteratorAggregate
     }
 
     /**
-     * Limit the number of identifiers read from the server result.
+     * Limit the sequence to the first $limit identifiers.
      */
     public function take(int $limit): static
     {

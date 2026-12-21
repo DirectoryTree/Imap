@@ -10,7 +10,7 @@ use Throwable;
 class Authentication
 {
     /**
-     * Constructor.
+     * Configure a SASL exchange for the given connection and authenticator.
      */
     public function __construct(
         protected ConnectionInterface $connection,
@@ -18,7 +18,7 @@ class Authentication
     ) {}
 
     /**
-     * Authenticate the connection.
+     * Complete the SASL exchange using the configured authenticator.
      */
     public function authenticate(bool $initial = false): TaggedResponse
     {

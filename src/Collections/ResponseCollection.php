@@ -18,7 +18,7 @@ use DirectoryTree\Imap\Exceptions\ImapResponseException;
 class ResponseCollection extends Collection
 {
     /**
-     * Require a matching response from the server.
+     * Get the first matching response or throw if none is found.
      *
      * @return TValue
      */

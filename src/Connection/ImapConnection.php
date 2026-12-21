@@ -86,7 +86,7 @@ class ImapConnection implements ConnectionInterface
     protected bool $dispatching = false;
 
     /**
-     * Constructor.
+     * Create an IMAP connection using the given stream and optional logger.
      */
     public function __construct(
         protected StreamInterface $stream,
@@ -167,7 +167,7 @@ class ImapConnection implements ConnectionInterface
     }
 
     /**
-     * Get the default socket options for the given transport.
+     * Build the socket options for the given transport, TLS settings and proxy.
      *
      * @param  'ssl'|'tls'|'starttls'|'tcp'  $transport
      */
@@ -461,7 +461,7 @@ class ImapConnection implements ConnectionInterface
     }
 
     /**
-     * Examine and select have the same response.
+     * Open the mailbox with SELECT or EXAMINE and return the selection result.
      */
     protected function examineOrSelect(string $command = 'EXAMINE', string $folder = 'INBOX', array $options = []): SelectionResult
     {
@@ -666,7 +666,7 @@ class ImapConnection implements ConnectionInterface
     }
 
     /**
-     * COPY and MOVE share the same arguments and COPYUID response code.
+     * Copy or move the specified messages and return the transfer result.
      */
     protected function copyOrMove(string $command, array|int|string $set, string $folder, ImapIdentifier $identifier): TransferResult
     {
@@ -1200,7 +1200,7 @@ class ImapConnection implements ConnectionInterface
     }
 
     /**
-     * Read the next complete response for a command or IDLE session.
+     * Read the next complete server response.
      */
     protected function read(): Response
     {

@@ -13,7 +13,7 @@ class Str
     }
 
     /**
-     * Escape a string for use in a list.
+     * Remove control characters and escape backslashes and double quotes for an IMAP quoted string.
      */
     public static function escape(string $string): string
     {

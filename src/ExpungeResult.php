@@ -9,7 +9,7 @@ use DirectoryTree\Imap\Enums\ImapResponseType;
 class ExpungeResult
 {
     /**
-     * Constructor.
+     * Record expunged sequence numbers, vanished UIDs and the original replies.
      *
      * @param  list<int>  $sequenceNumbers
      */

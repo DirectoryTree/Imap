@@ -12,7 +12,7 @@ use DirectoryTree\Imap\Support\SequenceSet;
 class StoreResult
 {
     /**
-     * Constructor.
+     * Record the STORE completion, returned message data and any rejected identifiers.
      */
     public function __construct(
         protected TaggedResponse $response,
@@ -42,7 +42,7 @@ class StoreResult
     }
 
     /**
-     * Get the messages whose flags were changed.
+     * Get the message data returned by the server during STORE.
      */
     public function messages(): MessageCollection
     {

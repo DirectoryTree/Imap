@@ -13,7 +13,7 @@ use SensitiveParameter;
 class Plain implements AuthenticatorInterface
 {
     /**
-     * Constructor.
+     * Create a PLAIN authenticator with a username, password and optional authorization identity.
      */
     public function __construct(
         protected string $user,

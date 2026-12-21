@@ -32,7 +32,7 @@ interface StreamInterface
     public function fwrite(string $data): int|false;
 
     /**
-     * Return meta info (like stream_get_meta_data).
+     * Get the stream metadata.
      *
      * @return array<string, mixed>
      */
@@ -54,7 +54,7 @@ interface StreamInterface
     public function setTimeout(int $seconds): bool;
 
     /**
-     * Set encryption state on an already connected socked.
+     * Enable or disable encryption on the connected socket.
      */
     public function setSocketSetCrypto(bool $enabled, ?int $method): bool|int;
 }

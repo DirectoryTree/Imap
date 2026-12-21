@@ -11,7 +11,7 @@ abstract class Data implements Stringable
     use HasTokens;
 
     /**
-     * Constructor.
+     * Group the tokens that make up a list or response code.
      */
     public function __construct(
         protected array $tokens
@@ -44,7 +44,7 @@ abstract class Data implements Stringable
     }
 
     /**
-     * Determine if the data contains a specific value.
+     * Determine whether the data contains all the given values.
      */
     public function contains(array|string $needles): bool
     {
@@ -60,7 +60,7 @@ abstract class Data implements Stringable
     }
 
     /**
-     * Get all the token's values.
+     * Get the token values, preserving nested groups as arrays.
      */
     public function values(): array
     {

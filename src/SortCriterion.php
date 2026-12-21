@@ -8,7 +8,7 @@ use DirectoryTree\Imap\Enums\SortDirection;
 class SortCriterion
 {
     /**
-     * Constructor.
+     * Define the field and direction to sort by.
      */
     public function __construct(
         public ImapSortKey $key,

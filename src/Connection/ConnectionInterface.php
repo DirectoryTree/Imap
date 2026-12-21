@@ -52,29 +52,26 @@ interface ConnectionInterface
     public function listen(Closure $listener): static;
 
     /**
-     * Send a "LOGIN" command.
+     * Authenticate with a username and password over TLS.
      *
-     * Requires TLS and a server that does not advertise LOGINDISABLED.
+     * The server must not advertise LOGINDISABLED.
      *
      * @see https://datatracker.ietf.org/doc/html/rfc9051#name-login-command
      */
     public function login(#[SensitiveParameter] string $user, #[SensitiveParameter] string $password): TaggedResponse;
 
     /**
-     * Send a "LOGOUT" command.
-     *
-     * Logout of the current server session.
+     * End the current session and close the connection.
      *
      * @see https://datatracker.ietf.org/doc/html/rfc9051#name-logout-command
      */
     public function logout(): void;
 
     /**
-     * Send an "AUTHENTICATE" command.
+     * Authenticate using a SASL mechanism, yielding each decoded challenge.
      *
-     * Authenticate using a SASL mechanism. Initial data requires SASL-IR support.
-     * Yields decoded challenges and accepts replies through Generator::send().
-     * Sending null cancels the exchange.
+     * Send replies through Generator::send() or send null to cancel the exchange.
+     * Providing an initial response requires SASL-IR support.
      *
      * @return Generator<int, string, string|SensitiveParameterValue|null, TaggedResponse>
      *
@@ -84,39 +81,35 @@ interface ConnectionInterface
     public function authenticate(string $mechanism, #[SensitiveParameter] ?string $initial = null): Generator;
 
     /**
-     * Send a "STARTTLS" command.
-     *
-     * Upgrade the current plaintext connection to a secure TLS-encrypted connection.
+     * Upgrade a plaintext connection to TLS before authenticating.
      *
      * @see https://datatracker.ietf.org/doc/html/rfc9051#name-starttls-command
      */
     public function startTls(): void;
 
     /**
-     * Send an "IDLE" command and return the session managing its responses.
+     * Start an IDLE session to receive unsolicited server updates.
      *
      * @see https://datatracker.ietf.org/doc/html/rfc9051#name-idle-command
      */
     public function idle(): IdleSession;
 
     /**
-     * Send a "NOOP" command.
+     * Poll the server for updates.
      *
      * @see https://datatracker.ietf.org/doc/html/rfc9051#name-noop-command
      */
     public function noop(): TaggedResponse;
 
     /**
-     * Send an "ENABLE" command.
+     * Enable extensions after authentication and before the first SELECT or EXAMINE attempt.
      *
      * @see https://datatracker.ietf.org/doc/html/rfc5161
      */
     public function enable(string ...$capabilities): ResponseCollection;
 
     /**
-     * Send an "EXPUNGE" or "UID EXPUNGE" command.
-     *
-     * Permanently remove deleted messages, optionally restricted to the given UIDs.
+     * Permanently remove messages marked for deletion, optionally limited to the given UIDs.
      *
      * @see https://datatracker.ietf.org/doc/html/rfc9051#name-expunge-command
      */
@@ -128,17 +121,16 @@ interface ConnectionInterface
     public function capabilities(): Capabilities;
 
     /**
-     * Send a "CAPABILITY" command to refresh the list and return the raw response.
+     * Refresh the advertised capabilities and return the raw CAPABILITY response.
      *
      * @see https://datatracker.ietf.org/doc/html/rfc9051#name-capability-command
      */
     public function capability(): UntaggedResponse;
 
     /**
-     * Send a "SEARCH" command.
+     * Search the selected mailbox and return matching UIDs by default.
      *
-     * Get the search results using UIDs by default.
-     * The charset is omitted by default and must remain omitted after enabling UTF8=ACCEPT.
+     * Omit the charset after enabling UTF8=ACCEPT.
      *
      * @param  array<string|array{string, string}|ImapCommandArgument>  $criteria
      * @param  list<string>  $return  Search return options (MIN, MAX, COUNT, ALL, SAVE).
@@ -149,9 +141,7 @@ interface ConnectionInterface
     public function search(array $criteria, ?string $charset = null, ImapIdentifier $identifier = ImapIdentifier::Uid, array $return = []): SearchResult;
 
     /**
-     * Send a "SORT" command.
-     *
-     * Execute a sort request using RFC 5256, returning UIDs by default.
+     * Get matching message identifiers in the requested sort order, using UIDs by default.
      *
      * @param  array<string|array{string, string}|ImapCommandArgument>  $criteria
      *
@@ -160,9 +150,7 @@ interface ConnectionInterface
     public function sort(ImapSort $sort, array $criteria, string $charset = 'UTF-8', ImapIdentifier $identifier = ImapIdentifier::Uid): SearchResult;
 
     /**
-     * Send an "ID" command.
-     *
-     * Exchange identification information.
+     * Exchange client and server identification information.
      *
      * @param  array<string, string|null>|null  $parameters
      *
@@ -171,9 +159,9 @@ interface ConnectionInterface
     public function id(?array $parameters = null): UntaggedResponse;
 
     /**
-     * Send a "FETCH" command.
+     * Retrieve the requested message attributes from the selected mailbox.
      *
-     * Fetch one or more items or an ALL, FAST, or FULL macro.
+     * Specify individual items or an ALL, FAST, or FULL macro.
      * Message sets accept an ID, an array of IDs, or a sequence string such as '1:*'.
      *
      * @see https://datatracker.ietf.org/doc/html/rfc9051#name-fetch-command
@@ -182,26 +170,20 @@ interface ConnectionInterface
     public function fetch(array|int|string $set, array|string $items, ImapIdentifier $identifier = ImapIdentifier::Uid, FetchModifierInterface ...$modifiers): FetchResult;
 
     /**
-     * Send a "SELECT" command.
-     *
-     * Select the specified folder.
+     * Open a mailbox and return its status and updates.
      *
      * @see https://datatracker.ietf.org/doc/html/rfc9051#name-select-command
      */
     public function select(string $folder = 'INBOX', OptionInterface ...$options): SelectionResult;
 
     /**
-     * Send a "EXAMINE" command.
-     *
-     * Examine a given folder.
+     * Open a mailbox in read-only mode and return its status and updates.
      *
      * @see https://datatracker.ietf.org/doc/html/rfc9051#name-examine-command
      */
     public function examine(string $folder = 'INBOX', OptionInterface ...$options): SelectionResult;
 
     /**
-     * Send a "CHECK" command.
-     *
      * Request a checkpoint of the selected mailbox on IMAP4rev1.
      *
      * @see https://www.rfc-editor.org/rfc/rfc3501#section-6.4.1
@@ -209,20 +191,18 @@ interface ConnectionInterface
     public function check(): TaggedResponse;
 
     /**
-     * Send a "CLOSE" command.
+     * Close the selected mailbox and keep the session authenticated.
      *
-     * Leave the mailbox and permanently remove messages marked for deletion
-     * if the mailbox is writable. The connection stays authenticated.
+     * Closing a writable mailbox permanently removes messages marked for deletion.
      *
      * @see https://www.rfc-editor.org/rfc/rfc9051#section-6.4.1
      */
     public function close(): TaggedResponse;
 
     /**
-     * Send an "UNSELECT" command.
+     * Close the selected mailbox without expunging messages.
      *
-     * Leave the mailbox without expunging messages. Requires IMAP4rev2
-     * or the UNSELECT capability on IMAP4rev1.
+     * Requires IMAP4rev2 or the UNSELECT capability on IMAP4rev1.
      *
      * @see https://www.rfc-editor.org/rfc/rfc9051#section-6.4.2
      * @see https://www.rfc-editor.org/rfc/rfc3691#section-2
@@ -230,9 +210,8 @@ interface ConnectionInterface
     public function unselect(): TaggedResponse;
 
     /**
-     * Send a "LIST" command.
+     * List matching mailboxes and include any data requested by the return options.
      *
-     * Get folders and any additional responses requested by return options.
      * Selection options and multiple patterns require LIST-EXTENDED support.
      *
      * @return ResponseCollection<array-key, UntaggedResponse>
@@ -244,8 +223,6 @@ interface ConnectionInterface
     public function list(string $reference = '', array|string $pattern = '*', array $selection = [], array $return = []): ResponseCollection;
 
     /**
-     * Send an "LSUB" command.
-     *
      * List subscribed mailboxes and their hierarchy placeholders on IMAP4rev1.
      *
      * @return ResponseCollection<array-key, UntaggedResponse>
@@ -255,9 +232,8 @@ interface ConnectionInterface
     public function lsub(string $reference = '', string $pattern = '*'): ResponseCollection;
 
     /**
-     * Send a "NAMESPACE" command.
-     *
      * Get the personal, other users' and shared mailbox namespaces.
+     *
      * Requires IMAP4rev2 or the NAMESPACE capability on IMAP4rev1.
      *
      * @see https://www.rfc-editor.org/rfc/rfc9051#section-6.3.10
@@ -266,17 +242,13 @@ interface ConnectionInterface
     public function namespace(): UntaggedResponse;
 
     /**
-     * Send a "STATUS" command.
-     *
-     * Get the status of a given folder.
+     * Get the requested status items for a mailbox without selecting it.
      *
      * @see https://datatracker.ietf.org/doc/html/rfc9051#name-status-command
      */
     public function status(string $folder = 'INBOX', array $items = ['MESSAGES', 'UNSEEN', 'UIDNEXT', 'UIDVALIDITY']): UntaggedResponse;
 
     /**
-     * Send a "STORE" command.
-     *
      * Add, remove, or replace message flags using '+', '-', or null as the mode.
      *
      * @see https://datatracker.ietf.org/doc/html/rfc9051#name-store-command
@@ -285,36 +257,28 @@ interface ConnectionInterface
     public function store(array|int|string $set, array|string $flags, ?string $mode = '+', bool $silent = true, ImapIdentifier $identifier = ImapIdentifier::Uid, StoreModifierInterface ...$modifiers): StoreResult;
 
     /**
-     * Send a "APPEND" command.
-     *
-     * Append a new message to given folder.
+     * Add a message to a mailbox with optional flags and an internal date.
      *
      * @see https://datatracker.ietf.org/doc/html/rfc9051#name-append-command
      */
     public function append(string $folder, string $message, ?array $flags = null, ?DateTimeInterface $date = null): AppendResult;
 
     /**
-     * Send a "COPY" or "UID COPY" command.
-     *
-     * Copy message set from current folder to other folder.
+     * Copy messages from the selected mailbox to the destination mailbox.
      *
      * @see https://datatracker.ietf.org/doc/html/rfc9051#name-copy-command
      */
     public function copy(array|int|string $set, string $folder, ImapIdentifier $identifier = ImapIdentifier::Uid): TransferResult;
 
     /**
-     * Send a "MOVE" or "UID MOVE" command.
-     *
-     * Move a message set from current folder to another folder.
+     * Move messages from the selected mailbox to the destination mailbox.
      *
      * @see https://datatracker.ietf.org/doc/html/rfc9051#name-move-command
      */
     public function move(array|int|string $set, string $folder, ImapIdentifier $identifier = ImapIdentifier::Uid): TransferResult;
 
     /**
-     * Send a "CREATE" command.
-     *
-     * Create a new folder.
+     * Create a mailbox and return any LIST responses from the server.
      *
      * @return ResponseCollection<array-key, UntaggedResponse>
      *
@@ -323,54 +287,42 @@ interface ConnectionInterface
     public function create(string $folder): ResponseCollection;
 
     /**
-     * Send a "DELETE" command.
-     *
-     * Delete a folder.
+     * Delete the specified mailbox.
      *
      * @see https://datatracker.ietf.org/doc/html/rfc9051#name-delete-command
      */
     public function delete(string $folder): TaggedResponse;
 
     /**
-     * Send a "RENAME" command.
-     *
-     * Rename an existing folder.
+     * Rename an existing mailbox.
      *
      * @see https://datatracker.ietf.org/doc/html/rfc9051#name-rename-command
      */
     public function rename(string $oldPath, string $newPath): TaggedResponse;
 
     /**
-     * Send a "SUBSCRIBE" command.
-     *
-     * Subscribe to a folder.
+     * Add a mailbox to the subscription list.
      *
      * @see https://datatracker.ietf.org/doc/html/rfc9051#name-subscribe-command
      */
     public function subscribe(string $folder): TaggedResponse;
 
     /**
-     * Send a "UNSUBSCRIBE" command.
-     *
-     * Unsubscribe from a folder.
+     * Remove a mailbox from the subscription list.
      *
      * @see https://datatracker.ietf.org/doc/html/rfc9051#name-unsubscribe-command
      */
     public function unsubscribe(string $folder): TaggedResponse;
 
     /**
-     * Send a "GETQUOTA" command.
-     *
-     * Retrieve quota information about a specific quota root.
+     * Get resource usage and limits for a quota root.
      *
      * @see https://datatracker.ietf.org/doc/html/rfc9208#name-getquota
      */
     public function getQuota(string $root): UntaggedResponse;
 
     /**
-     * Send a "GETQUOTAROOT" command.
-     *
-     * Retrieve quota root information about a mailbox.
+     * Get the quota roots for a mailbox and their associated quota information.
      *
      * @return ResponseCollection<array-key, UntaggedResponse>
      *

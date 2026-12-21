@@ -21,7 +21,7 @@ class ImapCommand implements Stringable
     protected ?array $compiled = null;
 
     /**
-     * Constructor.
+     * Create a tagged IMAP command with the given arguments.
      *
      * @param  array<string|array{string, string}|ImapCommandArgument>  $tokens
      */

@@ -14,7 +14,7 @@ class Result
     protected array $responses = [];
 
     /**
-     * Constructor.
+     * Start collecting responses for the given command.
      */
     public function __construct(
         protected ImapCommand $command,
@@ -51,7 +51,7 @@ class Result
     }
 
     /**
-     * Get the recently received responses.
+     * Get a snapshot of the responses collected for this command.
      */
     public function responses(): ResponseCollection
     {

@@ -15,7 +15,7 @@ use LogicException;
 class FetchedMessageData
 {
     /**
-     * Constructor.
+     * Normalize the fetched attributes and record the message sequence number.
      */
     public function __construct(
         protected array $attributes = [],

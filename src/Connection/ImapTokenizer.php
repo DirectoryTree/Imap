@@ -50,7 +50,7 @@ class ImapTokenizer
     protected string $buffer = '';
 
     /**
-     * Constructor.
+     * Create a tokenizer for the server response stream.
      */
     public function __construct(
         protected StreamInterface $stream
@@ -93,7 +93,7 @@ class ImapTokenizer
     }
 
     /**
-     * A status or continuation can start with a code followed by free-form text.
+     * Yield the optional response code, message text and line ending.
      *
      * @return Generator<int, Token>
      *
@@ -277,7 +277,7 @@ class ImapTokenizer
     }
 
     /**
-     * Only a complete bracket group followed by a space or CRLF is a code.
+     * Parse the optional bracketed response code at the start of the response text.
      *
      * @return list<Token>
      *
@@ -321,7 +321,7 @@ class ImapTokenizer
     }
 
     /**
-     * Keep extension arguments as text unless their syntax is known.
+     * Parse response code arguments, preserving unknown formats as text.
      *
      * @return list<Token>
      */
@@ -352,7 +352,7 @@ class ImapTokenizer
     }
 
     /**
-     * Flags and mailbox IDs are atoms, even when they look like numbers or NIL.
+     * Read a parenthesized list and treat every value as an atom.
      *
      * @return list<Token>
      */
@@ -374,7 +374,7 @@ class ImapTokenizer
     }
 
     /**
-     * An unquoted character set can itself contain a closing bracket.
+     * Read the character sets listed in a BADCHARSET response code.
      *
      * @return list<Token>
      */
@@ -397,6 +397,7 @@ class ImapTokenizer
                 return $tokens;
             }
 
+            // An unquoted charset name can contain a closing bracket.
             $tokens[] = $this->readString(' )');
 
             if (! in_array($this->peek(), [' ', ')'], true)) {
@@ -406,7 +407,7 @@ class ImapTokenizer
     }
 
     /**
-     * A URL may contain a bracketed IPv6 address.
+     * Read the URL from a BADURL or REFERRAL response code.
      */
     protected function readUrl(string $name): Token
     {
@@ -414,6 +415,7 @@ class ImapTokenizer
             ? new Atom($this->readText(']'))
             : $this->readString(']');
 
+        // The first closing bracket may belong to an IPv6 address in the URL.
         if ($url instanceof Atom && str_contains($url->value, '[') && $this->consume(']')) {
             $url->value .= ']'.$this->readText(']');
         }
@@ -422,7 +424,7 @@ class ImapTokenizer
     }
 
     /**
-     * Read a response code string in any of its three forms.
+     * Read a response code argument as a quoted string, literal or atom.
      */
     protected function readString(string $delimiters): Token
     {
@@ -514,9 +516,7 @@ class ImapTokenizer
     }
 
     /**
-     * Reads a quoted string token.
-     *
-     * Quoted strings are enclosed in double quotes and may contain escaped characters.
+     * Read a quoted string and decode its escape sequences.
      */
     protected function readQuotedString(): QuotedString
     {
@@ -558,9 +558,7 @@ class ImapTokenizer
     }
 
     /**
-     * Read a literal marker and leave the cursor at the start of its data.
-     *
-     * Literal blocks in IMAP have the form {<length>}\r\n<data>.
+     * Read the literal byte count and leave the cursor at the start of the data.
      */
     protected function readLiteralLength(): int
     {
@@ -674,11 +672,7 @@ class ImapTokenizer
     }
 
     /**
-     * Reads an email address token enclosed in angle brackets.
-     *
-     * Email addresses are enclosed in angle brackets ("<" and ">").
-     *
-     * For example "<johndoe@email.com>"
+     * Read an email address enclosed in angle brackets.
      */
     protected function readEmailAddress(): ?EmailAddress
     {
@@ -694,7 +688,7 @@ class ImapTokenizer
     }
 
     /**
-     * Fills the buffer with at least the given length in characters from the stream.
+     * Buffer the requested number of bytes or stop when the stream returns no data.
      */
     protected function fillBuffer(int $length): void
     {
@@ -737,7 +731,7 @@ class ImapTokenizer
     }
 
     /**
-     * Advances the internal pointer by the given number of characters.
+     * Advance the buffer position by the given number of bytes.
      */
     protected function advance(int $n = 1): void
     {

@@ -12,7 +12,7 @@ use InvalidArgumentException;
 class UnchangedSince implements ModifierInterface
 {
     /**
-     * Constructor.
+     * Limit STORE to messages unchanged since the given modification sequence.
      */
     public function __construct(
         protected int $modSequence

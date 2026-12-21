@@ -18,7 +18,7 @@ use Generator;
 class SearchResult
 {
     /**
-     * Constructor.
+     * Pair the matching search or sort response with the full set of server replies.
      */
     public function __construct(
         protected ?UntaggedResponse $response,

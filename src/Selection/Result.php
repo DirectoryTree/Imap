@@ -12,7 +12,7 @@ use DirectoryTree\Imap\FetchResult;
 class Result
 {
     /**
-     * Constructor.
+     * Record the mailbox status, changes and server replies from SELECT or EXAMINE.
      */
     public function __construct(
         protected ?int $exists = null,
@@ -77,7 +77,7 @@ class Result
     }
 
     /**
-     * Exclude updates for the previous folder when switching folders.
+     * Get the responses for the selected folder, starting after the CLOSED marker if present.
      *
      * @see https://www.rfc-editor.org/rfc/rfc7162#section-3.2.11
      */

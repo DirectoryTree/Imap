@@ -13,7 +13,7 @@ readonly class CommandPart implements Stringable
     protected string $value;
 
     /**
-     * Constructor.
+     * Create a command part after checking the value for control characters.
      */
     public function __construct(string|int $value)
     {

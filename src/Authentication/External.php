@@ -8,7 +8,7 @@ use DirectoryTree\Imap\Enums\ImapAuthMechanism;
 class External implements AuthenticatorInterface
 {
     /**
-     * Constructor.
+     * Create an EXTERNAL authenticator with an optional authorization identity.
      */
     public function __construct(
         protected string $user = '',

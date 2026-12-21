@@ -7,7 +7,7 @@ use Stringable;
 abstract class Token implements Stringable
 {
     /**
-     * Constructor.
+     * Create a token from its string value.
      */
     public function __construct(
         public string $value,

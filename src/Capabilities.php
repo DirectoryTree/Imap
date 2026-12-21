@@ -199,7 +199,7 @@ readonly class Capabilities
     }
 
     /**
-     * Dual-version servers remain in rev1 mode until rev2 is enabled.
+     * Determine whether the current session uses IMAP4rev2.
      *
      * @see https://www.rfc-editor.org/rfc/rfc9051#appendix-A
      */

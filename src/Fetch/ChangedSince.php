@@ -16,7 +16,7 @@ use InvalidArgumentException;
 class ChangedSince implements ModifierInterface
 {
     /**
-     * Constructor.
+     * Limit FETCH to changes since the given modification sequence.
      */
     public function __construct(
         protected int $modSequence,

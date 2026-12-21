@@ -11,7 +11,7 @@ use DirectoryTree\Imap\Enums\ImapResponseCode;
 class AppendResult
 {
     /**
-     * Constructor.
+     * Record the mailbox UID validity and message UID returned by APPEND, if available.
      */
     public function __construct(
         protected ?int $uidValidity = null,

@@ -10,7 +10,7 @@ use DirectoryTree\Imap\Enums\ImapResponseType;
 class TransferResult
 {
     /**
-     * Constructor.
+     * Record the completion and server replies for a COPY or MOVE command.
      */
     public function __construct(
         protected TaggedResponse $response,

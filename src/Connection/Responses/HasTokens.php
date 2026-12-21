@@ -23,7 +23,7 @@ trait HasTokens
     }
 
     /**
-     * Get the response tokens after the given index.
+     * Get the response tokens starting at the given index.
      */
     public function tokensAfter(int $index): array
     {

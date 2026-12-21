@@ -5,7 +5,7 @@ namespace DirectoryTree\Imap\Connection\Tokens;
 class EmailAddress extends Token
 {
     /**
-     * Get the token's value.
+     * Enclose the email address in angle brackets.
      */
     public function __toString(): string
     {

@@ -18,7 +18,7 @@ class Assert
     }
 
     /**
-     * Ensure command syntax cannot contain control characters.
+     * Ensure the command token contains no control characters.
      */
     public static function hasNoControlCharacters(string $token): void
     {

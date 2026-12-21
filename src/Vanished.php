@@ -12,7 +12,7 @@ use DirectoryTree\Imap\Support\SequenceSet;
 class Vanished
 {
     /**
-     * Constructor.
+     * Record the vanished UID set and whether the server marked it as EARLIER.
      */
     public function __construct(
         protected string $uids,
@@ -47,7 +47,7 @@ class Vanished
     }
 
     /**
-     * Filter UIDs, intersecting compact server ranges before expanding them.
+     * Keep the vanished UIDs that belong to the given message set.
      */
     public function forMessageSet(MessageSetMatcher $matcher): static
     {
