@@ -219,12 +219,18 @@ interface ConnectionInterface
     /**
      * List matching mailboxes and include any data requested by the return options.
      *
-     * Selection options and multiple patterns require LIST-EXTENDED support.
+     * IMAP4rev2 includes the SUBSCRIBED, REMOTE and RECURSIVEMATCH selection
+     * options and the SUBSCRIBED, CHILDREN and STATUS return options.
+     * RECURSIVEMATCH needs a base selection option such as SUBSCRIBED.
+     * Multiple patterns require LIST-EXTENDED even on IMAP4rev2.
+     * SPECIAL-USE requires its own capability as a selection or return option.
+     * Callers are responsible for checking support for other extensions.
      *
      * @return ResponseCollection<array-key, UntaggedResponse>
      *
      * @see https://datatracker.ietf.org/doc/html/rfc5258
      * @see https://datatracker.ietf.org/doc/html/rfc5819
+     * @see https://datatracker.ietf.org/doc/html/rfc6154#section-2
      * @see https://datatracker.ietf.org/doc/html/rfc9051#name-list-command
      */
     public function list(string $reference = '', array|string $pattern = '*', array $selection = [], array $return = []): ResponseCollection;

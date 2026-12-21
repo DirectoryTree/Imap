@@ -606,7 +606,9 @@ class ImapConnection implements ConnectionInterface
      */
     public function list(string $reference = '', array|string $pattern = '*', array $selection = [], array $return = []): ResponseCollection
     {
-        if ($pattern === []) {
+        $patterns = array_values((array) $pattern);
+
+        if (! $patterns) {
             throw new InvalidArgumentException('At least one mailbox pattern is required.');
         }
 
@@ -614,16 +616,46 @@ class ImapConnection implements ConnectionInterface
 
         $tokens[] = CommandArgumentFormatter::literal($reference);
 
-        array_push($tokens, ...(is_array($pattern) ? CommandArgumentFormatter::literalList($pattern) : [CommandArgumentFormatter::literal($pattern)]));
+        if (count($patterns) === 1) {
+            $tokens[] = CommandArgumentFormatter::literal($patterns[0]);
+        } else {
+            array_push($tokens, ...CommandArgumentFormatter::literalList($patterns));
+        }
 
         if ($return) {
             $tokens[] = 'RETURN';
             $tokens[] = CommandArgumentFormatter::list(CommandArgumentFormatter::atoms($return));
         }
 
-        return $this->execute(new ImapCommand(ImapCommandName::List, $tokens))
-            ->responses()
-            ->untagged();
+        return $this->execute(new ImapCommand(
+            ImapCommandName::List,
+            $tokens,
+            $this->requiredListCapabilities($patterns, $selection, $return),
+        ))->responses()->untagged();
+    }
+
+    /**
+     * Validate the LIST options and determine which capabilities they require.
+     *
+     * @return list<string>
+     */
+    protected function requiredListCapabilities(array $patterns, array $selection, array $return): array
+    {
+        $selection = array_map('strtoupper', array_filter($selection, 'is_string'));
+        $return = array_map('strtoupper', array_filter($return, 'is_string'));
+
+        if (in_array('RECURSIVEMATCH', $selection, true)
+            && ! array_diff($selection, ['RECURSIVEMATCH', 'REMOTE', 'SPECIAL-USE'])) {
+            throw new InvalidArgumentException('RECURSIVEMATCH requires a base selection option such as SUBSCRIBED.');
+        }
+
+        $required = count($patterns) > 1 ? ['LIST-EXTENDED'] : [];
+
+        if (in_array('SPECIAL-USE', $selection, true) || in_array('SPECIAL-USE', $return, true)) {
+            $required[] = 'SPECIAL-USE';
+        }
+
+        return $required;
     }
 
     /**
@@ -889,8 +921,14 @@ class ImapConnection implements ConnectionInterface
 
         $this->session->assertAllowed($command);
 
-        if ($command instanceof ImapCommand && $command->name() === ImapCommandName::Login->value) {
-            $this->assertLoginEnabled();
+        if ($command instanceof ImapCommand) {
+            if ($command->name() === ImapCommandName::Login->value) {
+                $this->assertLoginEnabled();
+            }
+
+            foreach ($command->requiredCapabilities as $capability) {
+                $this->capabilities()->require($capability);
+            }
         }
 
         $tagged = new TaggedCommand('TAG'.++$this->sequence, $command);

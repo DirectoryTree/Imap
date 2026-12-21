@@ -1228,7 +1228,7 @@ test('list folders with return options', function () {
     $stream->open();
 
     $stream->feed([
-        '* PREAUTH Welcome to IMAP',
+        '* PREAUTH [CAPABILITY IMAP4rev1 LIST-EXTENDED SPECIAL-USE] Welcome to IMAP',
         '* LIST (\\Sent) "/" "Sent"',
         'TAG1 OK LIST completed',
     ]);
