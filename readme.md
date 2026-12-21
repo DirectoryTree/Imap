@@ -125,6 +125,8 @@ connection closes.
 
 `login()` requires TLS and refuses to send credentials if the server advertises
 `LOGINDISABLED`. If the connection has no current list, `login()` requests it first.
+If the server disables `LOGIN` while the client waits to send a username or password
+literal, the client closes the connection before sending the literal.
 
 ## Listening for responses
 
@@ -154,9 +156,10 @@ by name with `$response->code()?->is('X-INFO')`. Names are case-insensitive.
 [IMAP4rev2](https://www.rfc-editor.org/rfc/rfc9051.html#section-7.1) recommends ignoring alerts
 received over an unencrypted connection. If you display them, clearly mark them as potentially suspicious.
 
-Listeners run in registration order while the connection reads a reply. Avoid sending commands
-on the same connection from a listener. If a listener throws, the connection closes and the
-exception propagates to the caller. The destructor suppresses listener errors during automatic logout.
+Listeners run in registration order while the connection reads a reply. They can read cached
+capabilities. Sending a command on the same connection, including a capability refresh, throws
+a `LogicException`. If an exception escapes a listener, the connection closes and the exception
+propagates to the caller. The destructor suppresses listener errors during automatic logout.
 
 ### Mailbox updates
 

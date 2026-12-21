@@ -1,6 +1,8 @@
 <?php
 
 use DirectoryTree\Imap\Connection\ImapConnection;
+use DirectoryTree\Imap\Connection\Loggers\FakeLogger;
+use DirectoryTree\Imap\Connection\Streams\FakeStream;
 use DirectoryTree\Imap\Connection\Streams\ImapStream;
 use DirectoryTree\Imap\Exceptions\ImapCapabilityException;
 use DirectoryTree\Imap\Exceptions\ImapCommandException;
@@ -88,6 +90,63 @@ test('login respects an unsolicited capability update received during NOOP', fun
     $connection->stream()->assertNotWritten('secret');
 });
 
+test('login stops before sending a literal if the server disables LOGIN', function (string $user, array $replies, string $sent, string $withheld) {
+    $connection = ImapConnection::fake([
+        '* OK [CAPABILITY IMAP4rev1] Ready',
+        ...$replies,
+        '* CAPABILITY IMAP4rev1 LOGINDISABLED',
+        '+ Send literal',
+    ]);
+    $connection->connect('imap.example.com', options: ['encryption' => 'tls']);
+
+    expect(fn () => $connection->login($user, 'sëcret'))->toThrow(ImapCapabilityException::class, 'LOGINDISABLED');
+
+    $connection->stream()->assertNotWritten($withheld);
+    $connection->stream()->assertWritten($sent);
+    expect($connection->connected())->toBeFalse();
+})->with([
+    'username' => ['usér', [], 'TAG1 LOGIN {5}', 'usér'],
+    'password' => ['user', [], 'TAG1 LOGIN "user" {7}', 'sëcret'],
+    'password after a username literal' => ['usér', ['+ Send username'], 'usér {7}', 'sëcret'],
+]);
+
+test('a listener can read cached capabilities but cannot issue commands', function () {
+    $connection = ImapConnection::fake([
+        '* OK [CAPABILITY IMAP4rev1 IDLE] Ready',
+        'TAG1 OK NOOP completed',
+    ]);
+    $connection->connect('imap.example.com');
+    $connection->listen(function () use ($connection) {
+        expect($connection->capabilities()->isAdvertised('IDLE'))->toBeTrue();
+        expect(fn () => $connection->noop())->toThrow(LogicException::class);
+    });
+
+    $connection->noop();
+
+    $connection->stream()->assertWritten('TAG1 NOOP');
+    $connection->stream()->assertNotWritten('NOOP');
+    $connection->stream()->assertNotWritten('CAPABILITY');
+});
+
+test('a listener cannot start another capability request during a refresh', function () {
+    $connection = ImapConnection::fake([
+        '* OK [CAPABILITY IMAP4rev1 IDLE] Ready',
+        '* CAPABILITY IMAP4rev1 MOVE',
+        'TAG1 OK CAPABILITY completed',
+    ]);
+    $connection->connect('imap.example.com');
+    $connection->listen(function () use ($connection) {
+        expect(fn () => $connection->capabilities())->toThrow(LogicException::class);
+        expect(fn () => $connection->capability())->toThrow(LogicException::class);
+    });
+
+    $connection->capability();
+
+    expect($connection->capabilities()->advertised())->toBe(['IMAP4REV1', 'MOVE']);
+    $connection->stream()->assertWritten('TAG1 CAPABILITY');
+    $connection->stream()->assertNotWritten('CAPABILITY');
+});
+
 test('a refresh returns and caches the last capability list', function () {
     $connection = ImapConnection::fake([
         '* OK Ready',
@@ -168,7 +227,7 @@ test('authenticate uses the capabilities returned after the final challenge', fu
     $connection->stream()->assertNotWritten('CAPABILITY');
 });
 
-test('a capability request cannot interrupt an authentication challenge', function () {
+test('another command cannot interrupt an authentication challenge', function () {
     $connection = ImapConnection::fake([
         '* OK Ready',
         '+ '.base64_encode('challenge'),
@@ -183,6 +242,7 @@ test('a capability request cannot interrupt an authentication challenge', functi
 
     expect(fn () => $connection->capabilities())->toThrow(LogicException::class);
     expect(fn () => $connection->capability())->toThrow(LogicException::class);
+    expect(fn () => $connection->authenticate('XOAUTH2')->current())->toThrow(LogicException::class);
     expect(fn () => $connection->noop())->toThrow(LogicException::class);
     $connection->stream()->assertNotWritten('CAPABILITY');
     $connection->stream()->assertNotWritten('NOOP');
@@ -215,6 +275,24 @@ test('a suspended authentication cannot send its answer on a new connection', fu
 
     expect($current->getReturn()->successful())->toBeTrue();
     expect($connection->capabilities()->advertised())->toBe(['IMAP4REV1']);
+});
+
+test('authentication closes the connection if logging the initial command fails', function () {
+    $stream = new FakeStream;
+    $stream->feed('* OK Ready');
+    $connection = new ImapConnection($stream, new class extends FakeLogger
+    {
+        public function sent(string $message): void
+        {
+            throw new RuntimeException('Logging failed');
+        }
+    });
+    $connection->connect('imap.example.com', options: ['encryption' => 'tls']);
+
+    expect(fn () => $connection->authenticate('XOAUTH2')->current())->toThrow(RuntimeException::class, 'Logging failed');
+
+    $stream->assertWritten('TAG1 AUTHENTICATE XOAUTH2');
+    expect($connection->connected())->toBeFalse();
 });
 
 test('a timeout during authentication closes the connection', function (array $responses) {
@@ -292,17 +370,17 @@ test('authentication without a capability code refreshes the list on demand', fu
     $connection->stream()->assertWritten("TAG2 CAPABILITY\r\n");
 })->with(['LOGIN', 'AUTHENTICATE']);
 
-test('a failed login preserves the capabilities advertised before authentication', function () {
+test('a failed login preserves the capabilities advertised before authentication', function (string $password) {
     $connection = ImapConnection::fake([
         '* OK [CAPABILITY IMAP4rev1 AUTH=PLAIN] Ready',
         'TAG1 NO [CAPABILITY IMAP4rev1 IDLE] Invalid credentials',
     ]);
     $connection->connect('imap.example.com', options: ['encryption' => 'tls']);
 
-    expect(fn () => $connection->login('user', 'secret'))->toThrow(ImapCommandException::class);
+    expect(fn () => $connection->login('user', $password))->toThrow(ImapCommandException::class);
     expect($connection->capabilities()->advertised())->toBe(['IMAP4REV1', 'AUTH=PLAIN']);
     $connection->stream()->assertNotWritten('CAPABILITY');
-});
+})->with(['quoted password' => 'secret', 'password literal' => 'sëcret']);
 
 test('a tagged success after BYE cannot supply capabilities for a closed connection', function () {
     $connection = ImapConnection::fake([

@@ -80,6 +80,11 @@ class ImapConnection implements ConnectionInterface
     protected array $listeners = [];
 
     /**
+     * Whether listeners are handling a response on this connection.
+     */
+    protected bool $dispatching = false;
+
+    /**
      * Constructor.
      */
     public function __construct(
@@ -291,6 +296,8 @@ class ImapConnection implements ConnectionInterface
      */
     protected function dispatch(ResponseReceived $event): void
     {
+        $this->dispatching = true;
+
         try {
             foreach ($this->listeners as $listener) {
                 $listener($event);
@@ -299,6 +306,8 @@ class ImapConnection implements ConnectionInterface
             $this->disconnect();
 
             throw $e;
+        } finally {
+            $this->dispatching = false;
         }
     }
 
@@ -313,15 +322,23 @@ class ImapConnection implements ConnectionInterface
             throw new LogicException('LOGIN requires a TLS connection.');
         }
 
-        if ($this->capabilities()->isAdvertised('LOGINDISABLED')) {
-            throw new ImapCapabilityException('The IMAP server has disabled LOGIN (LOGINDISABLED).');
-        }
+        $this->assertLoginEnabled();
 
         $response = $this->execute('LOGIN', CommandArgument::literal([$user, $password]));
 
         $this->capabilities = Capabilities::fromResponse($response);
 
         return $response;
+    }
+
+    /**
+     * Ensure the server still permits LOGIN before sending credentials.
+     */
+    protected function assertLoginEnabled(): void
+    {
+        if ($this->capabilities()->isAdvertised('LOGINDISABLED')) {
+            throw new ImapCapabilityException('The IMAP server has disabled LOGIN (LOGINDISABLED).');
+        }
     }
 
     /**
@@ -377,7 +394,7 @@ class ImapConnection implements ConnectionInterface
 
                 $answer = yield base64_decode(trim(substr((string) $response, 1)));
 
-                if (! $this->connected() || $this->result?->command() !== $command) {
+                if (! $this->connected() || ! $this->result?->isPending($command)) {
                     throw new ImapConnectionClosedException('The authentication exchange is no longer active.');
                 }
 
@@ -388,9 +405,7 @@ class ImapConnection implements ConnectionInterface
                 $this->write($answer === null ? '*' : base64_encode($answer), sensitive: true);
             }
         } finally {
-            if ($this->result?->command() === $command && $this->result->isPending('AUTHENTICATE')) {
-                $this->disconnect();
-            }
+            $this->disconnectIfPending($command);
         }
 
         if (! $response->successful()) {
@@ -861,6 +876,10 @@ class ImapConnection implements ConnectionInterface
     {
         $this->assertConnected();
 
+        if ($this->dispatching) {
+            throw new LogicException('Cannot send a command from a response listener.');
+        }
+
         if ($this->idle?->active()) {
             throw new LogicException('Finish the active IDLE session before sending another command.');
         }
@@ -881,15 +900,31 @@ class ImapConnection implements ConnectionInterface
 
         $this->setResult(new Result($command));
 
-        foreach ($lines as $line) {
-            $this->write($line->value, sensitive: $sensitive);
+        try {
+            foreach ($lines as $line) {
+                $this->write($line->value, sensitive: $sensitive);
 
-            if ($line->synchronizing) {
-                $this->assertContinuationResponse($command);
+                if ($line->synchronizing) {
+                    $this->assertContinuationResponse($command);
+                }
             }
+        } catch (Throwable $e) {
+            $this->disconnectIfPending($command);
+
+            throw $e;
         }
 
         return $command;
+    }
+
+    /**
+     * Close the connection only if this command still owns the unfinished exchange.
+     */
+    protected function disconnectIfPending(ImapCommand $command): void
+    {
+        if ($this->result?->isPending($command)) {
+            $this->disconnect();
+        }
     }
 
     /**
@@ -1063,6 +1098,10 @@ class ImapConnection implements ConnectionInterface
             fn (Response $response) => $response instanceof ContinuationResponse,
             fn (Response $response) => ImapCommandException::make($command, $response),
         );
+
+        if ($command->command() === 'LOGIN') {
+            $this->assertLoginEnabled();
+        }
     }
 
     /**

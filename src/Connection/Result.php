@@ -29,11 +29,11 @@ class Result
     }
 
     /**
-     * Determine whether the command is still awaiting its tagged completion.
+     * Check for a pending command by name or by the exact command instance.
      */
-    public function isPending(string $command): bool
+    public function isPending(string|ImapCommand $command): bool
     {
-        if ($this->command->command() !== $command) {
+        if ($command !== $this->command && $command !== $this->command->command()) {
             return false;
         }
 
