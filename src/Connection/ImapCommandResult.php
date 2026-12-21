@@ -37,7 +37,7 @@ class ImapCommandResult
             return false;
         }
 
-        $last = $this->responses[array_key_last($this->responses)] ?? null;
+        $last = $this->responses[count($this->responses) - 1] ?? null;
 
         return ! $last || ! $this->command->isCompletedBy($last);
     }

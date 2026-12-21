@@ -123,17 +123,17 @@ class ImapConnection implements ConnectionInterface
         $this->session->releaseIdle();
         $this->session = new ImapSession;
 
-        $this->parser = $this->newParser($this->stream);
-
-        $this->stream->open(
-            $transport === 'starttls' ? 'tcp' : $transport,
-            $host,
-            $port,
-            $options['timeout'] ?? 30,
-            $this->getSocketOptions($transport, $options),
-        );
-
         try {
+            $this->parser = $this->newParser($this->stream);
+
+            $this->stream->open(
+                $transport === 'starttls' ? 'tcp' : $transport,
+                $host,
+                $port,
+                $options['timeout'] ?? 30,
+                $this->getSocketOptions($transport, $options),
+            );
+
             $greeting = $this->read();
 
             if (! $greeting instanceof UntaggedResponse
@@ -749,7 +749,7 @@ class ImapConnection implements ConnectionInterface
     {
         $this->assertConnected();
 
-        if (! $this->session->capabilities()->isKnown()) {
+        if (! $this->dispatching && ! $this->session->capabilities()->isKnown()) {
             $this->capability();
         }
 
@@ -840,9 +840,18 @@ class ImapConnection implements ConnectionInterface
         $lines = $command->compile();
 
         foreach ($lines as $line) {
-            if ($line->capability !== null) {
-                $this->capabilities()->require($line->capability);
+            if ($line->capability === null) {
+                continue;
             }
+
+            if (! $this->session->capabilities()->isKnown()) {
+                $this->capability();
+
+                // The server may have closed the selected mailbox during CAPABILITY.
+                $this->session->assertAllowed($name);
+            }
+
+            $this->session->capabilities()->require($line->capability);
         }
 
         $sensitive = $name->isSensitive();

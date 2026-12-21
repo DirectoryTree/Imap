@@ -114,7 +114,7 @@ an IMAP4rev2-only session uses UTF-8 even when `isEnabled('UTF8=ACCEPT')` is fal
 The connection remembers the capabilities in the server greeting and discards them after
 `STARTTLS`. When `login()` or `authenticate()` succeeds, the connection replaces the list
 with the one in the server's `[CAPABILITY ...]` response code. If the server omits the
-list, the next call to `capabilities()` requests it.
+list, the next call to `capabilities()` outside a response listener requests it.
 
 Listeners see the updated list when they receive a successful authentication reply
 with a `[CAPABILITY ...]` code. The connection also applies unsolicited `CAPABILITY`
@@ -177,8 +177,11 @@ by name with `$response->code()?->is('X-INFO')`. Names are case-insensitive.
 [IMAP4rev2](https://www.rfc-editor.org/rfc/rfc9051.html#section-7.1) recommends ignoring alerts
 received over an unencrypted connection. If you display them, clearly mark them as potentially suspicious.
 
-Listeners run in registration order while the connection reads a reply. They can read cached
-capabilities. Sending a command on the same connection, including a capability refresh, throws
+Listeners run in registration order while the connection reads a reply. Inside a listener,
+`capabilities()` returns the current snapshot without sending a command. Use `isKnown()` to
+check whether the server's advertised list is available.
+
+Sending a command on the same connection, including an explicit `capability()` refresh, throws
 a `LogicException`. If an exception escapes a listener, the connection closes and the exception
 propagates to the caller. The destructor suppresses listener errors during automatic logout.
 

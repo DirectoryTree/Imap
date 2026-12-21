@@ -71,6 +71,25 @@ test('message commands require a selected mailbox before any capability lookup',
     $connection->stream()->assertNotWritten('TAG');
 });
 
+test('search stops if the server closes the mailbox during a capability lookup', function () {
+    $connection = ImapConnection::fake([
+        '* PREAUTH Ready',
+        'TAG1 OK Selected',
+        '* OK [CLOSED] Mailbox closed',
+        '* CAPABILITY IMAP4rev1 LITERAL+',
+        'TAG3 OK CAPABILITY completed',
+    ]);
+    $connection->connect('imap.example.com');
+    $connection->select();
+
+    expect(fn () => $connection->search(['TEXT', ['{4+}', 'test']]))->toThrow(LogicException::class, 'UID SEARCH');
+
+    $connection->stream()->assertWritten('TAG3 CAPABILITY');
+    $connection->stream()->assertNotWritten('SEARCH');
+    $connection->stream()->assertNotWritten('test');
+    expect($connection->connected())->toBeTrue();
+});
+
 test('a rejected first selection still ends the window for ENABLE', function () {
     $connection = ImapConnection::fake(['* PREAUTH Ready', 'TAG1 NO Mailbox unavailable']);
     $connection->connect('imap.example.com');
@@ -192,6 +211,21 @@ test('a command can return its collected replies after the server closes the ses
     expect($selection->exists())->toBe(3);
     expect($connection->connected())->toBeFalse();
     expect(fn () => $connection->noop())->toThrow(ImapConnectionClosedException::class, '* BYE Server shutting down');
+});
+
+test('a failed reconnect during IDLE closes the previous connection', function () {
+    $connection = ImapConnection::fake(['* PREAUTH Ready']);
+    $connection->connect('imap.example.com');
+    $idle = $connection->idle();
+
+    expect(fn () => $connection->connect('another.example.com', options: [
+        'tls' => ['local_cert' => '/path/to/client.pem'],
+    ]))->toThrow(InvalidArgumentException::class);
+
+    expect($idle->active())->toBeFalse();
+    expect($connection->connected())->toBeFalse();
+    expect(fn () => $connection->noop())->toThrow(ImapConnectionClosedException::class);
+    $connection->stream()->assertNotWritten('NOOP');
 });
 
 test('reconnecting during IDLE replaces the session and invalidates the old handle', function () {

@@ -48,7 +48,14 @@ test('STARTTLS discards the greeting and requests fresh capabilities once on dem
         '* CAPABILITY IMAP4rev1 AUTH=PLAIN',
         'TAG2 OK CAPABILITY completed',
     ]);
+    $known = [];
+    $connection->listen(function () use ($connection, &$known) {
+        $known[] = $connection->capabilities()->isKnown();
+    });
+
     $connection->connect('imap.example.com', options: ['encryption' => 'starttls']);
+
+    expect($known)->toBe([true, false]);
     $connection->stream()->assertNotWritten('CAPABILITY');
 
     expect($connection->capabilities()->advertised())->toBe(['IMAP4REV1', 'AUTH=PLAIN']);
@@ -172,7 +179,7 @@ test('a listener can read cached capabilities but cannot issue commands', functi
     $connection->stream()->assertNotWritten('CAPABILITY');
 });
 
-test('a listener cannot start another capability request during a refresh', function () {
+test('listeners can read capabilities during a refresh without starting another request', function () {
     $connection = ImapConnection::fake([
         '* OK [CAPABILITY IMAP4rev1 IDLE] Ready',
         '* CAPABILITY IMAP4rev1 MOVE',
@@ -180,7 +187,7 @@ test('a listener cannot start another capability request during a refresh', func
     ]);
     $connection->connect('imap.example.com');
     $connection->listen(function () use ($connection) {
-        expect(fn () => $connection->capabilities())->toThrow(LogicException::class);
+        expect($connection->capabilities()->isKnown())->toBeFalse();
         expect(fn () => $connection->capability())->toThrow(LogicException::class);
     });
 
@@ -447,6 +454,10 @@ test('authentication without a capability code refreshes the list on demand', fu
         'TAG2 OK CAPABILITY completed',
     ]);
     $connection->connect('imap.example.com', options: ['encryption' => 'tls']);
+    $known = [];
+    $connection->listen(function () use ($connection, &$known) {
+        $known[] = $connection->capabilities()->isKnown();
+    });
 
     if ($command === 'LOGIN') {
         $connection->login('user', 'secret');
@@ -454,6 +465,7 @@ test('authentication without a capability code refreshes the list on demand', fu
         $connection->authenticate('XOAUTH2', 'token')->current();
     }
 
+    expect($known)->toBe([true, false]);
     $connection->stream()->assertNotWritten('CAPABILITY');
     expect($connection->capabilities()->advertised())->toBe(['IMAP4REV1', 'IDLE']);
     $connection->stream()->assertWritten("TAG2 CAPABILITY\r\n");

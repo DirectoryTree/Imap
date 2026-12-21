@@ -116,7 +116,9 @@ interface ConnectionInterface
     public function expunge(array|int|string|null $uids = null): ExpungeResult;
 
     /**
-     * Get the advertised and enabled capabilities, requesting the advertised list only when unknown.
+     * Get the advertised and enabled capabilities for this connection.
+     *
+     * Outside response listeners, request the advertised list if it is unknown.
      */
     public function capabilities(): Capabilities;
 
