@@ -90,7 +90,7 @@ test('search stops if the server closes the mailbox during a capability lookup',
     expect($connection->connected())->toBeTrue();
 });
 
-test('a rejected first selection still ends the window for ENABLE', function () {
+test('a NO response to the first selection still ends the window for ENABLE', function () {
     $connection = ImapConnection::fake(['* PREAUTH Ready', 'TAG1 NO Mailbox unavailable']);
     $connection->connect('imap.example.com');
 
@@ -99,7 +99,7 @@ test('a rejected first selection still ends the window for ENABLE', function () 
     $connection->stream()->assertNotWritten('ENABLE');
 });
 
-test('a failed selection leaves no mailbox selected and does not allow ENABLE', function (string $method) {
+test('a NO response to a mailbox switch clears the selection and does not allow ENABLE', function (string $method) {
     $connection = ImapConnection::fake([
         '* PREAUTH Ready',
         'TAG1 OK Selected',
@@ -116,6 +116,20 @@ test('a failed selection leaves no mailbox selected and does not allow ENABLE', 
     $connection->stream()->assertNotWritten('TAG3');
 
     $connection->{$method}('Archive');
+    expect($connection->check()->successful())->toBeTrue();
+})->with(['select', 'examine']);
+
+test('a BAD response to a mailbox switch preserves the current selection', function (string $method) {
+    $connection = ImapConnection::fake([
+        '* PREAUTH Ready',
+        'TAG1 OK Selected',
+        'TAG2 BAD Invalid arguments',
+        'TAG3 OK CHECK completed',
+    ]);
+    $connection->connect('imap.example.com');
+    $connection->select('INBOX');
+
+    expect(fn () => $connection->{$method}('Archive'))->toThrow(ImapCommandException::class);
     expect($connection->check()->successful())->toBeTrue();
 })->with(['select', 'examine']);
 

@@ -156,11 +156,10 @@ class IdleSession
             }
 
             return new ResponseCollection($responses);
-        } catch (ImapConnectionTimedOutException $e) {
-            // A missing acknowledgement leaves the connection unusable.
-            $this->connection->disconnect();
-
-            throw $e;
+        } finally {
+            if ($this->active) {
+                $this->connection->disconnect();
+            }
         }
     }
 

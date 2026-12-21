@@ -96,14 +96,10 @@ class ImapConnection implements ConnectionInterface
      */
     public function __destruct()
     {
-        if (! $this->connected()) {
-            return;
-        }
-
         try {
             @$this->logout();
         } catch (Throwable) {
-            // Implicit logout must not interrupt application shutdown.
+            $this->disconnect();
         }
     }
 
@@ -349,8 +345,10 @@ class ImapConnection implements ConnectionInterface
             return;
         }
 
+        $command = $this->send(new ImapCommand(ImapCommandName::Logout));
+
         try {
-            $this->execute(new ImapCommand(ImapCommandName::Logout));
+            $this->awaitResult($command);
         } finally {
             $this->disconnect();
         }
@@ -424,10 +422,14 @@ class ImapConnection implements ConnectionInterface
 
         $this->assertConnected();
 
-        if ($this->stream->setCrypto(true, STREAM_CRYPTO_METHOD_TLS_CLIENT) !== true) {
+        try {
+            if ($this->stream->setCrypto(true, STREAM_CRYPTO_METHOD_TLS_CLIENT) !== true) {
+                throw new ImapConnectionFailedException('Unable to establish TLS encryption.');
+            }
+        } catch (Throwable $e) {
             $this->disconnect();
 
-            throw new ImapConnectionFailedException('Unable to establish TLS encryption.');
+            throw $e;
         }
     }
 

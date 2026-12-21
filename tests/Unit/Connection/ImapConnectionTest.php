@@ -862,6 +862,23 @@ test('start tls disconnects when encryption is not established', function (bool|
     $stream->assertNotWritten('LOGOUT');
 })->with([false, 0]);
 
+test('start tls disconnects and preserves the exception when encryption setup throws', function () {
+    $stream = new class extends FakeStream
+    {
+        public function setCrypto(bool $enabled, ?int $method): bool|int
+        {
+            throw new RuntimeException('TLS setup failed');
+        }
+    };
+    $stream->feed(['* OK Ready', 'TAG1 OK Begin TLS negotiation']);
+    $connection = new ImapConnection($stream);
+    $connection->connect('imap.example.com');
+
+    expect(fn () => $connection->startTls())->toThrow(RuntimeException::class, 'TLS setup failed');
+    expect($connection->connected())->toBeFalse();
+    $stream->assertWritten('TAG1 STARTTLS');
+});
+
 test('done', function () {
     $stream = new FakeStream;
     $stream->open();

@@ -172,10 +172,13 @@ test('a listener can read cached capabilities but cannot issue commands', functi
     $connection->listen(function () use ($connection) {
         expect($connection->capabilities()->isAdvertised('IDLE'))->toBeTrue();
         expect(fn () => $connection->noop())->toThrow(LogicException::class);
+        expect(fn () => $connection->logout())->toThrow(LogicException::class);
     });
 
     $connection->noop();
 
+    expect($connection->connected())->toBeTrue();
+    $connection->stream()->assertNotWritten('LOGOUT');
     $connection->stream()->assertWritten('TAG1 NOOP');
     $connection->stream()->assertNotWritten('NOOP');
     $connection->stream()->assertNotWritten('CAPABILITY');
@@ -362,6 +365,8 @@ test('another command cannot interrupt an authentication challenge', function ()
     expect(fn () => $connection->capability())->toThrow(LogicException::class);
     expect(fn () => $connection->authenticate('XOAUTH2')->current())->toThrow(LogicException::class);
     expect(fn () => $connection->noop())->toThrow(LogicException::class);
+    expect(fn () => $connection->logout())->toThrow(LogicException::class);
+    $connection->stream()->assertNotWritten('LOGOUT');
     $connection->stream()->assertNotWritten('CAPABILITY');
     $connection->stream()->assertNotWritten('NOOP');
 

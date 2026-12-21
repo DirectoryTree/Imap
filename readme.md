@@ -73,12 +73,13 @@ session doesn't allow. An `OK` greeting requires authentication before you can o
 a mailbox. A `PREAUTH` greeting means you're already authenticated.
 
 Call `enable()` after authentication and before your first `select()` or `examine()`.
-Once you've attempted to open a mailbox, you can't enable more extensions until
-you reconnect.
+Once the server responds to either command with `OK` or `NO`, you can't enable
+more extensions until you reconnect.
 
-Commands such as `search()` and `fetch()` require an open mailbox. If you try to
-switch mailboxes and the server rejects the selection, the previous mailbox is
-also closed. Select or examine a mailbox again before issuing message commands.
+Commands such as `search()` and `fetch()` require an open mailbox. If you switch
+mailboxes and the server replies `NO`, the previous mailbox closes. Select or
+examine a mailbox again before issuing message commands. A `BAD` reply leaves
+the current selection unchanged.
 
 ## Server capabilities
 

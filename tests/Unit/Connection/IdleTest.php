@@ -3,6 +3,7 @@
 use DirectoryTree\Imap\Connection\Events\ResponseReceived;
 use DirectoryTree\Imap\Connection\IdleSession;
 use DirectoryTree\Imap\Connection\ImapConnection;
+use DirectoryTree\Imap\Connection\Loggers\FakeLogger;
 use DirectoryTree\Imap\Connection\Responses\UntaggedResponse;
 use DirectoryTree\Imap\Connection\Streams\FakeStream;
 use DirectoryTree\Imap\Connection\TaggedCommand;
@@ -84,10 +85,26 @@ test('an idle session owns the connection until it finishes', function () {
     $responses->current();
 
     expect(fn () => $connection->noop())->toThrow(LogicException::class);
+    expect(fn () => $connection->logout())->toThrow(LogicException::class);
+    $stream->assertNotWritten('LOGOUT');
     expect($session->active())->toBeTrue();
     expect($session->finish())->toBeEmpty();
     expect($session->active())->toBeFalse();
     expect($connection->noop()->successful())->toBeTrue();
+});
+
+test('destroying a connection during IDLE closes the stream without sending LOGOUT', function () {
+    $stream = new FakeStream;
+    $stream->feed('* PREAUTH Ready');
+    $connection = new ImapConnection($stream);
+    $connection->connect('localhost');
+    $connection->idle();
+
+    unset($connection);
+    gc_collect_cycles();
+
+    $stream->assertNotWritten('LOGOUT');
+    expect($stream->opened())->toBeFalse();
 });
 
 test('a session can finish before its responses are consumed', function () {
@@ -157,6 +174,29 @@ test('a failed DONE write invalidates the session and closes the connection', fu
     expect(fn () => $session->finish())->toThrow(ImapStreamException::class);
     expect($session->active())->toBeFalse();
     expect($connection->connected())->toBeFalse();
+});
+
+test('a failure logging DONE closes the connection without sending DONE again', function () {
+    $stream = new FakeStream;
+    $stream->feed(['* PREAUTH Ready', '+ idling']);
+    $connection = new ImapConnection($stream, new class extends FakeLogger
+    {
+        public function sent(string $message): void
+        {
+            if ($message === 'DONE') {
+                throw new RuntimeException('Logging failed');
+            }
+        }
+    });
+    $connection->connect('localhost');
+    $session = $connection->idle();
+
+    expect(fn () => $session->finish())->toThrow(RuntimeException::class, 'Logging failed');
+    expect($connection->connected())->toBeFalse();
+    expect($session->active())->toBeFalse();
+    expect($session->finish())->toBeEmpty();
+    $stream->assertWritten('DONE');
+    $stream->assertNotWritten('DONE');
 });
 
 test('a missing done acknowledgement invalidates the session and closes the connection', function () {

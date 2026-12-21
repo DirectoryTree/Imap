@@ -181,7 +181,9 @@ class ImapSession
 
         $successful = $response->successful();
 
-        $this->state = $this->state->after($name, $successful);
+        if (! $response->hasStatus('BAD')) {
+            $this->state = $this->state->after($name, $successful);
+        }
 
         if ($name === ImapCommandName::Idle) {
             $this->releaseIdle();
