@@ -192,9 +192,9 @@ test('response listeners observe subsequent replies without changing the command
     expect($alerts)->toBe([$events[0], $events[2]]);
 });
 
-test('a command keeps its result when a listener reconnects on completion', function () {
+test('a listener cannot reconnect until the current command returns', function () {
     $connection = ImapConnection::fake([
-        '* OK Ready',
+        '* OK [CAPABILITY IMAP4rev1 IDLE] Ready',
         'TAG1 OK First reply',
         '* OK Reconnected',
         'TAG2 OK Second reply',
@@ -202,11 +202,14 @@ test('a command keeps its result when a listener reconnects on completion', func
     $connection->connect('imap.example.com');
     $connection->listen(function (ResponseReceived $event) use ($connection) {
         if ($event->response instanceof TaggedResponse && $event->response->tag()->is('TAG1')) {
-            $connection->connect('imap.example.com');
+            expect(fn () => $connection->connect('other.example.com'))->toThrow(LogicException::class);
         }
     });
 
     expect($connection->noop()->text())->toBe('First reply');
+    expect($connection->capabilities()->isAdvertised('IDLE'))->toBeTrue();
+
+    expect($connection->connect('other.example.com')->text())->toBe('Reconnected');
     expect($connection->noop()->text())->toBe('Second reply');
 });
 

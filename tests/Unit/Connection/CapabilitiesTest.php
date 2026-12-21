@@ -200,22 +200,24 @@ test('listeners can read capabilities during a refresh without starting another 
     $connection->stream()->assertNotWritten('CAPABILITY');
 });
 
-test('a capability refresh stays with its original session when a listener reconnects on completion', function () {
+test('login stops if a listener tries to reconnect during the capability lookup', function () {
     $connection = ImapConnection::fake([
         '* OK Ready',
-        '* CAPABILITY IMAP4rev1 IDLE',
+        '* CAPABILITY IMAP4rev1',
         'TAG1 OK CAPABILITY completed',
-        '* OK [CAPABILITY IMAP4rev2] Reconnected',
     ]);
-    $connection->connect('imap.example.com');
+    $connection->connect('imap.example.com', options: ['encryption' => 'tls']);
     $connection->listen(function (ResponseReceived $event) use ($connection) {
-        if ($event->response instanceof TaggedResponse && $event->response->tag()->is('TAG1')) {
+        if ($event->response instanceof TaggedResponse) {
             $connection->connect('other.example.com');
         }
     });
 
-    expect($connection->capability()->toArray())->toBe(['*', 'CAPABILITY', 'IMAP4rev1', 'IDLE']);
-    expect($connection->capabilities()->advertised())->toBe(['IMAP4REV2']);
+    expect(fn () => $connection->login('user', 'secret'))->toThrow(LogicException::class, 'response listener');
+
+    $connection->stream()->assertWritten('TAG1 CAPABILITY');
+    $connection->stream()->assertNotWritten('LOGIN');
+    expect($connection->connected())->toBeFalse();
 });
 
 test('a refresh returns and caches the last capability list', function () {

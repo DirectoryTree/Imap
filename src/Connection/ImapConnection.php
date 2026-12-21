@@ -112,6 +112,10 @@ class ImapConnection implements ConnectionInterface
      */
     public function connect(string $host, ?int $port = null, #[SensitiveParameter] array $options = []): UntaggedResponse
     {
+        if ($this->dispatching) {
+            throw new LogicException('Cannot connect from a response listener.');
+        }
+
         $transport = strtolower($options['encryption'] ?? '') ?: 'tcp';
 
         if (in_array($transport, ['ssl', 'tls'])) {
@@ -804,13 +808,11 @@ class ImapConnection implements ConnectionInterface
      */
     public function capability(): UntaggedResponse
     {
-        $session = $this->session;
-
         $this->execute(new ImapCommand(ImapCommandName::Capability));
 
         $this->assertConnected();
 
-        return $session->applyCapabilityRefresh();
+        return $this->session->applyCapabilityRefresh();
     }
 
     /**
@@ -1064,8 +1066,6 @@ class ImapConnection implements ConnectionInterface
      */
     protected function awaitResult(TaggedCommand $command, bool $strict = true): ImapCommandResult
     {
-        $result = $this->session->result();
-
         try {
             $response = $this->awaitResponse($command);
 
@@ -1073,7 +1073,7 @@ class ImapConnection implements ConnectionInterface
                 throw ImapCommandException::make($command, $response);
             }
 
-            return $result;
+            return $this->session->result();
         } catch (Throwable $e) {
             $this->disconnectIfPending($command);
 

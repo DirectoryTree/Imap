@@ -181,9 +181,12 @@ Listeners run in registration order while the connection reads a reply. Inside a
 `capabilities()` returns the current snapshot without sending a command. Use `isKnown()` to
 check whether the server's advertised list is available.
 
-Sending a command on the same connection, including an explicit `capability()` refresh, throws
-a `LogicException`. If an exception escapes a listener, the connection closes and the exception
-propagates to the caller. The destructor suppresses listener errors during automatic logout.
+Calling `connect()` or sending a command on the same connection from a listener throws a
+`LogicException`. This includes an explicit `capability()` refresh. To reconnect, wait until
+the current operation returns.
+
+If an exception escapes a listener, the connection closes and the exception propagates to
+the caller. The destructor suppresses listener errors during automatic logout.
 
 ### Mailbox updates
 
