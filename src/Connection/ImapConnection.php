@@ -302,10 +302,6 @@ class ImapConnection implements ConnectionInterface
             foreach ($this->listeners as $listener) {
                 $listener($event);
             }
-        } catch (Throwable $e) {
-            $this->disconnect();
-
-            throw $e;
         } finally {
             $this->dispatching = false;
         }
@@ -1191,21 +1187,27 @@ class ImapConnection implements ConnectionInterface
         }
 
         while ($reply = $this->parser->next()) {
-            $this->logger?->received($reply);
+            try {
+                $this->logger?->received($reply);
 
-            if (! $reply instanceof Response) {
-                continue;
+                if (! $reply instanceof Response) {
+                    continue;
+                }
+
+                if ($reply instanceof UntaggedResponse && $this->isCapabilityUpdate($reply)) {
+                    $this->updateCapabilities($reply);
+                }
+
+                if ($this->listeners) {
+                    $this->dispatch(new ResponseReceived($reply, $this->encrypted()));
+                }
+
+                return $reply;
+            } catch (Throwable $e) {
+                $this->disconnect();
+
+                throw $e;
             }
-
-            if ($reply instanceof UntaggedResponse && $this->isCapabilityUpdate($reply)) {
-                $this->updateCapabilities($reply);
-            }
-
-            if ($this->listeners) {
-                $this->dispatch(new ResponseReceived($reply, $this->encrypted()));
-            }
-
-            return $reply;
         }
 
         $meta = $this->stream->meta();

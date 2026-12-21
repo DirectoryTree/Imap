@@ -90,6 +90,33 @@ test('login respects an unsolicited capability update received during NOOP', fun
     $connection->stream()->assertNotWritten('secret');
 });
 
+test('the connection closes if logging a capability update fails', function () {
+    $stream = new FakeStream;
+    $stream->feed([
+        '* OK [CAPABILITY IMAP4rev1 AUTH=PLAIN] Ready',
+        '* CAPABILITY IMAP4rev1 LOGINDISABLED',
+        'TAG1 OK NOOP completed',
+    ]);
+
+    $connection = new ImapConnection($stream, new class extends FakeLogger
+    {
+        public function received(string $message): void
+        {
+            if (str_contains($message, 'LOGINDISABLED')) {
+                throw new RuntimeException('Logging failed');
+            }
+        }
+    });
+    $connection->connect('imap.example.com', options: ['encryption' => 'tls']);
+
+    expect(fn () => $connection->noop())->toThrow(RuntimeException::class, 'Logging failed');
+    expect($connection->connected())->toBeFalse();
+    expect(fn () => $connection->login('user', 'secret'))->toThrow(ImapConnectionClosedException::class);
+
+    $stream->assertNotWritten('LOGIN');
+    $stream->assertNotWritten('secret');
+});
+
 test('login stops before sending a literal if the server disables LOGIN', function (string $user, array $replies, string $sent, string $withheld) {
     $connection = ImapConnection::fake([
         '* OK [CAPABILITY IMAP4rev1] Ready',
