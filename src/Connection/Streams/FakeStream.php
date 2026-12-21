@@ -279,7 +279,7 @@ class FakeStream implements StreamInterface
     /**
      * {@inheritDoc}
      */
-    public function setSocketSetCrypto(bool $enabled, ?int $method): bool|int
+    public function setCrypto(bool $enabled, ?int $method): bool|int
     {
         $this->meta['crypto']['protocol'] = $enabled ? 'TLS' : '';
 

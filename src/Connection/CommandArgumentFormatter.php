@@ -7,7 +7,7 @@ use DirectoryTree\Imap\Support\Str;
 use InvalidArgumentException;
 use SensitiveParameter;
 
-class CommandArgument
+class CommandArgumentFormatter
 {
     /**
      * Format the values as a parenthesized IMAP list, including nested lists.

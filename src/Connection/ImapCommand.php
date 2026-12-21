@@ -70,11 +70,11 @@ class ImapCommand implements Stringable
 
         $lines = [];
 
-        $line = trim(new CommandPart($this->tag).' '.new CommandPart($this->command));
+        $line = trim(new ImapCommandPart($this->tag).' '.new ImapCommandPart($this->command));
 
         foreach ($this->parts() as $token) {
             if (! is_array($token)) {
-                $line .= new CommandPart($token);
+                $line .= new ImapCommandPart($token);
 
                 continue;
             }

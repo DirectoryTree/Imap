@@ -7,8 +7,8 @@ use DirectoryTree\Imap\Enums\ImapResponseType;
 use DirectoryTree\Imap\Enums\ImapSortKey;
 use DirectoryTree\Imap\Fetch\ChangedSince;
 use DirectoryTree\Imap\ImapSort;
+use DirectoryTree\Imap\ImapSortCriterion;
 use DirectoryTree\Imap\Selection\QuickResync;
-use DirectoryTree\Imap\SortCriterion;
 
 test('authenticate rejects invalid SASL mechanisms before writing', function (string $mechanism) {
     $stream = new FakeStream;
@@ -324,7 +324,7 @@ test('sort accepts an explicit charset separately from criteria', function (Imap
 
     $connection = new ImapConnection($stream);
     $connection->connect('imap.example.com');
-    $connection->sort(new ImapSort(new SortCriterion(ImapSortKey::Arrival)), ['ALL'], 'US-ASCII', $identifier);
+    $connection->sort(new ImapSort(new ImapSortCriterion(ImapSortKey::Arrival)), ['ALL'], 'US-ASCII', $identifier);
 
     $stream->assertWritten('TAG1 '.$command.' (ARRIVAL) US-ASCII ALL');
 })->with([
@@ -342,7 +342,7 @@ test('sort quotes charsets that are not atoms and rejects control characters', f
 
     $connection = new ImapConnection($stream);
     $connection->connect('imap.example.com');
-    $sort = new ImapSort(new SortCriterion(ImapSortKey::Arrival));
+    $sort = new ImapSort(new ImapSortCriterion(ImapSortKey::Arrival));
 
     $connection->sort($sort, ['ALL'], 'UTF 8');
 
@@ -467,7 +467,7 @@ test('sort rejects an empty criteria list before writing', function () {
     $connection = new ImapConnection($stream);
     $connection->connect('imap.example.com');
 
-    $sort = new ImapSort(new SortCriterion(ImapSortKey::Date));
+    $sort = new ImapSort(new ImapSortCriterion(ImapSortKey::Date));
 
     expect(fn () => $connection->sort($sort, []))
         ->toThrow(InvalidArgumentException::class);

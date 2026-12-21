@@ -5,7 +5,7 @@ namespace DirectoryTree\Imap\Connection;
 use InvalidArgumentException;
 use Stringable;
 
-readonly class CommandPart implements Stringable
+readonly class ImapCommandPart implements Stringable
 {
     /**
      * The command part value.

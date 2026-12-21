@@ -133,7 +133,7 @@ class ImapStream implements StreamInterface
     /**
      * {@inheritDoc}
      */
-    public function setSocketSetCrypto(bool $enabled, ?int $method): bool|int
+    public function setCrypto(bool $enabled, ?int $method): bool|int
     {
         return stream_socket_enable_crypto($this->stream, $enabled, $method);
     }

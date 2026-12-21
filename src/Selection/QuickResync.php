@@ -2,7 +2,7 @@
 
 namespace DirectoryTree\Imap\Selection;
 
-use DirectoryTree\Imap\Connection\CommandArgument;
+use DirectoryTree\Imap\Connection\CommandArgumentFormatter;
 use DirectoryTree\Imap\Support\SequenceSet;
 use InvalidArgumentException;
 
@@ -50,10 +50,10 @@ class QuickResync implements OptionInterface, RequiresEnablementInterface
         }
 
         if (! is_null($this->sequenceMatch)) {
-            $parameters[] = CommandArgument::list($this->sequenceMatch());
+            $parameters[] = CommandArgumentFormatter::list($this->sequenceMatch());
         }
 
-        return 'QRESYNC '.CommandArgument::list($parameters);
+        return 'QRESYNC '.CommandArgumentFormatter::list($parameters);
     }
 
     /**

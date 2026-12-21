@@ -17,7 +17,7 @@ use DirectoryTree\Imap\FetchResult;
 use DirectoryTree\Imap\ImapSort;
 use DirectoryTree\Imap\SearchResult;
 use DirectoryTree\Imap\Selection\OptionInterface;
-use DirectoryTree\Imap\Selection\Result as SelectionResult;
+use DirectoryTree\Imap\SelectionResult;
 use DirectoryTree\Imap\Store\ModifierInterface as StoreModifierInterface;
 use DirectoryTree\Imap\StoreResult;
 use DirectoryTree\Imap\TransferResult;

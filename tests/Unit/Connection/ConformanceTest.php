@@ -2,7 +2,7 @@
 
 use DirectoryTree\Imap\Authentication;
 use DirectoryTree\Imap\Authentication\Plain;
-use DirectoryTree\Imap\Connection\CommandArgument;
+use DirectoryTree\Imap\Connection\CommandArgumentFormatter;
 use DirectoryTree\Imap\Connection\ImapConnection;
 use DirectoryTree\Imap\Connection\Streams\FakeStream;
 use DirectoryTree\Imap\Enums\ImapIdentifier;
@@ -157,14 +157,14 @@ test('IMAP4rev1 SEARCH returns message numbers and an empty list for no matches'
     $connection->select('INBOX');
 
     $result = $connection->search([
-        'FLAGGED', 'SINCE', '1-Feb-1994', 'NOT', 'FROM', CommandArgument::literal('Smith'),
+        'FLAGGED', 'SINCE', '1-Feb-1994', 'NOT', 'FROM', CommandArgumentFormatter::literal('Smith'),
     ], identifier: ImapIdentifier::MessageNumber);
 
     $stream->assertWritten("TAG3 SEARCH FLAGGED SINCE 1-Feb-1994 NOT FROM \"Smith\"\r\n");
     expect($result->identifiers()->all())->toBe([2, 84, 882]);
 
     $result = $connection->search([
-        'TEXT', CommandArgument::literal('missing'),
+        'TEXT', CommandArgumentFormatter::literal('missing'),
     ], identifier: ImapIdentifier::MessageNumber);
 
     $stream->assertWritten("TAG4 SEARCH TEXT \"missing\"\r\n");
@@ -196,21 +196,21 @@ test('IMAP4rev2 SEARCH expands ESEARCH ranges and sends UTF-8 text as a literal'
     $connection->select('INBOX');
 
     $result = $connection->search([
-        'RETURN', '()', 'FLAGGED', 'SINCE', '1-Feb-1994', 'NOT', 'FROM', CommandArgument::literal('Smith'),
+        'RETURN', '()', 'FLAGGED', 'SINCE', '1-Feb-1994', 'NOT', 'FROM', CommandArgumentFormatter::literal('Smith'),
     ], identifier: ImapIdentifier::MessageNumber);
 
     $stream->assertWritten("TAG3 SEARCH RETURN () FLAGGED SINCE 1-Feb-1994 NOT FROM \"Smith\"\r\n");
     expect($result->identifiers()->all())->toBe([2, 10, 11]);
 
     $result = $connection->search([
-        'TEXT', CommandArgument::literal('missing'),
+        'TEXT', CommandArgumentFormatter::literal('missing'),
     ], identifier: ImapIdentifier::MessageNumber);
 
     $stream->assertWritten("TAG4 SEARCH TEXT \"missing\"\r\n");
     expect($result->identifiers()->all())->toBe([]);
 
     $result = $connection->search([
-        'TEXT', CommandArgument::literal('отпуск'),
+        'TEXT', CommandArgumentFormatter::literal('отпуск'),
     ], 'UTF-8', ImapIdentifier::MessageNumber);
 
     $stream->assertWritten("TAG5 SEARCH CHARSET UTF-8 TEXT {12}\r\n");

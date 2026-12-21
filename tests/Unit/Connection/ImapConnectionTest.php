@@ -4,7 +4,7 @@ use DirectoryTree\Imap\AppendResult;
 use DirectoryTree\Imap\Authentication;
 use DirectoryTree\Imap\Authentication\External;
 use DirectoryTree\Imap\Authentication\XOAuth2;
-use DirectoryTree\Imap\Connection\CommandArgument;
+use DirectoryTree\Imap\Connection\CommandArgumentFormatter;
 use DirectoryTree\Imap\Connection\ConnectionInterface;
 use DirectoryTree\Imap\Connection\Events\ResponseReceived;
 use DirectoryTree\Imap\Connection\ImapCommandArgument;
@@ -798,7 +798,7 @@ test('start tls disconnects when encryption is not established', function (bool|
             protected bool|int $result
         ) {}
 
-        public function setSocketSetCrypto(bool $enabled, ?int $method): bool|int
+        public function setCrypto(bool $enabled, ?int $method): bool|int
         {
             return $this->result;
         }
@@ -1654,8 +1654,8 @@ test('search sends literal arguments as supplied', function (array $params, stri
 
     $stream->assertWritten("TAG1 UID SEARCH {$expected}\r\n");
 })->with([
-    [['CHARSET', 'ISO-8859-1', 'SUBJECT', CommandArgument::literal("caf\xe9")], 'CHARSET ISO-8859-1 SUBJECT {4}'],
-    [['SUBJECT', CommandArgument::literal('café')], 'SUBJECT {5}'],
+    [['CHARSET', 'ISO-8859-1', 'SUBJECT', CommandArgumentFormatter::literal("caf\xe9")], 'CHARSET ISO-8859-1 SUBJECT {4}'],
+    [['SUBJECT', CommandArgumentFormatter::literal('café')], 'SUBJECT {5}'],
 ]);
 
 test('search', function () {

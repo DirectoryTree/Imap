@@ -17,8 +17,8 @@ use DirectoryTree\Imap\Connection\Tokens\Number;
 use DirectoryTree\Imap\Connection\Tokens\ResponseCodeClose;
 use DirectoryTree\Imap\Connection\Tokens\ResponseCodeOpen;
 use DirectoryTree\Imap\Connection\Tokens\Token;
+use DirectoryTree\Imap\Enums\ImapParseContext;
 use DirectoryTree\Imap\Enums\ImapResponseType;
-use DirectoryTree\Imap\Enums\ParseContext;
 use DirectoryTree\Imap\Exceptions\ImapParserException;
 use Generator;
 
@@ -45,9 +45,9 @@ class ImapParser
         }
 
         return match ($tag->value) {
-            '+' => new ContinuationResponse($this->parseResponseTokens($tokens, ParseContext::ContinuationResponse)),
-            '*' => new UntaggedResponse($this->parseResponseTokens($tokens, ParseContext::UntaggedResponse)),
-            default => new TaggedResponse($this->parseResponseTokens($tokens, ParseContext::TaggedResponse)),
+            '+' => new ContinuationResponse($this->parseResponseTokens($tokens, ImapParseContext::ContinuationResponse)),
+            '*' => new UntaggedResponse($this->parseResponseTokens($tokens, ImapParseContext::UntaggedResponse)),
+            default => new TaggedResponse($this->parseResponseTokens($tokens, ImapParseContext::TaggedResponse)),
         };
     }
 
@@ -57,11 +57,11 @@ class ImapParser
      * @param  Generator<int, Token>  $tokens
      * @return list<Token|Data>
      */
-    protected function parseResponseTokens(Generator $tokens, ParseContext $context): array
+    protected function parseResponseTokens(Generator $tokens, ImapParseContext $context): array
     {
         $response = [$tokens->current()];
 
-        if ($context === ParseContext::ContinuationResponse) {
+        if ($context === ImapParseContext::ContinuationResponse) {
             $tokens = $this->tokenizer->responseText();
         } else {
             $tokens->next();
@@ -96,13 +96,13 @@ class ImapParser
         if ($token instanceof ListOpen) {
             $tokens->next();
 
-            return new ListData($this->parseUntil($tokens, ListClose::class, ParseContext::List));
+            return new ListData($this->parseUntil($tokens, ListClose::class, ImapParseContext::List));
         }
 
         if ($token instanceof ResponseCodeOpen) {
             $tokens->next();
 
-            return new ResponseCodeData($this->parseUntil($tokens, ResponseCodeClose::class, ParseContext::ResponseCode));
+            return new ResponseCodeData($this->parseUntil($tokens, ResponseCodeClose::class, ImapParseContext::ResponseCode));
         }
 
         return $token;
@@ -116,7 +116,7 @@ class ImapParser
      * @param  list<Token|Data>  $elements
      * @return list<Token|Data>
      */
-    protected function parseUntil(Generator $tokens, string $closing, ParseContext $context, array $elements = []): array
+    protected function parseUntil(Generator $tokens, string $closing, ImapParseContext $context, array $elements = []): array
     {
         while ($token = $tokens->current()) {
             if ($token instanceof $closing) {
@@ -126,7 +126,7 @@ class ImapParser
             if ($token instanceof ListOpen && $this->isFetchList($context, $elements)) {
                 $tokens->next();
 
-                $elements[] = new ListData($this->parseUntil($tokens, ListClose::class, ParseContext::FetchAttributes));
+                $elements[] = new ListData($this->parseUntil($tokens, ListClose::class, ImapParseContext::FetchAttributes));
             } elseif ($token instanceof ListOpen && $this->isFlagList($context, $elements)) {
                 $elements[] = new ListData($this->tokenizer->readFlags());
             } elseif (! $token instanceof Crlf) {
@@ -144,9 +144,9 @@ class ImapParser
      *
      * @param  list<Token|Data>  $elements
      */
-    protected function isFetchList(ParseContext $context, array $elements): bool
+    protected function isFetchList(ImapParseContext $context, array $elements): bool
     {
-        return $context === ParseContext::UntaggedResponse
+        return $context === ImapParseContext::UntaggedResponse
             && count($elements) === 3
             && $elements[1] instanceof Number
             && $elements[2] instanceof Atom
@@ -158,7 +158,7 @@ class ImapParser
      *
      * @param  list<Token|Data>  $elements
      */
-    protected function isFlagList(ParseContext $context, array $elements): bool
+    protected function isFlagList(ImapParseContext $context, array $elements): bool
     {
         $previous = $elements[array_key_last($elements)] ?? null;
 
@@ -166,7 +166,7 @@ class ImapParser
             return false;
         }
 
-        return $context === ParseContext::FetchAttributes
-            || ($context === ParseContext::UntaggedResponse && count($elements) === 2);
+        return $context === ImapParseContext::FetchAttributes
+            || ($context === ImapParseContext::UntaggedResponse && count($elements) === 2);
     }
 }

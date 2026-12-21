@@ -2,7 +2,7 @@
 
 namespace DirectoryTree\Imap\Enums;
 
-enum SortDirection: string
+enum ImapSortDirection: string
 {
     case Ascending = 'asc';
     case Descending = 'desc';

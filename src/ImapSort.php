@@ -7,14 +7,14 @@ class ImapSort
     /**
      * The sort criteria.
      *
-     * @var array<int, SortCriterion>
+     * @var array<int, ImapSortCriterion>
      */
     public array $criteria;
 
     /**
      * Define the sort criteria in order of precedence.
      */
-    public function __construct(SortCriterion $criterion, SortCriterion ...$criteria)
+    public function __construct(ImapSortCriterion $criterion, ImapSortCriterion ...$criteria)
     {
         $this->criteria = [$criterion, ...$criteria];
     }
@@ -22,7 +22,7 @@ class ImapSort
     /**
      * Add a sort criterion.
      */
-    public function add(SortCriterion $criterion): static
+    public function add(ImapSortCriterion $criterion): static
     {
         $this->criteria[] = $criterion;
 
@@ -35,7 +35,7 @@ class ImapSort
     public function toImap(): string
     {
         return implode(' ', array_map(
-            fn (SortCriterion $criterion) => $criterion->toImap(),
+            fn (ImapSortCriterion $criterion) => $criterion->toImap(),
             $this->criteria,
         ));
     }

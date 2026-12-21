@@ -1,15 +1,14 @@
 <?php
 
-namespace DirectoryTree\Imap\Selection;
+namespace DirectoryTree\Imap;
 
 use DirectoryTree\Imap\Collections\ResponseCollection;
 use DirectoryTree\Imap\Connection\Responses\Data\ListData;
 use DirectoryTree\Imap\Connection\Responses\UntaggedResponse;
 use DirectoryTree\Imap\Enums\ImapResponseCode;
 use DirectoryTree\Imap\Enums\ImapResponseType;
-use DirectoryTree\Imap\FetchResult;
 
-class Result
+class SelectionResult
 {
     /**
      * Record the mailbox status, changes and server replies from SELECT or EXAMINE.

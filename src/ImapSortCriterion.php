@@ -3,16 +3,16 @@
 namespace DirectoryTree\Imap;
 
 use DirectoryTree\Imap\Enums\ImapSortKey;
-use DirectoryTree\Imap\Enums\SortDirection;
+use DirectoryTree\Imap\Enums\ImapSortDirection;
 
-class SortCriterion
+class ImapSortCriterion
 {
     /**
      * Define the field and direction to sort by.
      */
     public function __construct(
         public ImapSortKey $key,
-        public SortDirection $direction = SortDirection::Ascending,
+        public ImapSortDirection $direction = ImapSortDirection::Ascending,
     ) {}
 
     /**
@@ -21,8 +21,8 @@ class SortCriterion
     public function toImap(): string
     {
         return match ($this->direction) {
-            SortDirection::Ascending => $this->key->value,
-            SortDirection::Descending => "REVERSE {$this->key->value}",
+            ImapSortDirection::Ascending => $this->key->value,
+            ImapSortDirection::Descending => "REVERSE {$this->key->value}",
         };
     }
 }

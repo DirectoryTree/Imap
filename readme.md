@@ -262,3 +262,21 @@ a snapshot whose `isKnown()` method returns `false`.
 | `enabled($name)` | `isEnabled($name)` |
 
 Use `enabled()` without arguments to get all enabled names.
+
+### Renamed types and stream method
+
+Update any imports or type hints that use these names. All paths are relative to
+`DirectoryTree\Imap`.
+
+| Previous name | v2 name |
+| --- | --- |
+| `Connection\CommandArgument` | `Connection\CommandArgumentFormatter` |
+| `Connection\CommandPart` | `Connection\ImapCommandPart` |
+| `Connection\Result` | `Connection\ImapCommandResult` |
+| `Enums\ParseContext` | `Enums\ImapParseContext` |
+| `Enums\SortDirection` | `Enums\ImapSortDirection` |
+| `Selection\Result` | `SelectionResult` |
+| `SortCriterion` | `ImapSortCriterion` |
+
+If you implement `StreamInterface`, rename `setSocketSetCrypto()` to `setCrypto()`.
+The parameters and return type are unchanged.

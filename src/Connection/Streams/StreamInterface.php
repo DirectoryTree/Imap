@@ -56,5 +56,5 @@ interface StreamInterface
     /**
      * Enable or disable encryption on the connected socket.
      */
-    public function setSocketSetCrypto(bool $enabled, ?int $method): bool|int;
+    public function setCrypto(bool $enabled, ?int $method): bool|int;
 }

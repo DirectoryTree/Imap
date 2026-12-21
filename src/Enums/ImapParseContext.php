@@ -2,7 +2,7 @@
 
 namespace DirectoryTree\Imap\Enums;
 
-enum ParseContext: string
+enum ImapParseContext: string
 {
     case ContinuationResponse = 'continuation response';
     case UntaggedResponse = 'untagged response';

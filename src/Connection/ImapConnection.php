@@ -34,7 +34,7 @@ use DirectoryTree\Imap\FetchResult;
 use DirectoryTree\Imap\ImapSort;
 use DirectoryTree\Imap\SearchResult;
 use DirectoryTree\Imap\Selection\OptionInterface;
-use DirectoryTree\Imap\Selection\Result as SelectionResult;
+use DirectoryTree\Imap\SelectionResult;
 use DirectoryTree\Imap\Store\ModifierInterface as StoreModifierInterface;
 use DirectoryTree\Imap\StoreResult;
 use DirectoryTree\Imap\Support\SequenceSet;
@@ -61,7 +61,7 @@ class ImapConnection implements ConnectionInterface
     /**
      * The result instance.
      */
-    protected ?Result $result = null;
+    protected ?ImapCommandResult $result = null;
 
     /**
      * The current IDLE session open on the connection.
@@ -319,7 +319,7 @@ class ImapConnection implements ConnectionInterface
 
         $this->assertLoginEnabled();
 
-        $response = $this->execute('LOGIN', CommandArgument::literal([$user, $password]));
+        $response = $this->execute('LOGIN', CommandArgumentFormatter::literal([$user, $password]));
 
         $this->capabilities = Capabilities::fromResponse($response);
 
@@ -368,7 +368,7 @@ class ImapConnection implements ConnectionInterface
             throw new LogicException("$mechanism authentication requires a TLS connection.");
         }
 
-        $tokens = [CommandArgument::mechanism($mechanism)];
+        $tokens = [CommandArgumentFormatter::mechanism($mechanism)];
 
         if ($initial !== null) {
             $tokens[] = $initial === '' ? '=' : base64_encode($initial);
@@ -421,7 +421,7 @@ class ImapConnection implements ConnectionInterface
 
         $this->assertConnected();
 
-        if ($this->stream->setSocketSetCrypto(true, STREAM_CRYPTO_METHOD_TLS_CLIENT) !== true) {
+        if ($this->stream->setCrypto(true, STREAM_CRYPTO_METHOD_TLS_CLIENT) !== true) {
             $this->disconnect();
 
             throw new ImapConnectionFailedException('Unable to establish TLS encryption.');
@@ -439,7 +439,7 @@ class ImapConnection implements ConnectionInterface
             throw new InvalidArgumentException('At least one capability is required.');
         }
 
-        $this->execute('ENABLE', CommandArgument::atoms($capabilities));
+        $this->execute('ENABLE', CommandArgumentFormatter::atoms($capabilities));
 
         return $this->result->responses()->untagged(ImapResponseType::Enabled);
     }
@@ -465,10 +465,10 @@ class ImapConnection implements ConnectionInterface
      */
     protected function examineOrSelect(string $command = 'EXAMINE', string $folder = 'INBOX', array $options = []): SelectionResult
     {
-        $tokens = [CommandArgument::literal($folder)];
+        $tokens = [CommandArgumentFormatter::literal($folder)];
 
         if ($options) {
-            $tokens[] = CommandArgument::list(array_map(
+            $tokens[] = CommandArgumentFormatter::list(array_map(
                 fn (OptionInterface $option) => $option->toImap(),
                 $options,
             ));
@@ -513,8 +513,8 @@ class ImapConnection implements ConnectionInterface
         }
 
         $this->execute('STATUS', [
-            CommandArgument::literal($folder),
-            CommandArgument::list(CommandArgument::atoms($items)),
+            CommandArgumentFormatter::literal($folder),
+            CommandArgumentFormatter::list(CommandArgumentFormatter::atoms($items)),
         ]);
 
         return $this->result->responses()->untagged(ImapResponseType::Status)->firstOrFail();
@@ -525,7 +525,7 @@ class ImapConnection implements ConnectionInterface
      */
     public function create(string $folder): ResponseCollection
     {
-        $this->execute('CREATE', [CommandArgument::literal($folder)]);
+        $this->execute('CREATE', [CommandArgumentFormatter::literal($folder)]);
 
         return $this->result->responses()->untagged(ImapResponseType::List);
     }
@@ -535,7 +535,7 @@ class ImapConnection implements ConnectionInterface
      */
     public function delete(string $folder): TaggedResponse
     {
-        return $this->execute('DELETE', [CommandArgument::literal($folder)]);
+        return $this->execute('DELETE', [CommandArgumentFormatter::literal($folder)]);
     }
 
     /**
@@ -543,7 +543,7 @@ class ImapConnection implements ConnectionInterface
      */
     public function rename(string $oldPath, string $newPath): TaggedResponse
     {
-        return $this->execute('RENAME', CommandArgument::literal([$oldPath, $newPath]));
+        return $this->execute('RENAME', CommandArgumentFormatter::literal([$oldPath, $newPath]));
     }
 
     /**
@@ -551,7 +551,7 @@ class ImapConnection implements ConnectionInterface
      */
     public function subscribe(string $folder): TaggedResponse
     {
-        return $this->execute('SUBSCRIBE', [CommandArgument::literal($folder)]);
+        return $this->execute('SUBSCRIBE', [CommandArgumentFormatter::literal($folder)]);
     }
 
     /**
@@ -559,7 +559,7 @@ class ImapConnection implements ConnectionInterface
      */
     public function unsubscribe(string $folder): TaggedResponse
     {
-        return $this->execute('UNSUBSCRIBE', [CommandArgument::literal($folder)]);
+        return $this->execute('UNSUBSCRIBE', [CommandArgumentFormatter::literal($folder)]);
     }
 
     /**
@@ -567,7 +567,7 @@ class ImapConnection implements ConnectionInterface
      */
     public function getQuota(string $root): UntaggedResponse
     {
-        $this->execute('GETQUOTA', [CommandArgument::literal($root)]);
+        $this->execute('GETQUOTA', [CommandArgumentFormatter::literal($root)]);
 
         return $this->result->responses()->untagged(ImapResponseType::Quota)->firstOrFail();
     }
@@ -577,7 +577,7 @@ class ImapConnection implements ConnectionInterface
      */
     public function getQuotaRoot(string $mailbox): ResponseCollection
     {
-        $this->execute('GETQUOTAROOT', [CommandArgument::literal($mailbox)]);
+        $this->execute('GETQUOTAROOT', [CommandArgumentFormatter::literal($mailbox)]);
 
         return $this->result->responses()->untagged(ImapResponseType::QuotaRoot, ImapResponseType::Quota);
     }
@@ -591,15 +591,15 @@ class ImapConnection implements ConnectionInterface
             throw new InvalidArgumentException('At least one mailbox pattern is required.');
         }
 
-        $tokens = $selection ? [CommandArgument::list(CommandArgument::atoms($selection))] : [];
+        $tokens = $selection ? [CommandArgumentFormatter::list(CommandArgumentFormatter::atoms($selection))] : [];
 
-        $tokens[] = CommandArgument::literal($reference);
+        $tokens[] = CommandArgumentFormatter::literal($reference);
 
-        array_push($tokens, ...(is_array($pattern) ? CommandArgument::literalList($pattern) : [CommandArgument::literal($pattern)]));
+        array_push($tokens, ...(is_array($pattern) ? CommandArgumentFormatter::literalList($pattern) : [CommandArgumentFormatter::literal($pattern)]));
 
         if ($return) {
             $tokens[] = 'RETURN';
-            $tokens[] = CommandArgument::list(CommandArgument::atoms($return));
+            $tokens[] = CommandArgumentFormatter::list(CommandArgumentFormatter::atoms($return));
         }
 
         $this->execute('LIST', $tokens);
@@ -612,7 +612,7 @@ class ImapConnection implements ConnectionInterface
      */
     public function lsub(string $reference = '', string $pattern = '*'): ResponseCollection
     {
-        $this->execute('LSUB', CommandArgument::literal([$reference, $pattern]));
+        $this->execute('LSUB', CommandArgumentFormatter::literal([$reference, $pattern]));
 
         return $this->result->responses()->untagged(ImapResponseType::Lsub);
     }
@@ -634,14 +634,14 @@ class ImapConnection implements ConnectionInterface
     {
         $tokens = [];
 
-        $tokens[] = CommandArgument::literal($folder);
+        $tokens[] = CommandArgumentFormatter::literal($folder);
 
         if ($flags) {
-            $tokens[] = CommandArgument::list(array_map([CommandArgument::class, 'flag'], $flags));
+            $tokens[] = CommandArgumentFormatter::list(array_map([CommandArgumentFormatter::class, 'flag'], $flags));
         }
 
         if ($date) {
-            $tokens[] = CommandArgument::literal($date->format('d-M-Y H:i:s O'));
+            $tokens[] = CommandArgumentFormatter::literal($date->format('d-M-Y H:i:s O'));
         }
 
         $tokens[] = ['{'.strlen($message).'}', $message];
@@ -672,7 +672,7 @@ class ImapConnection implements ConnectionInterface
     {
         $response = $this->execute($identifier->command($command), [
             SequenceSet::format($set),
-            CommandArgument::literal($folder),
+            CommandArgumentFormatter::literal($folder),
         ]);
 
         return new TransferResult($response, $this->result->responses());
@@ -690,14 +690,14 @@ class ImapConnection implements ConnectionInterface
         $tokens = [SequenceSet::format($set)];
 
         if ($modifiers) {
-            $tokens[] = CommandArgument::list(array_map(
+            $tokens[] = CommandArgumentFormatter::list(array_map(
                 fn (StoreModifierInterface $modifier) => $modifier->toImap(),
                 $modifiers,
             ));
         }
 
         $tokens[] = $mode.'FLAGS'.($silent ? '.SILENT' : '');
-        $tokens[] = CommandArgument::list(array_map([CommandArgument::class, 'flag'], (array) $flags));
+        $tokens[] = CommandArgumentFormatter::list(array_map([CommandArgumentFormatter::class, 'flag'], (array) $flags));
 
         $command = $this->send($identifier->command('STORE'), $tokens);
 
@@ -729,12 +729,12 @@ class ImapConnection implements ConnectionInterface
 
         if ($return) {
             $tokens[] = 'RETURN';
-            $tokens[] = CommandArgument::list(array_map([CommandArgument::class, 'atom'], $return));
+            $tokens[] = CommandArgumentFormatter::list(array_map([CommandArgumentFormatter::class, 'atom'], $return));
         }
 
         if ($charset !== null) {
             $tokens[] = 'CHARSET';
-            $tokens[] = CommandArgument::charset($charset);
+            $tokens[] = CommandArgumentFormatter::charset($charset);
         }
 
         $response = $this->execute($identifier->command('SEARCH'), [...$tokens, ...$criteria]);
@@ -753,7 +753,7 @@ class ImapConnection implements ConnectionInterface
 
         $this->execute($identifier->command('SORT'), [
             "({$sort->toImap()})",
-            CommandArgument::charset($charset),
+            CommandArgumentFormatter::charset($charset),
             ...$criteria,
         ]);
 
@@ -846,7 +846,7 @@ class ImapConnection implements ConnectionInterface
             $values[] = $value;
         }
 
-        $this->execute('ID', $parameters === null ? ['NIL'] : CommandArgument::literalList($values));
+        $this->execute('ID', $parameters === null ? ['NIL'] : CommandArgumentFormatter::literalList($values));
 
         return $this->result->responses()->untagged(ImapResponseType::Id)->firstOrFail();
     }
@@ -917,7 +917,7 @@ class ImapConnection implements ConnectionInterface
             $command = $command->redacted();
         }
 
-        $this->setResult(new Result($command));
+        $this->setResult(new ImapCommandResult($command));
 
         try {
             foreach ($lines as $line) {
@@ -999,11 +999,11 @@ class ImapConnection implements ConnectionInterface
 
         $tokens = [
             SequenceSet::format($set),
-            CommandArgument::list($items),
+            CommandArgumentFormatter::list($items),
         ];
 
         if ($modifiers) {
-            $tokens[] = CommandArgument::list(array_map(
+            $tokens[] = CommandArgumentFormatter::list(array_map(
                 fn (FetchModifierInterface $modifier) => $modifier->toImap($identifier),
                 $modifiers,
             ));
@@ -1048,7 +1048,7 @@ class ImapConnection implements ConnectionInterface
     /**
      * Set the current result instance.
      */
-    protected function setResult(Result $result): void
+    protected function setResult(ImapCommandResult $result): void
     {
         $this->result = $result;
     }

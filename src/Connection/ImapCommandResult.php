@@ -6,7 +6,7 @@ use DirectoryTree\Imap\Collections\ResponseCollection;
 use DirectoryTree\Imap\Connection\Responses\Response;
 use DirectoryTree\Imap\Connection\Responses\TaggedResponse;
 
-class Result
+class ImapCommandResult
 {
     /**
      * @var list<Response>

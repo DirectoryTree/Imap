@@ -1,6 +1,6 @@
 <?php
 
-use DirectoryTree\Imap\Connection\CommandArgument;
+use DirectoryTree\Imap\Connection\CommandArgumentFormatter;
 use DirectoryTree\Imap\Connection\ImapConnection;
 use DirectoryTree\Imap\Connection\Responses\TaggedResponse;
 use DirectoryTree\Imap\Connection\Streams\FakeStream;
@@ -10,8 +10,8 @@ use DirectoryTree\Imap\Exceptions\ImapCommandException;
 use DirectoryTree\Imap\Exceptions\ImapConnectionClosedException;
 use DirectoryTree\Imap\Exceptions\ImapResponseException;
 use DirectoryTree\Imap\ImapSort;
+use DirectoryTree\Imap\ImapSortCriterion;
 use DirectoryTree\Imap\SearchResult;
-use DirectoryTree\Imap\SortCriterion;
 use DirectoryTree\Imap\Store\ModifierInterface;
 use DirectoryTree\Imap\Store\UnchangedSince;
 use DirectoryTree\Imap\StoreResult;
@@ -247,7 +247,7 @@ test('search sends return options before the charset and preserves literal crite
     $connection->connect('localhost');
 
     $result = $connection->search(
-        ['SUBJECT', CommandArgument::literal('café')],
+        ['SUBJECT', CommandArgumentFormatter::literal('café')],
         'UTF-8',
         ImapIdentifier::MessageNumber,
         ['SAVE', 'MIN', 'MAX', 'COUNT', 'ALL'],
@@ -351,7 +351,7 @@ test('sort supports both identifier types', function (ImapIdentifier $identifier
 
     $connection = new ImapConnection($stream);
     $connection->connect('imap.example.com');
-    $sort = new ImapSort(new SortCriterion(ImapSortKey::Arrival));
+    $sort = new ImapSort(new ImapSortCriterion(ImapSortKey::Arrival));
 
     $result = $connection->sort($sort, ['ALL'], identifier: $identifier);
 
@@ -375,7 +375,7 @@ test('search results keep the modification sequence separate from identifiers', 
 
     $result = $command === 'SEARCH'
         ? $connection->search(['MODSEQ 1234'])
-        : $connection->sort(new ImapSort(new SortCriterion(ImapSortKey::Date)), ['MODSEQ 1234']);
+        : $connection->sort(new ImapSort(new ImapSortCriterion(ImapSortKey::Date)), ['MODSEQ 1234']);
 
     expect($result->identifiers()->all())->toBe([42, 7])
         ->and((string) $result->response())->toBe("* $command 42 7 (MODSEQ 1236)")
