@@ -90,7 +90,7 @@ test('id frames literals at either end of a list without counting its parenthese
 test('append always sends an exact message literal', function (string $message) {
     $stream = new FakeStream;
     $stream->feed([
-        '* OK Ready',
+        '* PREAUTH Ready',
         '+ Ready for message',
         'TAG1 OK APPEND completed',
     ]);
@@ -105,7 +105,7 @@ test('append always sends an exact message literal', function (string $message) 
 
 test('append rejects NUL in ordinary message literals before writing', function () {
     $stream = new FakeStream;
-    $stream->feed('* OK Ready');
+    $stream->feed('* PREAUTH Ready');
 
     $connection = new ImapConnection($stream);
     $connection->connect('imap.example.com');
@@ -132,17 +132,19 @@ test('append rejects injected flags before writing', function () {
 test('fetch expands macros into valid data item lists', function (array|string $request, string $items, string $extra) {
     $stream = new FakeStream;
     $stream->feed([
-        '* OK Ready',
+        '* PREAUTH Ready',
+        'TAG1 OK SELECT completed',
         '* 1 FETCH (FLAGS () INTERNALDATE "02-Sep-2026 10:00:00 +0000" RFC822.SIZE 20'.$extra.')',
         '* 2 FETCH (FLAGS (\\Seen))',
-        'TAG1 OK FETCH completed',
+        'TAG2 OK FETCH completed',
     ]);
 
     $connection = new ImapConnection($stream);
     $connection->connect('imap.example.com');
+    $connection->select('INBOX');
     $result = $connection->fetch('1:*', $request, identifier: ImapIdentifier::MessageNumber);
 
-    $stream->assertWritten("TAG1 FETCH 1:* ($items)");
+    $stream->assertWritten("TAG2 FETCH 1:* ($items)");
     expect($result->messages())->toHaveCount(1);
     expect($result->messages()[0]->size())->toBe(20);
 })->with([
@@ -155,18 +157,20 @@ test('fetch expands macros into valid data item lists', function (array|string $
 test('sequence fetch accepts both request and response keys for peek and partial requests', function (string $request, string $attribute) {
     $stream = new FakeStream;
     $stream->feed([
-        '* OK Ready',
+        '* PREAUTH Ready',
+        'TAG1 OK SELECT completed',
         '* 1 FETCH ('.$attribute.' {5}',
         'hello)',
         '* 2 FETCH (FLAGS (\\Seen))',
-        'TAG1 OK FETCH completed',
+        'TAG2 OK FETCH completed',
     ]);
 
     $connection = new ImapConnection($stream);
     $connection->connect('imap.example.com');
+    $connection->select('INBOX');
     $result = $connection->fetch(1, $request, identifier: ImapIdentifier::MessageNumber);
 
-    $stream->assertWritten("TAG1 FETCH 1 ($request)");
+    $stream->assertWritten("TAG2 FETCH 1 ($request)");
 
     $messages = $result->messages();
     expect($messages)->toHaveCount(1);
@@ -189,15 +193,17 @@ test('sequence fetch accepts both request and response keys for peek and partial
 test('message operations accept raw sequence sets', function (string $method, array $arguments, string $command) {
     $stream = new FakeStream;
     $stream->feed([
-        '* OK Ready',
-        'TAG1 OK Completed',
+        '* PREAUTH Ready',
+        'TAG1 OK SELECT completed',
+        'TAG2 OK Completed',
     ]);
 
     $connection = new ImapConnection($stream);
     $connection->connect('imap.example.com');
+    $connection->select('INBOX');
     $connection->{$method}('1:3,7:*', ...$arguments);
 
-    $stream->assertWritten("TAG1 $command");
+    $stream->assertWritten("TAG2 $command");
 })->with([
     ['fetch', ['FLAGS'], 'UID FETCH 1:3,7:* (FLAGS)'],
     ['store', ['\\Seen'], 'UID STORE 1:3,7:* +FLAGS.SILENT (\\Seen)'],
@@ -272,7 +278,7 @@ test('quick resync rejects invalid sequence match data before selecting', functi
 test('quick resync accepts sequence match data without known uids', function () {
     $stream = new FakeStream;
     $stream->feed([
-        '* OK Ready',
+        '* PREAUTH Ready',
         'TAG1 OK SELECT completed',
     ]);
 
@@ -286,16 +292,18 @@ test('quick resync accepts sequence match data without known uids', function () 
 test('search accepts an explicit charset separately from criteria', function (ImapIdentifier $identifier, string $command) {
     $stream = new FakeStream;
     $stream->feed([
-        '* OK Ready',
+        '* PREAUTH Ready',
+        'TAG1 OK SELECT completed',
         '* SEARCH 7',
-        'TAG1 OK SEARCH completed',
+        'TAG2 OK SEARCH completed',
     ]);
 
     $connection = new ImapConnection($stream);
     $connection->connect('imap.example.com');
+    $connection->select('INBOX');
     $connection->search(['SUBJECT', '"été"'], 'UTF-8', $identifier);
 
-    $stream->assertWritten('TAG1 '.$command.' CHARSET UTF-8 SUBJECT "été"');
+    $stream->assertWritten('TAG2 '.$command.' CHARSET UTF-8 SUBJECT "été"');
 })->with([
     [ImapIdentifier::Uid, 'UID SEARCH'],
     [ImapIdentifier::MessageNumber, 'SEARCH'],
@@ -317,16 +325,18 @@ test('search rejects control characters in the charset before writing', function
 test('sort accepts an explicit charset separately from criteria', function (ImapIdentifier $identifier, string $command) {
     $stream = new FakeStream;
     $stream->feed([
-        '* OK Ready',
+        '* PREAUTH Ready',
+        'TAG1 OK SELECT completed',
         '* SORT 7',
-        'TAG1 OK SORT completed',
+        'TAG2 OK SORT completed',
     ]);
 
     $connection = new ImapConnection($stream);
     $connection->connect('imap.example.com');
+    $connection->select('INBOX');
     $connection->sort(new ImapSort(new ImapSortCriterion(ImapSortKey::Arrival)), ['ALL'], 'US-ASCII', $identifier);
 
-    $stream->assertWritten('TAG1 '.$command.' (ARRIVAL) US-ASCII ALL');
+    $stream->assertWritten('TAG2 '.$command.' (ARRIVAL) US-ASCII ALL');
 })->with([
     [ImapIdentifier::Uid, 'UID SORT'],
     [ImapIdentifier::MessageNumber, 'SORT'],
@@ -335,29 +345,31 @@ test('sort accepts an explicit charset separately from criteria', function (Imap
 test('sort quotes charsets that are not atoms and rejects control characters', function () {
     $stream = new FakeStream;
     $stream->feed([
-        '* OK Ready',
+        '* PREAUTH Ready',
+        'TAG1 OK SELECT completed',
         '* SORT 7',
-        'TAG1 OK SORT completed',
+        'TAG2 OK SORT completed',
     ]);
 
     $connection = new ImapConnection($stream);
     $connection->connect('imap.example.com');
+    $connection->select('INBOX');
     $sort = new ImapSort(new ImapSortCriterion(ImapSortKey::Arrival));
 
     $connection->sort($sort, ['ALL'], 'UTF 8');
 
-    $stream->assertWritten('TAG1 UID SORT (ARRIVAL) "UTF 8" ALL');
+    $stream->assertWritten('TAG2 UID SORT (ARRIVAL) "UTF 8" ALL');
 
     expect(fn () => $connection->sort($sort, ['ALL'], "UTF-8\r\nTAG2 LOGOUT"))
         ->toThrow(InvalidArgumentException::class);
 
-    $stream->assertNotWritten('TAG2 UID SORT');
+    $stream->assertNotWritten('TAG3 UID SORT');
 });
 
 test('list supports selection options multiple patterns and status return data', function () {
     $stream = new FakeStream;
     $stream->feed([
-        '* OK Ready',
+        '* PREAUTH Ready',
         '* LIST (\\Subscribed) "/" "INBOX"',
         '* STATUS "INBOX" (MESSAGES 5 UNSEEN 2)',
         'TAG1 OK LIST completed',
@@ -396,7 +408,7 @@ test('list rejects injected selection and return options before writing', functi
 test('status accepts explicitly requested items including rev1 recent', function () {
     $stream = new FakeStream;
     $stream->feed([
-        '* OK Ready',
+        '* PREAUTH Ready',
         '* STATUS "INBOX" (RECENT 2)',
         'TAG1 OK STATUS completed',
     ]);
@@ -524,7 +536,7 @@ test('store rejects invalid modes and flags before writing', function (?string $
 test('quick resync includes paired sequence matches', function (array|int|string $knownUids, string $expected) {
     $stream = new FakeStream;
     $stream->feed([
-        '* OK Ready',
+        '* PREAUTH Ready',
         'TAG1 OK SELECT completed',
     ]);
 
@@ -541,16 +553,18 @@ test('quick resync includes paired sequence matches', function (array|int|string
 test('uid fetch requires both uid and requested attributes while preserving raw updates', function (string $request, string $attribute) {
     $stream = new FakeStream;
     $stream->feed([
-        '* OK Ready',
+        '* PREAUTH Ready',
+        'TAG1 OK SELECT completed',
         '* 1 FETCH (UID 7 MODSEQ (43))',
         '* 1 FETCH (UID 7 FLAGS (\\Seen) MODSEQ (44))',
         '* 1 FETCH ('.$attribute.' "missing uid")',
         '* 1 FETCH (UID 7 '.$attribute.' "content" MODSEQ (45))',
-        'TAG1 OK FETCH completed',
+        'TAG2 OK FETCH completed',
     ]);
 
     $connection = new ImapConnection($stream);
     $connection->connect('imap.example.com');
+    $connection->select('INBOX');
     $result = $connection->fetch(7, $request);
 
     expect($result->messages())->toHaveCount(1);

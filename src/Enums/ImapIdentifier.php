@@ -10,8 +10,8 @@ enum ImapIdentifier
     /**
      * Get the command name for this identifier type.
      */
-    public function command(string $name): string
+    public function command(ImapCommandName $name): ImapCommandName
     {
-        return $this === self::Uid ? "UID $name" : $name;
+        return $this === self::Uid ? ImapCommandName::from('UID '.$name->value) : $name;
     }
 }

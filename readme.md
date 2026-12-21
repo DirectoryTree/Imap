@@ -66,6 +66,20 @@ tells the server to leave the message's read status unchanged.
 
 For fluent queries, MIME parsing and attachment handling, see [ImapEngine](https://imapengine.com).
 
+## Session state
+
+The connection throws a `LogicException` before sending a command that the current
+session doesn't allow. An `OK` greeting requires authentication before you can open
+a mailbox. A `PREAUTH` greeting means you're already authenticated.
+
+Call `enable()` after authentication and before your first `select()` or `examine()`.
+Once you've attempted to open a mailbox, you can't enable more extensions until
+you reconnect.
+
+Commands such as `search()` and `fetch()` require an open mailbox. If you try to
+switch mailboxes and the server rejects the selection, the previous mailbox is
+also closed. Select or examine a mailbox again before issuing message commands.
+
 ## Server capabilities
 
 Use `capabilities()` to get a read-only snapshot of the current connection.
@@ -100,10 +114,12 @@ an IMAP4rev2-only session uses UTF-8 even when `isEnabled('UTF8=ACCEPT')` is fal
 The connection remembers the capabilities in the server greeting and discards them after
 `STARTTLS`. When `login()` or `authenticate()` succeeds, the connection replaces the list
 with the one in the server's `[CAPABILITY ...]` response code. If the server omits the
-list, the next call to `capabilities()` requests it.
+list, the next call to `capabilities()` outside a response listener requests it.
 
-The connection picks up unsolicited `CAPABILITY` responses and `[CAPABILITY ...]` codes
-on untagged `OK` and `PREAUTH` replies before notifying listeners.
+Listeners see the updated list when they receive a successful authentication reply
+with a `[CAPABILITY ...]` code. The connection also applies unsolicited `CAPABILITY`
+responses and `[CAPABILITY ...]` codes on untagged `OK` and `PREAUTH` replies before
+notifying listeners.
 
 Call `capability()` to force a refresh and get the last raw `CAPABILITY` response.
 The connection uses the latest list once the command succeeds and preserves enabled
@@ -161,10 +177,16 @@ by name with `$response->code()?->is('X-INFO')`. Names are case-insensitive.
 [IMAP4rev2](https://www.rfc-editor.org/rfc/rfc9051.html#section-7.1) recommends ignoring alerts
 received over an unencrypted connection. If you display them, clearly mark them as potentially suspicious.
 
-Listeners run in registration order while the connection reads a reply. They can read cached
-capabilities. Sending a command on the same connection, including a capability refresh, throws
-a `LogicException`. If an exception escapes a listener, the connection closes and the exception
-propagates to the caller. The destructor suppresses listener errors during automatic logout.
+Listeners run in registration order while the connection reads a reply. Inside a listener,
+`capabilities()` returns the current snapshot without sending a command. Use `isKnown()` to
+check whether the server's advertised list is available.
+
+Calling `connect()` or sending a command on the same connection from a listener throws a
+`LogicException`. This includes an explicit `capability()` refresh. To reconnect, wait until
+the current operation returns.
+
+If an exception escapes a listener, the connection closes and the exception propagates to
+the caller. The destructor suppresses listener errors during automatic logout.
 
 ### Mailbox updates
 
@@ -247,6 +269,95 @@ The connection now handles `send()`, `write()` and `read()` internally.
 If you configure a custom stream, keep a reference to the stream you pass to `ImapConnection`.
 In tests, `ImapConnection::fake()` still exposes `stream()` for queuing responses and checking
 what was written.
+
+### Commands
+
+An `ImapCommand` contains a built-in command name and its arguments. The connection
+assigns a new tag each time it sends the command. To compile a command yourself,
+wrap it in a `TaggedCommand`.
+
+```php
+use DirectoryTree\Imap\Connection\ImapCommand;
+use DirectoryTree\Imap\Connection\TaggedCommand;
+use DirectoryTree\Imap\Enums\ImapCommandName;
+
+$command = new ImapCommand(ImapCommandName::UidFetch, ['1:*', '(FLAGS)']);
+$tagged = new TaggedCommand('A001', $command);
+
+echo $command->name(), PHP_EOL; // UID FETCH
+echo $tagged; // A001 UID FETCH 1:* (FLAGS)
+```
+
+The protected `execute()` method returns an `ImapCommandResult`. Use `response()`
+for the matching tagged completion and `responses()` for all replies in order.
+
+`ImapCommandException::command()` and `ImapCommandResult::command()` return the
+`TaggedCommand`. The connection redacts sensitive arguments before storing it.
+Use `name()` for the command string and `type()` for the corresponding
+`ImapCommandName` case, or `null` for a custom command.
+
+`ImapIdentifier::command()` accepts and returns an `ImapCommandName`.
+To check a pending command by name, use `$result->isPending(ImapCommandName::Enable)`.
+
+### Custom commands
+
+If your server supports a command the library doesn't implement, pass a
+`CommandInterface` instance to `custom()`. For example,
+[GETACL](https://www.rfc-editor.org/rfc/rfc4314.html#section-3.3) returns a
+mailbox's access control list in an untagged `ACL` response.
+
+```php
+$connection->capabilities()->require('ACL');
+
+$responses = $connection->custom(new GetAcl('INBOX'));
+$acl = $responses->untagged('ACL')->firstOrFail();
+```
+
+`custom()` returns a `ResponseCollection` with all replies in order, including
+the matching tagged response. It throws an `ImapCommandException` if the
+server rejects the command.
+
+The command supplies its name, formatted arguments, allowed session states
+and whether its arguments should be redacted.
+
+```php
+use DirectoryTree\Imap\Connection\CommandArgumentFormatter;
+use DirectoryTree\Imap\Connection\CommandInterface;
+use DirectoryTree\Imap\Enums\ImapSessionState;
+
+class GetAcl implements CommandInterface
+{
+    public function __construct(protected string $mailbox) {}
+
+    public function name(): string
+    {
+        return 'GETACL';
+    }
+
+    public function tokens(): array
+    {
+        return [CommandArgumentFormatter::literal($this->mailbox)];
+    }
+
+    public function isAllowedIn(ImapSessionState $state): bool
+    {
+        return $state !== ImapSessionState::NotAuthenticated;
+    }
+
+    public function isSensitive(): bool
+    {
+        return false;
+    }
+}
+```
+
+Use a single IMAP atom for the name. Built-in commands and the `UID` prefix are
+reserved. `custom()` also rejects [`UNAUTHENTICATE`](https://datatracker.ietf.org/doc/html/rfc8437#section-3)
+because it resets the session's authentication state and enabled extensions.
+
+The connection supplies the tag and line endings. It handles continuations for
+literals only. Return `true` from `isSensitive()` to redact arguments in logs,
+command results and exceptions.
 
 ### Capabilities
 

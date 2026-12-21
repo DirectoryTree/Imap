@@ -3,6 +3,7 @@
 namespace DirectoryTree\Imap\Connection;
 
 use InvalidArgumentException;
+use SensitiveParameter;
 use Stringable;
 
 readonly class ImapCommandPart implements Stringable
@@ -15,7 +16,7 @@ readonly class ImapCommandPart implements Stringable
     /**
      * Create a command part after checking the value for control characters.
      */
-    public function __construct(string|int $value)
+    public function __construct(#[SensitiveParameter] string|int $value)
     {
         $value = (string) $value;
 

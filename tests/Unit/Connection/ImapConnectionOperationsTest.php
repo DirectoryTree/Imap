@@ -19,16 +19,18 @@ use DirectoryTree\Imap\StoreResult;
 test('store supports adding removing and replacing flags', function (?string $mode, bool $silent, string $item) {
     $stream = new FakeStream;
     $stream->feed([
-        '* OK Welcome to IMAP',
-        'TAG1 OK STORE completed',
+        '* PREAUTH Welcome to IMAP',
+        'TAG1 OK SELECT completed',
+        'TAG2 OK STORE completed',
     ]);
 
     $connection = new ImapConnection($stream);
     $connection->connect('imap.example.com');
+    $connection->select('INBOX');
 
     $result = $connection->store([1, 2, 4], '\\Seen', mode: $mode, silent: $silent);
 
-    $stream->assertWritten("TAG1 UID STORE 1:2,4 $item (\\Seen)");
+    $stream->assertWritten("TAG2 UID STORE 1:2,4 $item (\\Seen)");
     expect($result)->toBeInstanceOf(StoreResult::class);
     expect($result->response()->successful())->toBeTrue();
 })->with([
@@ -43,17 +45,19 @@ test('store supports adding removing and replacing flags', function (?string $mo
 test('non silent store retains fetched messages and raw responses', function () {
     $stream = new FakeStream;
     $stream->feed([
-        '* OK Welcome to IMAP',
+        '* PREAUTH Welcome to IMAP',
+        'TAG1 OK SELECT completed',
         '* 1 FETCH (UID 7 FLAGS (\\Seen))',
-        'TAG1 OK STORE completed',
+        'TAG2 OK STORE completed',
     ]);
 
     $connection = new ImapConnection($stream);
     $connection->connect('imap.example.com');
+    $connection->select('INBOX');
 
     $result = $connection->store(7, '\\Seen', silent: false);
 
-    $stream->assertWritten('TAG1 UID STORE 7 +FLAGS (\\Seen)');
+    $stream->assertWritten('TAG2 UID STORE 7 +FLAGS (\\Seen)');
     expect($result->messages())->toHaveCount(1);
     expect($result->messages()[0]->uid())->toBe(7);
     expect($result->messages()[0]->flags())->toBe(['\\Seen']);
@@ -64,30 +68,34 @@ test('non silent store retains fetched messages and raw responses', function () 
 test('silent store retains returned modification sequences', function () {
     $stream = new FakeStream;
     $stream->feed([
-        '* OK Welcome to IMAP',
+        '* PREAUTH Welcome to IMAP',
+        'TAG1 OK SELECT completed',
         '* 1 FETCH (UID 7 MODSEQ (44))',
-        'TAG1 OK STORE completed',
+        'TAG2 OK STORE completed',
     ]);
 
     $connection = new ImapConnection($stream);
     $connection->connect('imap.example.com');
+    $connection->select('INBOX');
 
     $result = $connection->store(7, '\\Seen');
 
-    $stream->assertWritten('TAG1 UID STORE 7 +FLAGS.SILENT (\\Seen)');
+    $stream->assertWritten('TAG2 UID STORE 7 +FLAGS.SILENT (\\Seen)');
     expect($result->messages()[0]->modSequence())->toBe(44);
 });
 
 test('conditional store returns conflicting message numbers', function (string $status) {
     $stream = new FakeStream;
     $stream->feed([
-        '* OK Welcome to IMAP',
+        '* PREAUTH Welcome to IMAP',
+        'TAG1 OK SELECT completed',
         '* 1 FETCH (FLAGS (\\Seen) MODSEQ (44))',
-        "TAG1 $status [MODIFIED 2:3] Conditional STORE completed",
+        "TAG2 $status [MODIFIED 2:3] Conditional STORE completed",
     ]);
 
     $connection = new ImapConnection($stream);
     $connection->connect('imap.example.com');
+    $connection->select('INBOX');
 
     $result = $connection->store(
         '1:3', '\\Seen', mode: null, silent: false,
@@ -95,7 +103,7 @@ test('conditional store returns conflicting message numbers', function (string $
         modifiers: new UnchangedSince(43),
     );
 
-    $stream->assertWritten('TAG1 STORE 1:3 (UNCHANGEDSINCE 43) FLAGS (\\Seen)');
+    $stream->assertWritten('TAG2 STORE 1:3 (UNCHANGEDSINCE 43) FLAGS (\\Seen)');
     expect($result->modified()->all())->toBe([2, 3]);
     expect($result->messages()[0]->flags())->toBe(['\\Seen']);
     expect($result->messages()[0]->modSequence())->toBe(44);
@@ -104,18 +112,20 @@ test('conditional store returns conflicting message numbers', function (string $
 
 test('the command after a conditional store conflict still requires an OK response', function () {
     $connection = ImapConnection::fake([
-        '* OK Ready',
-        'tag1 BAD Unrelated command',
-        'TAG1 NO [MODIFIED 7] Message changed',
-        'TAG2 NO Permission denied',
+        '* PREAUTH Ready',
+        'TAG1 OK SELECT completed',
+        'tag2 BAD Unrelated command',
+        'TAG2 NO [MODIFIED 7] Message changed',
+        'TAG3 NO Permission denied',
     ]);
     $connection->connect('localhost');
+    $connection->select('INBOX');
 
     $result = $connection->store(7, '\\Seen', modifiers: new UnchangedSince(43));
 
     expect($result->modified()->all())->toBe([7]);
     expect(fn (): TaggedResponse => $connection->noop())
-        ->toThrow(ImapCommandException::class, 'TAG2 NO Permission denied');
+        ->toThrow(ImapCommandException::class, 'TAG3 NO Permission denied');
 
     $connection->disconnect();
 });
@@ -123,32 +133,36 @@ test('the command after a conditional store conflict still requires an OK respon
 test('store rejects failures that are not conditional conflicts', function (string $response) {
     $stream = new FakeStream;
     $stream->feed([
-        '* OK Welcome to IMAP',
+        '* PREAUTH Welcome to IMAP',
+        'TAG1 OK SELECT completed',
         $response,
     ]);
 
     $connection = new ImapConnection($stream);
     $connection->connect('imap.example.com');
+    $connection->select('INBOX');
 
     expect(fn () => $connection->store(7, '\\Seen'))
         ->toThrow(ImapCommandException::class);
 })->with([
-    'TAG1 NO Permission denied',
-    'TAG1 nO Permission denied',
-    'TAG1 BAD Invalid arguments',
-    'TAG1 BAD [MODIFIED 7] Invalid arguments',
-    'TAG1 bAd [MODIFIED 7] Invalid arguments',
+    'TAG2 NO Permission denied',
+    'TAG2 nO Permission denied',
+    'TAG2 BAD Invalid arguments',
+    'TAG2 BAD [MODIFIED 7] Invalid arguments',
+    'TAG2 bAd [MODIFIED 7] Invalid arguments',
 ]);
 
 test('store combines modifiers in one list and preserves a zero checkpoint', function () {
     $stream = new FakeStream;
     $stream->feed([
-        '* OK Welcome to IMAP',
-        'TAG1 OK [MODIFIED 7] Conditional STORE completed',
+        '* PREAUTH Welcome to IMAP',
+        'TAG1 OK SELECT completed',
+        'TAG2 OK [MODIFIED 7] Conditional STORE completed',
     ]);
 
     $connection = new ImapConnection($stream);
     $connection->connect('imap.example.com');
+    $connection->select('INBOX');
 
     $custom = new class implements ModifierInterface
     {
@@ -160,24 +174,26 @@ test('store combines modifiers in one list and preserves a zero checkpoint', fun
 
     $result = $connection->store(7, '\\Seen', '+', true, ImapIdentifier::Uid, new UnchangedSince(0), $custom);
 
-    $stream->assertWritten('TAG1 UID STORE 7 (UNCHANGEDSINCE 0 X-CUSTOM) +FLAGS.SILENT (\\Seen)');
+    $stream->assertWritten('TAG2 UID STORE 7 (UNCHANGEDSINCE 0 X-CUSTOM) +FLAGS.SILENT (\\Seen)');
     expect($result->modified()->all())->toBe([7]);
 });
 
 test('search supports both identifier types without changing search criteria', function (ImapIdentifier $identifier, string $command) {
     $stream = new FakeStream;
     $stream->feed([
-        '* OK Welcome to IMAP',
+        '* PREAUTH Welcome to IMAP',
+        'TAG1 OK SELECT completed',
         '* SEARCH 2 3',
-        'TAG1 OK SEARCH completed',
+        'TAG2 OK SEARCH completed',
     ]);
 
     $connection = new ImapConnection($stream);
     $connection->connect('imap.example.com');
+    $connection->select('INBOX');
 
     $result = $connection->search(['UID 7:9'], identifier: $identifier);
 
-    $stream->assertWritten("TAG1 $command UID 7:9");
+    $stream->assertWritten("TAG2 $command UID 7:9");
     expect($result)->toBeInstanceOf(SearchResult::class)
         ->and($result->identifiers()->all())->toBe([2, 3])
         ->and((string) $result->response())->toBe('* SEARCH 2 3');
@@ -188,14 +204,16 @@ test('search supports both identifier types without changing search criteria', f
 
 test('search returns the ESEARCH response for its command tag and identifier type', function (ImapIdentifier $identifier, string $expected, array $ids) {
     $connection = ImapConnection::fake([
-        '* OK Welcome',
+        '* PREAUTH Welcome',
+        'TAG1 OK SELECT completed',
         '* ESEARCH UID ALL 99',
-        '* ESEARCH (TAG "tag1") UID ALL 88',
-        '* ESEARCH (TAG "TAG1") ALL 1:3',
-        '* ESEARCH (TAG "TAG1") UID ALL 7:9',
-        'TAG1 OK SEARCH completed',
+        '* ESEARCH (TAG "tag2") UID ALL 88',
+        '* ESEARCH (TAG "TAG2") ALL 1:3',
+        '* ESEARCH (TAG "TAG2") UID ALL 7:9',
+        'TAG2 OK SEARCH completed',
     ]);
     $connection->connect('localhost');
+    $connection->select('INBOX');
 
     $result = $connection->search(['ALL'], identifier: $identifier);
 
@@ -204,47 +222,51 @@ test('search returns the ESEARCH response for its command tag and identifier typ
 
     $connection->disconnect();
 })->with([
-    [ImapIdentifier::Uid, '* ESEARCH (TAG "TAG1") UID ALL 7:9', [7, 8, 9]],
-    [ImapIdentifier::MessageNumber, '* ESEARCH (TAG "TAG1") ALL 1:3', [1, 2, 3]],
+    [ImapIdentifier::Uid, '* ESEARCH (TAG "TAG2") UID ALL 7:9', [7, 8, 9]],
+    [ImapIdentifier::MessageNumber, '* ESEARCH (TAG "TAG2") ALL 1:3', [1, 2, 3]],
 ]);
 
 test('search saves results for a subsequent fetch without receiving identifiers', function () {
     $connection = ImapConnection::fake([
-        '* OK Welcome',
+        '* PREAUTH Welcome',
+        'TAG1 OK SELECT completed',
         '* 5 EXISTS',
-        'TAG1 OK SEARCH completed',
+        'TAG2 OK SEARCH completed',
         '* 2 FETCH (UID 7 FLAGS (\\Seen))',
-        'TAG2 OK FETCH completed',
+        'TAG3 OK FETCH completed',
     ]);
     $connection->connect('localhost');
+    $connection->select('INBOX');
 
     $result = $connection->search(['UNSEEN'], return: ['SAVE']);
 
-    $connection->stream()->assertWritten("TAG1 UID SEARCH RETURN (SAVE) UNSEEN\r\n");
+    $connection->stream()->assertWritten("TAG2 UID SEARCH RETURN (SAVE) UNSEEN\r\n");
     expect($result->response())->toBeNull()
         ->and($result->identifiers()->isEmpty())->toBeTrue()
         ->and($result->count())->toBeNull()
         ->and($result->responses()->toArray())->toBe([
             ['*', '5', 'EXISTS'],
-            ['TAG1', 'OK', 'SEARCH completed'],
+            ['TAG2', 'OK', 'SEARCH completed'],
         ]);
 
     $messages = $connection->fetch('$', 'FLAGS')->messages();
 
-    $connection->stream()->assertWritten("TAG2 UID FETCH $ (FLAGS)\r\n");
+    $connection->stream()->assertWritten("TAG3 UID FETCH $ (FLAGS)\r\n");
     expect($messages->first()->uid())->toBe(7);
 });
 
 test('search sends return options before the charset and preserves literal criteria', function () {
     $connection = ImapConnection::fake([
-        '* OK Welcome',
+        '* PREAUTH Welcome',
+        'TAG1 OK SELECT completed',
         '+ Ready for literal',
         '* SEARCH 99',
-        '* ESEARCH (TAG "TAG1") UID COUNT 10',
-        '* ESEARCH (TAG "TAG1") max 7 X-INFO (MIN 1) count 3 all 3:4,7 min 3',
-        'TAG1 OK SEARCH completed',
+        '* ESEARCH (TAG "TAG2") UID COUNT 10',
+        '* ESEARCH (TAG "TAG2") max 7 X-INFO (MIN 1) count 3 all 3:4,7 min 3',
+        'TAG2 OK SEARCH completed',
     ]);
     $connection->connect('localhost');
+    $connection->select('INBOX');
 
     $result = $connection->search(
         ['SUBJECT', CommandArgumentFormatter::literal('café')],
@@ -253,7 +275,7 @@ test('search sends return options before the charset and preserves literal crite
         ['SAVE', 'MIN', 'MAX', 'COUNT', 'ALL'],
     );
 
-    $connection->stream()->assertWritten("TAG1 SEARCH RETURN (SAVE MIN MAX COUNT ALL) CHARSET UTF-8 SUBJECT {5}\r\n");
+    $connection->stream()->assertWritten("TAG2 SEARCH RETURN (SAVE MIN MAX COUNT ALL) CHARSET UTF-8 SUBJECT {5}\r\n");
     $connection->stream()->assertWritten("café\r\n");
     expect($result->min())->toBe(3)
         ->and($result->max())->toBe(7)
@@ -263,11 +285,13 @@ test('search sends return options before the charset and preserves literal crite
 
 test('search exposes only the values returned by the server', function (string $option, string $items, ?int $min, ?int $max, ?int $count, array $ids) {
     $connection = ImapConnection::fake([
-        '* OK Welcome',
-        '* ESEARCH (TAG "TAG1") UID'.$items,
-        'TAG1 OK SEARCH completed',
+        '* PREAUTH Welcome',
+        'TAG1 OK SELECT completed',
+        '* ESEARCH (TAG "TAG2") UID'.$items,
+        'TAG2 OK SEARCH completed',
     ]);
     $connection->connect('localhost');
+    $connection->select('INBOX');
 
     $result = $connection->search(['UNSEEN'], return: [$option]);
 
@@ -285,12 +309,14 @@ test('search exposes only the values returned by the server', function (string $
 
 test('search requires a matching response unless only saving results', function (array $return) {
     $connection = ImapConnection::fake([
-        '* OK Welcome',
+        '* PREAUTH Welcome',
+        'TAG1 OK SELECT completed',
         '* ESEARCH (TAG "other") UID COUNT 1',
-        '* ESEARCH (TAG "TAG1") COUNT 1',
-        'TAG1 OK SEARCH completed',
+        '* ESEARCH (TAG "TAG2") COUNT 1',
+        'TAG2 OK SEARCH completed',
     ]);
     $connection->connect('localhost');
+    $connection->select('INBOX');
 
     expect(fn () => $connection->search(['ALL'], return: $return))->toThrow(ImapResponseException::class);
 })->with([
@@ -300,19 +326,22 @@ test('search requires a matching response unless only saving results', function 
 ]);
 
 test('search propagates a rejected save', function () {
-    $connection = ImapConnection::fake(['* OK Welcome', 'TAG1 NO [NOTSAVED] Cannot save results']);
+    $connection = ImapConnection::fake(['* PREAUTH Welcome', 'TAG1 OK SELECT completed', 'TAG2 NO [NOTSAVED] Cannot save results']);
     $connection->connect('localhost');
+    $connection->select('INBOX');
 
     expect(fn () => $connection->search(['ALL'], return: ['save']))->toThrow(ImapCommandException::class);
 });
 
 test('extended search reads identifiers only from the top-level ALL item', function (string $reply, array $expected) {
     $connection = ImapConnection::fake([
-        '* OK Welcome',
+        '* PREAUTH Welcome',
+        'TAG1 OK SELECT completed',
         $reply,
-        'TAG1 OK SEARCH completed',
+        'TAG2 OK SEARCH completed',
     ]);
     $connection->connect('localhost');
+    $connection->select('INBOX');
 
     $result = $connection->search(['ALL']);
 
@@ -320,19 +349,21 @@ test('extended search reads identifiers only from the top-level ALL item', funct
 
     $connection->disconnect();
 })->with([
-    'no matches' => ['* ESEARCH (TAG "TAG1") UID', []],
-    'count only' => ['* ESEARCH (TAG "TAG1") UID COUNT 0', []],
-    'mixed case and ranges' => ['* esearch (tag "TAG1") uid count 3 all 12,5:4 max 12', [12, 5, 4]],
-    'nested extension' => ['* ESEARCH (TAG "TAG1") UID X-INFO (ALL 99) ALL 7:8', [7, 8]],
+    'no matches' => ['* ESEARCH (TAG "TAG2") UID', []],
+    'count only' => ['* ESEARCH (TAG "TAG2") UID COUNT 0', []],
+    'mixed case and ranges' => ['* esearch (tag "TAG2") uid count 3 all 12,5:4 max 12', [12, 5, 4]],
+    'nested extension' => ['* ESEARCH (TAG "TAG2") UID X-INFO (ALL 99) ALL 7:8', [7, 8]],
 ]);
 
 test('extended search keeps ranges compact until the identifiers are read', function () {
     $connection = ImapConnection::fake([
-        '* OK Welcome',
-        '* ESEARCH (TAG "TAG1") UID ALL 1:4294967295 MODSEQ 1236',
-        'TAG1 OK SEARCH completed',
+        '* PREAUTH Welcome',
+        'TAG1 OK SELECT completed',
+        '* ESEARCH (TAG "TAG2") UID ALL 1:4294967295 MODSEQ 1236',
+        'TAG2 OK SEARCH completed',
     ]);
     $connection->connect('localhost');
+    $connection->select('INBOX');
 
     $result = $connection->search(['MODSEQ 1234']);
 
@@ -344,18 +375,20 @@ test('extended search keeps ranges compact until the identifiers are read', func
 test('sort supports both identifier types', function (ImapIdentifier $identifier, string $command) {
     $stream = new FakeStream;
     $stream->feed([
-        '* OK Welcome to IMAP',
+        '* PREAUTH Welcome to IMAP',
+        'TAG1 OK SELECT completed',
         '* SORT 3 2',
-        'TAG1 OK SORT completed',
+        'TAG2 OK SORT completed',
     ]);
 
     $connection = new ImapConnection($stream);
     $connection->connect('imap.example.com');
+    $connection->select('INBOX');
     $sort = new ImapSort(new ImapSortCriterion(ImapSortKey::Arrival));
 
     $result = $connection->sort($sort, ['ALL'], identifier: $identifier);
 
-    $stream->assertWritten("TAG1 $command (ARRIVAL) UTF-8 ALL");
+    $stream->assertWritten("TAG2 $command (ARRIVAL) UTF-8 ALL");
     expect($result)->toBeInstanceOf(SearchResult::class)
         ->and($result->identifiers()->all())->toBe([3, 2])
         ->and((string) $result->response())->toBe('* SORT 3 2');
@@ -366,12 +399,14 @@ test('sort supports both identifier types', function (ImapIdentifier $identifier
 
 test('search results keep the modification sequence separate from identifiers', function (string $command) {
     $connection = ImapConnection::fake([
-        '* OK Welcome',
+        '* PREAUTH Welcome',
+        'TAG1 OK SELECT completed',
         '* 5 EXISTS',
         "* $command 42 7 (MODSEQ 1236)",
-        "TAG1 OK $command completed",
+        "TAG2 OK $command completed",
     ]);
     $connection->connect('localhost');
+    $connection->select('INBOX');
 
     $result = $command === 'SEARCH'
         ? $connection->search(['MODSEQ 1234'])
@@ -382,7 +417,7 @@ test('search results keep the modification sequence separate from identifiers', 
         ->and($result->responses()->toArray())->toBe([
             ['*', '5', 'EXISTS'],
             ['*', $command, '42', '7', ['MODSEQ', '1236']],
-            ['TAG1', 'OK', "$command completed"],
+            ['TAG2', 'OK', "$command completed"],
         ]);
 
     $connection->disconnect();
@@ -391,16 +426,18 @@ test('search results keep the modification sequence separate from identifiers', 
 test('copy and move support both identifier types', function (string $method, ImapIdentifier $identifier, string $command) {
     $stream = new FakeStream;
     $stream->feed([
-        '* OK Welcome to IMAP',
-        "TAG1 OK $command completed",
+        '* PREAUTH Welcome to IMAP',
+        'TAG1 OK SELECT completed',
+        "TAG2 OK $command completed",
     ]);
 
     $connection = new ImapConnection($stream);
     $connection->connect('imap.example.com');
+    $connection->select('INBOX');
 
     $result = $connection->{$method}('1:3', 'Archive', identifier: $identifier);
 
-    $stream->assertWritten("TAG1 $command 1:3 \"Archive\"");
+    $stream->assertWritten("TAG2 $command 1:3 \"Archive\"");
     expect($result->response()->successful())->toBeTrue();
 })->with([
     ['copy', ImapIdentifier::Uid, 'UID COPY'],
@@ -412,7 +449,7 @@ test('copy and move support both identifier types', function (string $method, Im
 test('get quota sends the matching command', function () {
     $stream = new FakeStream;
     $stream->feed([
-        '* OK Welcome to IMAP',
+        '* PREAUTH Welcome to IMAP',
         '* QUOTA "root" (STORAGE 10 100)',
         'TAG1 OK GETQUOTA completed',
     ]);
@@ -429,7 +466,7 @@ test('get quota sends the matching command', function () {
 test('get quota root preserves the mailbox mapping and each quota response', function () {
     $stream = new FakeStream;
     $stream->feed([
-        '* OK Welcome to IMAP',
+        '* PREAUTH Welcome to IMAP',
         '* QUOTAROOT "INBOX" "root" "other"',
         '* QUOTA "root" (STORAGE 10 100)',
         '* QUOTA "other" (MESSAGE 2 20)',
@@ -451,7 +488,7 @@ test('get quota root preserves the mailbox mapping and each quota response', fun
 test('get quota root preserves a mailbox with no quota roots', function () {
     $stream = new FakeStream;
     $stream->feed([
-        '* OK Welcome to IMAP',
+        '* PREAUTH Welcome to IMAP',
         '* QUOTAROOT "INBOX"',
         'TAG1 OK GETQUOTAROOT completed',
     ]);

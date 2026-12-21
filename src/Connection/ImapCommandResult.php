@@ -5,9 +5,16 @@ namespace DirectoryTree\Imap\Connection;
 use DirectoryTree\Imap\Collections\ResponseCollection;
 use DirectoryTree\Imap\Connection\Responses\Response;
 use DirectoryTree\Imap\Connection\Responses\TaggedResponse;
+use DirectoryTree\Imap\Enums\ImapCommandName;
+use LogicException;
 
 class ImapCommandResult
 {
+    /**
+     * The tagged response that completed the command.
+     */
+    protected ?TaggedResponse $response = null;
+
     /**
      * @var list<Response>
      */
@@ -17,13 +24,13 @@ class ImapCommandResult
      * Start collecting responses for the given command.
      */
     public function __construct(
-        protected ImapCommand $command,
+        protected TaggedCommand $command,
     ) {}
 
     /**
      * Get the executed command.
      */
-    public function command(): ImapCommand
+    public function command(): TaggedCommand
     {
         return $this->command;
     }
@@ -31,23 +38,32 @@ class ImapCommandResult
     /**
      * Check for a pending command by name or by the exact command instance.
      */
-    public function isPending(string|ImapCommand $command): bool
+    public function isPending(ImapCommandName|TaggedCommand $command): bool
     {
-        if ($command !== $this->command && $command !== $this->command->command()) {
-            return false;
-        }
-
-        $last = $this->responses()->last();
-
-        return ! $last instanceof TaggedResponse || $last->tag()->isNot($this->command->tag());
+        return ! $this->response
+            && ($command === $this->command || $command === $this->command->type());
     }
 
     /**
-     * Add a response to the result.
+     * Record a response and return it if it completes the command.
      */
-    public function addResponse(Response $response): void
+    public function addResponse(Response $response): ?TaggedResponse
     {
         $this->responses[] = $response;
+
+        if ($response instanceof TaggedResponse && $this->command->isCompletedBy($response)) {
+            return $this->response = $response;
+        }
+
+        return null;
+    }
+
+    /**
+     * Get the tagged response that completed the command.
+     */
+    public function response(): TaggedResponse
+    {
+        return $this->response ?? throw new LogicException('The command has not completed.');
     }
 
     /**

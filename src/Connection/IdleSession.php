@@ -6,7 +6,6 @@ use Closure;
 use DirectoryTree\Imap\Collections\ResponseCollection;
 use DirectoryTree\Imap\Connection\Responses\ContinuationResponse;
 use DirectoryTree\Imap\Connection\Responses\Response;
-use DirectoryTree\Imap\Connection\Responses\TaggedResponse;
 use DirectoryTree\Imap\Connection\Responses\UntaggedResponse;
 use DirectoryTree\Imap\Connection\Streams\StreamInterface;
 use DirectoryTree\Imap\Enums\ImapResponseType;
@@ -57,7 +56,7 @@ class IdleSession
      * @param  Closure(): void  $done
      */
     public function __construct(
-        protected ImapCommand $command,
+        protected TaggedCommand $command,
         protected ConnectionInterface $connection,
         protected StreamInterface $stream,
         protected Closure $read,
@@ -204,7 +203,7 @@ class IdleSession
 
         if ($response instanceof ContinuationResponse) {
             $this->ready = true;
-        } elseif ($response instanceof TaggedResponse && $response->tag()->value === $this->command->tag()) {
+        } elseif ($this->command->isCompletedBy($response)) {
             $this->active = false;
             $this->stream->setTimeout($this->timeout);
 

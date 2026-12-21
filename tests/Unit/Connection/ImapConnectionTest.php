@@ -22,6 +22,7 @@ use DirectoryTree\Imap\Exceptions\ImapCapabilityException;
 use DirectoryTree\Imap\Exceptions\ImapCommandException;
 use DirectoryTree\Imap\Exceptions\ImapConnectionClosedException;
 use DirectoryTree\Imap\Exceptions\ImapConnectionFailedException;
+use DirectoryTree\Imap\Exceptions\ImapConnectionTimedOutException;
 use DirectoryTree\Imap\Exceptions\ImapResponseException;
 use DirectoryTree\Imap\Exceptions\ImapStreamException;
 use DirectoryTree\Imap\ExpungeResult;
@@ -57,42 +58,45 @@ test('append rejects injected flags before writing to the stream', function () {
 });
 
 test('search validates all tokens before writing a literal command', function () {
-    $stream = new FakeStream;
-    $stream->open();
-
-    $connection = new ImapConnection($stream);
+    $connection = ImapConnection::fake(['* PREAUTH Ready', 'TAG1 OK SELECT completed']);
+    $connection->connect('imap.example.com');
+    $connection->select('INBOX');
 
     expect(fn () => $connection->search(['TEXT', ['{5}', 'hello'], "\r\nX1 NOOP"]))
         ->toThrow(InvalidArgumentException::class);
 
-    $stream->assertNotWritten('TAG1');
+    $connection->stream()->assertNotWritten('TAG2');
 });
 
 test('search rejects a mismatched literal byte count before writing', function (string $marker) {
-    $connection = ImapConnection::fake(['* OK Ready']);
+    $connection = ImapConnection::fake(['* PREAUTH Ready', 'TAG1 OK SELECT completed']);
     $connection->connect('imap.example.com');
+    $connection->select('INBOX');
 
     expect(fn () => $connection->search(['TEXT', [$marker, 'café']]))
         ->toThrow(InvalidArgumentException::class);
 
-    $connection->stream()->assertNotWritten('TAG');
+    $connection->stream()->assertNotWritten('TAG2');
 })->with(['{4}', '{6+}']);
 
 test('search rejects NUL bytes in literals before writing', function (string $marker) {
     $stream = new FakeStream;
-    $stream->feed(['* OK Ready', '+ Ready for message']);
+    $stream->feed(['* PREAUTH Ready', 'TAG1 OK SELECT completed', '+ Ready for message']);
 
     $connection = new ImapConnection($stream);
     $connection->connect('imap.example.com');
+    $connection->select('INBOX');
 
     expect(fn () => $connection->search(['TEXT', [$marker, "A\0B"]]))
         ->toThrow(InvalidArgumentException::class);
 
-    $stream->assertNotWritten('TAG1');
+    $stream->assertNotWritten('TAG2');
 })->with(['{3}', '{3+}']);
 
 test('invalid literal arguments are never retained on the connection', function () {
-    $connection = ImapConnection::fake();
+    $connection = ImapConnection::fake(['* PREAUTH Ready', 'TAG1 OK SELECT completed']);
+    $connection->connect('imap.example.com');
+    $connection->select('INBOX');
 
     expect(fn () => $connection->search(['TEXT', ['invalid-marker', 'sensitive-text']]))
         ->toThrow(InvalidArgumentException::class);
@@ -103,24 +107,24 @@ test('invalid literal arguments are never retained on the connection', function 
 test('store accepts system flags and custom keywords', function () {
     $stream = new FakeStream;
     $stream->open();
-    $stream->feed(['* OK Welcome to IMAP', 'TAG1 OK STORE completed']);
+    $stream->feed(['* PREAUTH Welcome to IMAP', 'TAG1 OK SELECT completed', 'TAG2 OK STORE completed']);
 
     $connection = new ImapConnection($stream);
     $connection->connect('imap.example.com');
+    $connection->select('INBOX');
     $connection->store(1, ['\\Seen', 'Important', '$Junk']);
 
-    $stream->assertWritten('TAG1 UID STORE 1 +FLAGS.SILENT (\\Seen Important $Junk)');
+    $stream->assertWritten('TAG2 UID STORE 1 +FLAGS.SILENT (\\Seen Important $Junk)');
 });
 
 test('raw command arguments reject injected commands before writing', function (string $method, array $arguments) {
-    $stream = new FakeStream;
-    $stream->open();
-
-    $connection = new ImapConnection($stream);
+    $connection = ImapConnection::fake(['* PREAUTH Ready', 'TAG1 OK SELECT completed']);
+    $connection->connect('imap.example.com');
+    $connection->select('INBOX');
 
     expect(fn () => $connection->{$method}(...$arguments))->toThrow(InvalidArgumentException::class);
 
-    $stream->assertNotWritten('TAG1');
+    $connection->stream()->assertNotWritten('TAG2');
 })->with([
     ['status', ['INBOX', ["MESSAGES)\r\nX1 NOOP"]]],
     ['fetch', [1, ["BODY[1]\r\nX1 NOOP"]]],
@@ -188,11 +192,33 @@ test('response listeners observe subsequent replies without changing the command
     expect($alerts)->toBe([$events[0], $events[2]]);
 });
 
+test('a listener cannot reconnect until the current command returns', function () {
+    $connection = ImapConnection::fake([
+        '* OK [CAPABILITY IMAP4rev1 IDLE] Ready',
+        'TAG1 OK First reply',
+        '* OK Reconnected',
+        'TAG2 OK Second reply',
+    ]);
+    $connection->connect('imap.example.com');
+    $connection->listen(function (ResponseReceived $event) use ($connection) {
+        if ($event->response instanceof TaggedResponse && $event->response->tag()->is('TAG1')) {
+            expect(fn () => $connection->connect('other.example.com'))->toThrow(LogicException::class);
+        }
+    });
+
+    expect($connection->noop()->text())->toBe('First reply');
+    expect($connection->capabilities()->isAdvertised('IDLE'))->toBeTrue();
+
+    expect($connection->connect('other.example.com')->text())->toBe('Reconnected');
+    expect($connection->noop()->text())->toBe('Second reply');
+});
+
 test('response listeners receive the encryption state at the time of each reply', function () {
     $connection = ImapConnection::fake([
         '* OK Welcome',
         'TAG1 OK Begin TLS negotiation',
-        'TAG2 NO [ALERT] Mailbox unavailable',
+        'TAG2 OK Authenticated',
+        'TAG3 NO [ALERT] Mailbox unavailable',
     ]);
 
     $responses = [];
@@ -201,23 +227,27 @@ test('response listeners receive the encryption state at the time of each reply'
     });
 
     $connection->connect('imap.example.com', options: ['encryption' => 'starttls']);
+    $connection->authenticate('XOAUTH2', 'token')->current();
 
     expect(fn () => $connection->select('INBOX'))->toThrow(ImapCommandException::class);
     expect($responses)->toBe([
         ['Welcome', false],
         ['Begin TLS negotiation', false],
+        ['Authenticated', true],
         ['Mailbox unavailable', true],
     ]);
 });
 
 test('a failing response listener closes the connection before unread replies can be reused', function () {
     $connection = ImapConnection::fake([
-        '* OK Welcome',
+        '* PREAUTH Welcome',
+        'TAG1 OK SELECT completed',
         '* OK [ALERT] Mailbox almost full',
         '* SEARCH 42',
-        'TAG1 OK SEARCH completed',
+        'TAG2 OK SEARCH completed',
     ]);
     $connection->connect('imap.example.com');
+    $connection->select('INBOX');
 
     $connection->listen(function (ResponseReceived $event) {
         throw new RuntimeException('Listener failed');
@@ -237,7 +267,7 @@ test('partial writes preserve the complete APPEND command and message literal', 
             return parent::fwrite(substr($data, 0, 2));
         }
     };
-    $stream->feed(['* OK Ready', '+ Ready for message', 'TAG1 OK APPEND completed']);
+    $stream->feed(['* PREAUTH Ready', '+ Ready for message', 'TAG1 OK APPEND completed']);
 
     $logger = new FakeLogger;
     $connection = new ImapConnection($stream, $logger);
@@ -380,16 +410,29 @@ test('failed connection redacts TLS options in the stack trace', function (strin
     ['tcp', InvalidArgumentException::class, ['getTlsOptions' => 1, 'getSocketOptions' => 1, 'connect' => 2]],
 ]);
 
-test('connect failure', function () {
-    $stream = new FakeStream;
-    $stream->open();
+test('connect closes the stream when the server rejects required STARTTLS', function () {
+    $connection = ImapConnection::fake(['* OK Ready', 'TAG1 NO TLS unavailable']);
 
-    $stream->feed('* BAD');
+    expect(fn () => $connection->connect('imap.example.com', options: ['encryption' => 'starttls']))
+        ->toThrow(ImapCommandException::class, 'TLS unavailable');
 
-    $connection = new ImapConnection($stream);
+    expect($connection->connected())->toBeFalse();
+});
 
-    $connection->connect('imap.example.com', 143);
-})->throws(ImapConnectionFailedException::class);
+test('connect closes the stream if the greeting times out', function () {
+    $connection = ImapConnection::fake();
+    $connection->stream()->timeoutWhenEmpty();
+
+    expect(fn () => $connection->connect('imap.example.com'))->toThrow(ImapConnectionTimedOutException::class);
+    expect($connection->connected())->toBeFalse();
+});
+
+test('connect rejects an invalid greeting immediately', function (string $greeting) {
+    $connection = ImapConnection::fake([$greeting, '* OK Ready']);
+
+    expect(fn () => $connection->connect('imap.example.com'))->toThrow(ImapConnectionFailedException::class);
+    expect($connection->connected())->toBeFalse();
+})->with(['* BAD', 'TAG1 OK Unexpected']);
 
 test('a BYE greeting explains the refusal and closes the stream on each connection', function (bool $reconnect) {
     $stream = new FakeStream;
@@ -506,9 +549,9 @@ test('a rejected login literal hides command arguments in the stack trace', func
 
                 expect($arguments['make'][0])->toBeInstanceOf(SensitiveParameterValue::class);
                 expect($arguments['assertContinuationResponse'][0])->toBeInstanceOf(SensitiveParameterValue::class);
-                expect(print_r($arguments['assertNextResponse'], true))->not->toContain('café-password');
-                expect($arguments['send'][1])->toBeInstanceOf(SensitiveParameterValue::class);
-                expect($arguments['execute'][1])->toBeInstanceOf(SensitiveParameterValue::class);
+                expect(print_r($arguments, true))->not->toContain('café-password');
+                expect($arguments['send'][0])->toBeInstanceOf(SensitiveParameterValue::class);
+                expect($arguments['execute'][0])->toBeInstanceOf(SensitiveParameterValue::class);
                 expect($arguments['login'][0])->toBeInstanceOf(SensitiveParameterValue::class);
             });
     } finally {
@@ -824,7 +867,7 @@ test('done', function () {
     $stream->open();
 
     $stream->feed([
-        '* OK Welcome to IMAP',
+        '* PREAUTH Welcome to IMAP',
         '+ idling',
         '* 1 EXISTS',
         'TAG1 OK Completed',
@@ -863,7 +906,7 @@ test('select folder', function () {
     $stream->open();
 
     $stream->feed([
-        '* OK Welcome to IMAP',
+        '* PREAUTH Welcome to IMAP',
         '* 1 EXISTS',
         'TAG1 OK SELECT completed',
     ]);
@@ -883,7 +926,7 @@ test('examine folder', function () {
     $stream->open();
 
     $stream->feed([
-        '* OK Welcome to IMAP',
+        '* PREAUTH Welcome to IMAP',
         '* 1 EXISTS',
         'TAG1 OK EXAMINE completed',
     ]);
@@ -901,7 +944,7 @@ test('examine folder', function () {
 test('selected mailbox commands return their tagged reply and keep the connection open', function (string $method, string $command) {
     $stream = new FakeStream;
     $stream->feed([
-        '* OK Ready',
+        '* PREAUTH Ready',
         'TAG1 OK Selected',
         "TAG2 OK $command completed",
         'TAG3 OK NOOP completed',
@@ -924,7 +967,7 @@ test('selected mailbox commands return their tagged reply and keep the connectio
 
 test('unselect never falls back to close when the server rejects it', function () {
     $stream = new FakeStream;
-    $stream->feed(['* OK Ready', 'TAG1 OK Selected', 'TAG2 BAD Unknown command']);
+    $stream->feed(['* PREAUTH Ready', 'TAG1 OK Selected', 'TAG2 BAD Unknown command']);
     $connection = new ImapConnection($stream);
     $connection->connect('localhost');
     $connection->select('INBOX');
@@ -941,7 +984,7 @@ test('status folder', function () {
     $stream->open();
 
     $stream->feed([
-        '* OK Welcome to IMAP',
+        '* PREAUTH Welcome to IMAP',
         '* STATUS "INBOX" (MESSAGES 10 UNSEEN 2 RECENT 0 UIDNEXT 11 UIDVALIDITY 123)',
         'TAG1 OK STATUS completed',
     ]);
@@ -958,7 +1001,7 @@ test('status folder', function () {
 
 test('status requires an untagged STATUS response even when the command succeeds', function () {
     $connection = ImapConnection::fake([
-        '* OK Welcome to IMAP',
+        '* PREAUTH Welcome to IMAP',
         '* 3 EXISTS',
         'TAG1 OK STATUS completed',
     ]);
@@ -973,7 +1016,7 @@ test('create folder', function () {
     $stream->open();
 
     $stream->feed([
-        '* OK Welcome to IMAP',
+        '* PREAUTH Welcome to IMAP',
         '* LIST (\\HasNoChildren) "." "NewFolder"',
         'TAG1 OK CREATE completed',
     ]);
@@ -990,7 +1033,7 @@ test('create folder', function () {
 
 test('commands wait for their exact tag and leave the next reply unread', function () {
     $connection = ImapConnection::fake([
-        '* OK Ready',
+        '* PREAUTH Ready',
         '* 3 EXISTS',
         'tag1 OK Another command completed',
         'TAG1 NO Permission denied',
@@ -1011,7 +1054,7 @@ test('delete folder', function () {
     $stream->open();
 
     $stream->feed([
-        '* OK Welcome to IMAP',
+        '* PREAUTH Welcome to IMAP',
         'TAG1 OK DELETE completed',
     ]);
 
@@ -1030,7 +1073,7 @@ test('rename folder', function () {
     $stream->open();
 
     $stream->feed([
-        '* OK Welcome to IMAP',
+        '* PREAUTH Welcome to IMAP',
         'TAG1 OK RENAME completed',
     ]);
 
@@ -1049,7 +1092,7 @@ test('subscribe folder', function () {
     $stream->open();
 
     $stream->feed([
-        '* OK Welcome to IMAP',
+        '* PREAUTH Welcome to IMAP',
         'TAG1 OK SUBSCRIBE completed',
     ]);
 
@@ -1068,7 +1111,7 @@ test('unsubscribe folder', function () {
     $stream->open();
 
     $stream->feed([
-        '* OK Welcome to IMAP',
+        '* PREAUTH Welcome to IMAP',
         'TAG1 OK UNSUBSCRIBE completed',
     ]);
 
@@ -1084,7 +1127,7 @@ test('unsubscribe folder', function () {
 test('lsub returns subscribed folders and hierarchy placeholders without unrelated replies', function () {
     $stream = new FakeStream;
     $stream->feed([
-        '* OK Ready',
+        '* PREAUTH Ready',
         '* LSUB () "/" "INBOX"',
         '* 3 EXISTS',
         '* LSUB (\Noselect) "/" "Projects"',
@@ -1104,7 +1147,7 @@ test('lsub returns subscribed folders and hierarchy placeholders without unrelat
 
 test('lsub accepts a reference and pattern with no matching folders', function () {
     $stream = new FakeStream;
-    $stream->feed(['* OK Ready', '+ Ready for literal', 'TAG1 OK LSUB completed']);
+    $stream->feed(['* PREAUTH Ready', '+ Ready for literal', 'TAG1 OK LSUB completed']);
     $connection = new ImapConnection($stream);
     $connection->connect('localhost');
 
@@ -1117,7 +1160,7 @@ test('lsub accepts a reference and pattern with no matching folders', function (
 test('namespace preserves all groups, missing delimiters and extension data', function () {
     $stream = new FakeStream;
     $stream->feed([
-        '* OK Ready',
+        '* PREAUTH Ready',
         '* 3 EXISTS',
         '* NAMESPACE (("" "/") ("Archive." ".")) NIL (("Shared" NIL "X-TEST" ("A" "B")))',
         'TAG1 OK NAMESPACE completed',
@@ -1137,7 +1180,7 @@ test('namespace preserves all groups, missing delimiters and extension data', fu
 });
 
 test('namespace requires an untagged NAMESPACE response', function () {
-    $connection = ImapConnection::fake(['* OK Ready', '* 3 EXISTS', 'TAG1 OK NAMESPACE completed']);
+    $connection = ImapConnection::fake(['* PREAUTH Ready', '* 3 EXISTS', 'TAG1 OK NAMESPACE completed']);
     $connection->connect('localhost');
 
     expect(fn (): UntaggedResponse => $connection->namespace())->toThrow(ImapResponseException::class);
@@ -1148,7 +1191,7 @@ test('list folders', function () {
     $stream->open();
 
     $stream->feed([
-        '* OK Welcome to IMAP',
+        '* PREAUTH Welcome to IMAP',
         '* LIST (\\Noselect) "." "Folder1"',
         'TAG1 OK LIST completed',
     ]);
@@ -1168,7 +1211,7 @@ test('list folders with return options', function () {
     $stream->open();
 
     $stream->feed([
-        '* OK Welcome to IMAP',
+        '* PREAUTH Welcome to IMAP',
         '* LIST (\\Sent) "/" "Sent"',
         'TAG1 OK LIST completed',
     ]);
@@ -1188,7 +1231,7 @@ test('append message', function () {
     $stream->open();
 
     $stream->feed([
-        '* OK Welcome to IMAP',
+        '* PREAUTH Welcome to IMAP',
         '+ Ready',
         'TAG1 OK [AppendUid 1234567890 42] APPEND completed',
     ]);
@@ -1209,7 +1252,7 @@ test('append message', function () {
 test('append returns the assigned UID after BYE without waiting for the server to close', function () {
     $stream = new FakeStream;
     $stream->feed([
-        '* OK Welcome',
+        '* PREAUTH Welcome',
         '+ Ready',
         '* BYE Closing connection',
         'TAG1 OK [APPENDUID 100 47] APPEND completed',
@@ -1229,7 +1272,7 @@ test('append returns the assigned UID after BYE without waiting for the server t
 test('append ignores a continuation after BYE', function () {
     $stream = new FakeStream;
     $stream->feed([
-        '* OK Welcome',
+        '* PREAUTH Welcome',
         '* BYE Server shutting down',
         '+ Ready',
     ])->disconnectWhenEmpty();
@@ -1249,7 +1292,7 @@ test('append message with internal date', function () {
     $stream->open();
 
     $stream->feed([
-        '* OK Welcome to IMAP',
+        '* PREAUTH Welcome to IMAP',
         '+ Ready',
         'TAG1 OK APPEND completed',
     ]);
@@ -1276,7 +1319,7 @@ test('append sends literal data after receiving a continuation response', functi
     $stream->open();
 
     $stream->feed([
-        '* OK Welcome to IMAP',
+        '* PREAUTH Welcome to IMAP',
         '+ Ready for literal data',
         'TAG1 OK APPEND completed',
     ]);
@@ -1297,7 +1340,7 @@ test('append does not send literal data when the server rejects the command', fu
     $stream->open();
 
     $stream->feed([
-        '* OK Welcome to IMAP',
+        '* PREAUTH Welcome to IMAP',
         'TAG1 NO [TRYCREATE] No such mailbox',
     ]);
 
@@ -1316,10 +1359,12 @@ test('append does not send literal data when the server rejects the command', fu
 test('search sends supported non-synchronizing literals without waiting for a continuation', function (string $capabilities, int $size) {
     $connection = ImapConnection::fake([
         "* PREAUTH [CAPABILITY $capabilities] Ready",
+        'TAG1 OK SELECT completed',
         '* SEARCH 7',
-        'TAG1 OK SEARCH completed',
+        'TAG2 OK SEARCH completed',
     ]);
     $connection->connect('imap.example.com');
+    $connection->select('INBOX');
 
     $text = str_repeat('a', $size);
     $marker = '{'.$size.'+}';
@@ -1327,7 +1372,7 @@ test('search sends supported non-synchronizing literals without waiting for a co
     $result = $connection->search(['TEXT', [$marker, $text]]);
 
     expect($result->identifiers()->all())->toBe([7]);
-    $connection->stream()->assertWritten("TAG1 UID SEARCH TEXT $marker\r\n");
+    $connection->stream()->assertWritten("TAG2 UID SEARCH TEXT $marker\r\n");
     $connection->stream()->assertWritten("$text\r\n");
 })->with([
     ['IMAP4rev1 LITERAL-', 4096],
@@ -1337,8 +1382,9 @@ test('search sends supported non-synchronizing literals without waiting for a co
 ]);
 
 test('search rejects unsupported non-synchronizing literals before writing any part of the command', function (string $capabilities, int $size) {
-    $connection = ImapConnection::fake(["* PREAUTH [CAPABILITY $capabilities] Ready"]);
+    $connection = ImapConnection::fake(["* PREAUTH [CAPABILITY $capabilities] Ready", 'TAG1 OK SELECT completed']);
     $connection->connect('imap.example.com');
+    $connection->select('INBOX');
 
     $argument = new ImapCommandArgument(['(TEXT ', ['{'.$size.'+}', str_repeat('a', $size)], ')']);
 
@@ -1356,19 +1402,21 @@ test('search rejects unsupported non-synchronizing literals before writing any p
 test('search stops before a later literal if the server withdraws LITERAL+ during a continuation', function () {
     $connection = ImapConnection::fake([
         '* PREAUTH [CAPABILITY IMAP4rev1 LITERAL+] Ready',
+        'TAG1 OK SELECT completed',
         '* CAPABILITY IMAP4rev1 LITERAL-',
         '+ Continue',
         '* SEARCH 7',
-        'TAG1 OK SEARCH completed',
+        'TAG2 OK SEARCH completed',
     ]);
     $connection->connect('imap.example.com');
+    $connection->select('INBOX');
 
     $text = str_repeat('a', 4097);
 
     expect(fn () => $connection->search(['SUBJECT', ['{5}', 'hello'], 'TEXT', ['{4097+}', $text]]))
         ->toThrow(ImapCapabilityException::class, 'LITERAL+');
 
-    $connection->stream()->assertWritten('TAG1 UID SEARCH SUBJECT {5}');
+    $connection->stream()->assertWritten('TAG2 UID SEARCH SUBJECT {5}');
     $connection->stream()->assertNotWritten('{4097+}');
     $connection->stream()->assertNotWritten($text);
     $connection->stream()->assertNotWritten('CAPABILITY');
@@ -1376,14 +1424,21 @@ test('search stops before a later literal if the server withdraws LITERAL+ durin
 });
 
 test('search can send a large synchronizing literal without looking up capabilities', function () {
-    $connection = ImapConnection::fake(['* PREAUTH Ready', '+ Continue', '* SEARCH 7', 'TAG1 OK SEARCH completed']);
+    $connection = ImapConnection::fake([
+        '* PREAUTH Ready',
+        'TAG1 OK SELECT completed',
+        '+ Continue',
+        '* SEARCH 7',
+        'TAG2 OK SEARCH completed',
+    ]);
     $connection->connect('imap.example.com');
+    $connection->select('INBOX');
 
     $text = str_repeat('a', 4097);
     $connection->search(['TEXT', ['{4097}', $text]]);
 
     $connection->stream()->assertNotWritten('CAPABILITY');
-    $connection->stream()->assertWritten('TAG1 UID SEARCH TEXT {4097}');
+    $connection->stream()->assertWritten('TAG2 UID SEARCH TEXT {4097}');
     $connection->stream()->assertWritten("$text\r\n");
 });
 
@@ -1392,17 +1447,19 @@ test('copy messages', function () {
     $stream->open();
 
     $stream->feed([
-        '* OK Welcome to IMAP',
-        'TAG1 OK [COPYUID 777 1:3 42:44] UID COPY completed',
+        '* PREAUTH Welcome to IMAP',
+        'TAG1 OK SELECT completed',
+        'TAG2 OK [COPYUID 777 1:3 42:44] UID COPY completed',
     ]);
 
     $connection = new ImapConnection($stream);
     $connection->connect('imap.example.com');
+    $connection->select('INBOX');
 
     $result = $connection->copy('1:3', 'Archive');
 
     expect($result->uid())->toBeNull();
-    $stream->assertWritten('TAG1 UID COPY 1:3 "Archive"');
+    $stream->assertWritten('TAG2 UID COPY 1:3 "Archive"');
 });
 
 test('move messages', function () {
@@ -1410,26 +1467,30 @@ test('move messages', function () {
     $stream->open();
 
     $stream->feed([
-        '* OK Welcome to IMAP',
-        'TAG1 OK UID MOVE completed',
+        '* PREAUTH Welcome to IMAP',
+        'TAG1 OK SELECT completed',
+        'TAG2 OK UID MOVE completed',
     ]);
     $connection = new ImapConnection($stream);
     $connection->connect('imap.example.com');
+    $connection->select('INBOX');
 
     $connection->move([1, 2, 3], 'Archive');
 
-    $stream->assertWritten('TAG1 UID MOVE 1:3 "Archive"');
+    $stream->assertWritten('TAG2 UID MOVE 1:3 "Archive"');
 });
 
 test('move retains the tagged completion and raw responses for that command', function () {
     $connection = ImapConnection::fake([
-        '* OK Welcome',
+        '* PREAUTH Welcome',
+        'TAG1 OK SELECT completed',
         '* OK [COPYUID 777 7 42] Moved UIDs',
         '* 3 EXPUNGE',
-        'TAG1 OK MOVE completed',
         'TAG2 OK MOVE completed',
+        'TAG3 OK MOVE completed',
     ]);
     $connection->connect('imap.example.com');
+    $connection->select('INBOX');
 
     $first = $connection->move(7, 'Archive');
     $second = $connection->move(8, 'Archive');
@@ -1437,18 +1498,20 @@ test('move retains the tagged completion and raw responses for that command', fu
     expect($first->uid())->toBe(42);
     expect($first->responses())->toHaveCount(3);
     expect($first->response())->toBe($first->responses()->last());
-    expect((string) $first->response())->toBe('TAG1 OK MOVE completed');
+    expect((string) $first->response())->toBe('TAG2 OK MOVE completed');
     expect($second->uid())->toBeNull();
     $connection->disconnect();
 });
 
 test('move requires successful completion even after receiving a destination UID', function () {
     $connection = ImapConnection::fake([
-        '* OK Welcome',
+        '* PREAUTH Welcome',
+        'TAG1 OK SELECT completed',
         '* OK [COPYUID 777 7 42] Moved UIDs',
-        'TAG1 NO MOVE failed',
+        'TAG2 NO MOVE failed',
     ]);
     $connection->connect('imap.example.com');
+    $connection->select('INBOX');
 
     expect(fn () => $connection->move(7, 'Archive'))->toThrow(ImapCommandException::class);
     $connection->disconnect();
@@ -1459,16 +1522,18 @@ test('store flags', function () {
     $stream->open();
 
     $stream->feed([
-        '* OK Welcome to IMAP',
-        'TAG1 OK UID STORE completed',
+        '* PREAUTH Welcome to IMAP',
+        'TAG1 OK SELECT completed',
+        'TAG2 OK UID STORE completed',
     ]);
 
     $connection = new ImapConnection($stream);
     $connection->connect('imap.example.com');
+    $connection->select('INBOX');
 
     $response = $connection->store('1:3', ['\\Seen']);
 
-    $stream->assertWritten('TAG1 UID STORE 1:3 +FLAGS.SILENT (\\Seen)');
+    $stream->assertWritten('TAG2 UID STORE 1:3 +FLAGS.SILENT (\\Seen)');
 
     expect($response)->toBeInstanceOf(StoreResult::class);
     expect($response->response()->successful())->toBeTrue();
@@ -1481,17 +1546,19 @@ test('uid fetch with uid', function () {
     $stream->open();
 
     $stream->feed([
-        '* OK Welcome to IMAP',
+        '* PREAUTH Welcome to IMAP',
+        'TAG1 OK SELECT completed',
         '* 1 FETCH (UID 123)',
-        'TAG1 OK UID FETCH completed',
+        'TAG2 OK UID FETCH completed',
     ]);
 
     $connection = new ImapConnection($stream);
     $connection->connect('imap.example.com');
+    $connection->select('INBOX');
 
     $responses = $connection->fetch(123, 'UID');
 
-    $stream->assertWritten('TAG1 UID FETCH 123 (UID)');
+    $stream->assertWritten('TAG2 UID FETCH 123 (UID)');
 
     expect($responses)->toBeInstanceOf(FetchResult::class);
     expect($responses->messages()[0]->uid())->toBe(123);
@@ -1502,17 +1569,19 @@ test('uid fetch with message number', function () {
     $stream->open();
 
     $stream->feed([
-        '* OK Welcome to IMAP',
+        '* PREAUTH Welcome to IMAP',
+        'TAG1 OK SELECT completed',
         '* 1 FETCH (UID 123)',
-        'TAG1 OK UID FETCH completed',
+        'TAG2 OK UID FETCH completed',
     ]);
 
     $connection = new ImapConnection($stream);
     $connection->connect('imap.example.com');
+    $connection->select('INBOX');
 
     $responses = $connection->fetch(1, 'UID', identifier: ImapIdentifier::MessageNumber);
 
-    $stream->assertWritten('TAG1 FETCH 1 (UID)');
+    $stream->assertWritten('TAG2 FETCH 1 (UID)');
 
     expect($responses)->toBeInstanceOf(FetchResult::class);
     expect($responses->messages()[0]->uid())->toBe(123);
@@ -1560,19 +1629,21 @@ test('text fetch with peek', function () {
     $stream->open();
 
     $stream->feed([
-        '* OK Welcome to IMAP',
+        '* PREAUTH Welcome to IMAP',
+        'TAG1 OK SELECT completed',
         '* 1 FETCH (UID 1 BODY[TEXT] {14}',
         'Hello World!',
         ')',
-        'TAG1 OK UID FETCH completed',
+        'TAG2 OK UID FETCH completed',
     ]);
 
     $connection = new ImapConnection($stream);
     $connection->connect('imap.example.com');
+    $connection->select('INBOX');
 
     $responses = $connection->fetch(1, 'BODY.PEEK[TEXT]');
 
-    $stream->assertWritten('TAG1 UID FETCH 1 (BODY.PEEK[TEXT])');
+    $stream->assertWritten('TAG2 UID FETCH 1 (BODY.PEEK[TEXT])');
 
     expect($responses->messages()[0]->body())->toBe("Hello World!\r\n");
 });
@@ -1582,18 +1653,20 @@ test('header fetch with peek', function () {
     $stream->open();
 
     $stream->feed([
-        '* OK Welcome to IMAP',
+        '* PREAUTH Welcome to IMAP',
+        'TAG1 OK SELECT completed',
         '* 1 FETCH (UID 1 BODY[HEADER] {14}',
         'Hello World!',
         ')',
-        'TAG1 OK UID FETCH completed',
+        'TAG2 OK UID FETCH completed',
     ]);
     $connection = new ImapConnection($stream);
     $connection->connect('imap.example.com');
+    $connection->select('INBOX');
 
     $responses = $connection->fetch(1, 'BODY.PEEK[HEADER]');
 
-    $stream->assertWritten('TAG1 UID FETCH 1 (BODY.PEEK[HEADER])');
+    $stream->assertWritten('TAG2 UID FETCH 1 (BODY.PEEK[HEADER])');
 
     expect($responses->messages()[0]->head())->toBe("Hello World!\r\n");
 });
@@ -1603,17 +1676,19 @@ test('flags fetch', function () {
     $stream->open();
 
     $stream->feed([
-        '* OK Welcome to IMAP',
+        '* PREAUTH Welcome to IMAP',
+        'TAG1 OK SELECT completed',
         '* 1 FETCH (UID 1 FLAGS (\\Seen))',
-        'TAG1 OK UID FETCH completed',
+        'TAG2 OK UID FETCH completed',
     ]);
 
     $connection = new ImapConnection($stream);
     $connection->connect('imap.example.com');
+    $connection->select('INBOX');
 
     $responses = $connection->fetch(1, 'FLAGS');
 
-    $stream->assertWritten('TAG1 UID FETCH 1 (FLAGS)');
+    $stream->assertWritten('TAG2 UID FETCH 1 (FLAGS)');
 
     expect($responses->messages()[0]->flags())->toBe(['\\Seen']);
 });
@@ -1623,17 +1698,19 @@ test('sizes fetch', function () {
     $stream->open();
 
     $stream->feed([
-        '* OK Welcome to IMAP',
+        '* PREAUTH Welcome to IMAP',
+        'TAG1 OK SELECT completed',
         '* 1 FETCH (UID 1 RFC822.SIZE 1024)',
-        'TAG1 OK UID FETCH completed',
+        'TAG2 OK UID FETCH completed',
     ]);
 
     $connection = new ImapConnection($stream);
     $connection->connect('imap.example.com');
+    $connection->select('INBOX');
 
     $responses = $connection->fetch(1, 'RFC822.SIZE');
 
-    $stream->assertWritten('TAG1 UID FETCH 1 (RFC822.SIZE)');
+    $stream->assertWritten('TAG2 UID FETCH 1 (RFC822.SIZE)');
 
     expect($responses->messages()[0]->size())->toBe(1024);
 });
@@ -1642,17 +1719,19 @@ test('search sends literal arguments as supplied', function (array $params, stri
     $stream = new FakeStream;
     $stream->open();
     $stream->feed([
-        '* OK Welcome to IMAP',
+        '* PREAUTH Welcome to IMAP',
+        'TAG1 OK SELECT completed',
         '+ Ready for literal data',
         '* SEARCH',
-        'TAG1 OK SEARCH completed',
+        'TAG2 OK SEARCH completed',
     ]);
 
     $connection = new ImapConnection($stream);
     $connection->connect('imap.example.com');
+    $connection->select('INBOX');
     $connection->search($params);
 
-    $stream->assertWritten("TAG1 UID SEARCH {$expected}\r\n");
+    $stream->assertWritten("TAG2 UID SEARCH {$expected}\r\n");
 })->with([
     [['CHARSET', 'ISO-8859-1', 'SUBJECT', CommandArgumentFormatter::literal("caf\xe9")], 'CHARSET ISO-8859-1 SUBJECT {4}'],
     [['SUBJECT', CommandArgumentFormatter::literal('café')], 'SUBJECT {5}'],
@@ -1663,16 +1742,18 @@ test('search', function () {
     $stream->open();
 
     $stream->feed([
-        '* OK Welcome to IMAP',
+        '* PREAUTH Welcome to IMAP',
+        'TAG1 OK SELECT completed',
         '* SEARCH 1 2 3',
-        'TAG1 OK UID SEARCH completed',
+        'TAG2 OK UID SEARCH completed',
     ]);
 
     $connection = new ImapConnection($stream);
     $connection->connect('imap.example.com');
+    $connection->select('INBOX');
 
     $result = $connection->search(['ALL']);
-    $stream->assertWritten('TAG1 UID SEARCH ALL');
+    $stream->assertWritten('TAG2 UID SEARCH ALL');
 
     expect($result->response()->is(ImapResponseType::Search))->toBeTrue();
     expect($result->identifiers()->all())->toBe([1, 2, 3]);
@@ -1768,37 +1849,41 @@ test('id escapes special characters to prevent command injection', function () {
 
 test('expunge preserves repeated sequence numbers and the complete server response', function () {
     $connection = ImapConnection::fake([
-        '* OK Ready',
+        '* PREAUTH Ready',
+        'TAG1 OK SELECT completed',
         '* 3 EXPUNGE',
         '* 3 EXPUNGE',
         '* 7 EXISTS',
-        'TAG1 OK EXPUNGE completed',
+        'TAG2 OK EXPUNGE completed',
     ]);
     $connection->connect('imap.example.com');
+    $connection->select('INBOX');
 
     $result = $connection->expunge();
 
-    $connection->stream()->assertWritten("TAG1 EXPUNGE\r\n");
+    $connection->stream()->assertWritten("TAG2 EXPUNGE\r\n");
 
     expect($result)->toBeInstanceOf(ExpungeResult::class);
     expect($result->sequenceNumbers())->toBe([3, 3]);
     expect($result->vanished())->toBeEmpty();
     expect($result->responses()->untagged(ImapResponseType::Exists))->toHaveCount(1);
-    expect((string) $result->responses()->last())->toBe('TAG1 OK EXPUNGE completed');
+    expect((string) $result->responses()->last())->toBe('TAG2 OK EXPUNGE completed');
 });
 
 test('uid expunge returns vanished uids separately from sequence numbers', function () {
     $connection = ImapConnection::fake([
-        '* OK Ready',
+        '* PREAUTH Ready',
+        'TAG1 OK SELECT completed',
         '* VANISHED 41:42',
         '* VANISHED 43',
-        'TAG1 OK UID EXPUNGE completed',
+        'TAG2 OK UID EXPUNGE completed',
     ]);
     $connection->connect('imap.example.com');
+    $connection->select('INBOX');
 
     $result = $connection->expunge([41, 42, 43]);
 
-    $connection->stream()->assertWritten("TAG1 UID EXPUNGE 41:43\r\n");
+    $connection->stream()->assertWritten("TAG2 UID EXPUNGE 41:43\r\n");
 
     expect($result->sequenceNumbers())->toBeEmpty();
     expect($result->vanished())->toHaveCount(2);
@@ -1808,25 +1893,29 @@ test('uid expunge returns vanished uids separately from sequence numbers', funct
 
 test('expunge can succeed without removing any messages', function () {
     $connection = ImapConnection::fake([
-        '* OK Ready',
-        'TAG1 OK EXPUNGE completed',
+        '* PREAUTH Ready',
+        'TAG1 OK SELECT completed',
+        'TAG2 OK EXPUNGE completed',
     ]);
     $connection->connect('imap.example.com');
+    $connection->select('INBOX');
 
     $result = $connection->expunge();
 
     expect($result->sequenceNumbers())->toBeEmpty();
     expect($result->vanished())->toBeEmpty();
     expect($result->responses())->toHaveCount(1);
-    expect((string) $result->responses()->first())->toBe('TAG1 OK EXPUNGE completed');
+    expect((string) $result->responses()->first())->toBe('TAG2 OK EXPUNGE completed');
 });
 
 test('expunge throws when the server rejects the command', function () {
     $connection = ImapConnection::fake([
-        '* OK Ready',
-        'TAG1 NO EXPUNGE denied',
+        '* PREAUTH Ready',
+        'TAG1 OK SELECT completed',
+        'TAG2 NO EXPUNGE denied',
     ]);
     $connection->connect('imap.example.com');
+    $connection->select('INBOX');
 
     expect(fn (): ExpungeResult => $connection->expunge())->toThrow(ImapCommandException::class);
 });
@@ -1855,7 +1944,7 @@ test('idle', function () {
     $stream->open();
 
     $stream->feed([
-        '* OK Welcome to IMAP',
+        '* PREAUTH Welcome to IMAP',
         '+ idling',
         'TAG1 OK IDLE completed',
     ]);
@@ -1873,17 +1962,19 @@ test('fetch', function () {
     $stream->open();
 
     $stream->feed([
-        '* OK Welcome to IMAP',
+        '* PREAUTH Welcome to IMAP',
+        'TAG1 OK SELECT completed',
         '* 1 FETCH (UID 123 FLAGS (\\Seen))',
-        'TAG1 OK UID FETCH completed',
+        'TAG2 OK UID FETCH completed',
     ]);
 
     $connection = new ImapConnection($stream);
     $connection->connect('imap.example.com');
+    $connection->select('INBOX');
 
     $responses = $connection->fetch(123, 'FLAGS');
 
-    $stream->assertWritten('TAG1 UID FETCH 123 (FLAGS)');
+    $stream->assertWritten('TAG2 UID FETCH 123 (FLAGS)');
 
     expect($responses)->toBeInstanceOf(FetchResult::class);
     expect($responses->messages()[0]->uid())->toBe(123);
@@ -1897,17 +1988,19 @@ test('fetch supports changed since with uid ranges', function () {
     $stream = new FakeStream;
     $stream->open();
     $stream->feed([
-        '* OK Welcome to IMAP',
+        '* PREAUTH Welcome to IMAP',
+        'TAG1 OK SELECT completed',
         '* 2 FETCH (UID 7 FLAGS (\\Seen) MODSEQ (43))',
-        'TAG1 OK FETCH completed',
+        'TAG2 OK FETCH completed',
     ]);
 
     $connection = new ImapConnection($stream);
     $connection->connect('imap.example.com');
+    $connection->select('INBOX');
 
     $result = $connection->fetch('1:*', 'FLAGS', modifiers: new ChangedSince(42));
 
-    $stream->assertWritten('TAG1 UID FETCH 1:* (FLAGS) (CHANGEDSINCE 42)');
+    $stream->assertWritten('TAG2 UID FETCH 1:* (FLAGS) (CHANGEDSINCE 42)');
     expect($result)->toBeInstanceOf(FetchResult::class);
     expect($result->messages()[0]->modSequence())->toBe(43);
     expect($result->vanishedUids()->all())->toBe([]);
@@ -1917,17 +2010,19 @@ test('fetch supports changed since with message numbers and a zero checkpoint', 
     $stream = new FakeStream;
     $stream->open();
     $stream->feed([
-        '* OK Welcome to IMAP',
+        '* PREAUTH Welcome to IMAP',
+        'TAG1 OK SELECT completed',
         '* 2 FETCH (FLAGS (\\Seen) MODSEQ (43))',
-        'TAG1 OK FETCH completed',
+        'TAG2 OK FETCH completed',
     ]);
 
     $connection = new ImapConnection($stream);
     $connection->connect('imap.example.com');
+    $connection->select('INBOX');
 
     $result = $connection->fetch([1, 2], 'FLAGS', identifier: ImapIdentifier::MessageNumber, modifiers: new ChangedSince(0));
 
-    $stream->assertWritten('TAG1 FETCH 1:2 (FLAGS) (CHANGEDSINCE 0)');
+    $stream->assertWritten('TAG2 FETCH 1:2 (FLAGS) (CHANGEDSINCE 0)');
     expect($result->messages())->toHaveCount(1);
     expect($result->messages()[0]->flags())->toBe(['\\Seen']);
     expect($result->messages()[0]->modSequence())->toBe(43);
@@ -1937,17 +2032,19 @@ test('fetch preserves raw responses while filtering unsolicited message data', f
     $stream = new FakeStream;
     $stream->open();
     $stream->feed([
-        '* OK Welcome to IMAP',
+        '* PREAUTH Welcome to IMAP',
+        'TAG1 OK SELECT completed',
         '* 4 EXISTS',
         '* 2 FETCH (FLAGS (\\Seen))',
         '* 3 FETCH (UID 7 FLAGS () MODSEQ (43))',
         '* VANISHED (EARLIER) 1:2',
         '* VANISHED 2,4,99',
-        'TAG1 OK FETCH completed',
+        'TAG2 OK FETCH completed',
     ]);
 
     $connection = new ImapConnection($stream);
     $connection->connect('imap.example.com');
+    $connection->select('INBOX');
 
     $result = $connection->fetch([1, 2, 4, 7], 'FLAGS', modifiers: new ChangedSince(42, vanished: true));
 
@@ -1966,13 +2063,15 @@ test('fetch can return vanished uids without fetched messages', function () {
     $stream = new FakeStream;
     $stream->open();
     $stream->feed([
-        '* OK Welcome to IMAP',
+        '* PREAUTH Welcome to IMAP',
+        'TAG1 OK SELECT completed',
         '* VANISHED (EARLIER) 1:2',
-        'TAG1 OK FETCH completed',
+        'TAG2 OK FETCH completed',
     ]);
 
     $connection = new ImapConnection($stream);
     $connection->connect('imap.example.com');
+    $connection->select('INBOX');
 
     $result = $connection->fetch([1, 2], 'FLAGS', modifiers: new ChangedSince(42, vanished: true));
 
@@ -1984,12 +2083,14 @@ test('fetch combines custom modifiers into one modifier list', function () {
     $stream = new FakeStream;
     $stream->open();
     $stream->feed([
-        '* OK Welcome to IMAP',
-        'TAG1 OK FETCH completed',
+        '* PREAUTH Welcome to IMAP',
+        'TAG1 OK SELECT completed',
+        'TAG2 OK FETCH completed',
     ]);
 
     $connection = new ImapConnection($stream);
     $connection->connect('imap.example.com');
+    $connection->select('INBOX');
 
     $custom = new class implements ModifierInterface
     {
@@ -2001,7 +2102,7 @@ test('fetch combines custom modifiers into one modifier list', function () {
 
     $result = $connection->fetch([1, 2], 'FLAGS', ImapIdentifier::Uid, new ChangedSince(42), $custom);
 
-    $stream->assertWritten('TAG1 UID FETCH 1:2 (FLAGS) (CHANGEDSINCE 42 X-CUSTOM)');
+    $stream->assertWritten('TAG2 UID FETCH 1:2 (FLAGS) (CHANGEDSINCE 42 X-CUSTOM)');
     expect($result->messages())->toBeEmpty();
     expect($result->vanishedUids()->all())->toBe([]);
 });
@@ -2010,12 +2111,14 @@ test('fetch throws when the server rejects a modifier', function () {
     $stream = new FakeStream;
     $stream->open();
     $stream->feed([
-        '* OK Welcome to IMAP',
-        'TAG1 BAD Unsupported FETCH modifier',
+        '* PREAUTH Welcome to IMAP',
+        'TAG1 OK SELECT completed',
+        'TAG2 BAD Unsupported FETCH modifier',
     ]);
 
     $connection = new ImapConnection($stream);
     $connection->connect('imap.example.com');
+    $connection->select('INBOX');
 
     expect(fn () => $connection->fetch(1, 'FLAGS', modifiers: new ChangedSince(42)))
         ->toThrow(ImapCommandException::class);
@@ -2023,9 +2126,11 @@ test('fetch throws when the server rejects a modifier', function () {
 
 test('fetch intersects huge vanished ranges before expanding uids', function (string $set, array $expected) {
     $connection = ImapConnection::fake([
-        '* OK Welcome', '* VANISHED (EARLIER) 1:4294967294', 'TAG1 OK FETCH completed',
+        '* PREAUTH Welcome',
+        'TAG1 OK SELECT completed', '* VANISHED (EARLIER) 1:4294967294', 'TAG2 OK FETCH completed',
     ]);
     $connection->connect('localhost');
+    $connection->select('INBOX');
 
     $result = $connection->fetch($set, 'FLAGS', modifiers: new ChangedSince(42, vanished: true));
 
@@ -2051,8 +2156,10 @@ test('login literal rejection does not expose credentials in exceptions', functi
         $connection->login($username, $password);
         fail('The literal must be rejected.');
     } catch (ImapCommandException $exception) {
-        expect($exception->getMessage())->not->toContain($username, $password);
-        expect((string) $exception->command())->not->toContain($username, $password);
+        expect($exception->getMessage())->not->toContain($username);
+        expect($exception->getMessage())->not->toContain($password);
+        expect((string) $exception->command())->not->toContain($username);
+        expect((string) $exception->command())->not->toContain($password);
         expect($exception->getMessage())->toContain('[redacted]');
     } finally {
         $connection->disconnect();

@@ -1,7 +1,9 @@
 <?php
 
+use DirectoryTree\Imap\Connection\Events\ResponseReceived;
 use DirectoryTree\Imap\Connection\ImapConnection;
 use DirectoryTree\Imap\Connection\Loggers\FakeLogger;
+use DirectoryTree\Imap\Connection\Responses\TaggedResponse;
 use DirectoryTree\Imap\Connection\Streams\FakeStream;
 use DirectoryTree\Imap\Connection\Streams\ImapStream;
 use DirectoryTree\Imap\Exceptions\ImapCapabilityException;
@@ -48,7 +50,14 @@ test('STARTTLS discards the greeting and requests fresh capabilities once on dem
         '* CAPABILITY IMAP4rev1 AUTH=PLAIN',
         'TAG2 OK CAPABILITY completed',
     ]);
+    $known = [];
+    $connection->listen(function () use ($connection, &$known) {
+        $known[] = $connection->capabilities()->isKnown();
+    });
+
     $connection->connect('imap.example.com', options: ['encryption' => 'starttls']);
+
+    expect($known)->toBe([true, false]);
     $connection->stream()->assertNotWritten('CAPABILITY');
 
     expect($connection->capabilities()->advertised())->toBe(['IMAP4REV1', 'AUTH=PLAIN']);
@@ -172,7 +181,7 @@ test('a listener can read cached capabilities but cannot issue commands', functi
     $connection->stream()->assertNotWritten('CAPABILITY');
 });
 
-test('a listener cannot start another capability request during a refresh', function () {
+test('listeners can read capabilities during a refresh without starting another request', function () {
     $connection = ImapConnection::fake([
         '* OK [CAPABILITY IMAP4rev1 IDLE] Ready',
         '* CAPABILITY IMAP4rev1 MOVE',
@@ -180,7 +189,7 @@ test('a listener cannot start another capability request during a refresh', func
     ]);
     $connection->connect('imap.example.com');
     $connection->listen(function () use ($connection) {
-        expect(fn () => $connection->capabilities())->toThrow(LogicException::class);
+        expect($connection->capabilities()->isKnown())->toBeFalse();
         expect(fn () => $connection->capability())->toThrow(LogicException::class);
     });
 
@@ -189,6 +198,26 @@ test('a listener cannot start another capability request during a refresh', func
     expect($connection->capabilities()->advertised())->toBe(['IMAP4REV1', 'MOVE']);
     $connection->stream()->assertWritten('TAG1 CAPABILITY');
     $connection->stream()->assertNotWritten('CAPABILITY');
+});
+
+test('login stops if a listener tries to reconnect during the capability lookup', function () {
+    $connection = ImapConnection::fake([
+        '* OK Ready',
+        '* CAPABILITY IMAP4rev1',
+        'TAG1 OK CAPABILITY completed',
+    ]);
+    $connection->connect('imap.example.com', options: ['encryption' => 'tls']);
+    $connection->listen(function (ResponseReceived $event) use ($connection) {
+        if ($event->response instanceof TaggedResponse) {
+            $connection->connect('other.example.com');
+        }
+    });
+
+    expect(fn () => $connection->login('user', 'secret'))->toThrow(LogicException::class, 'response listener');
+
+    $connection->stream()->assertWritten('TAG1 CAPABILITY');
+    $connection->stream()->assertNotWritten('LOGIN');
+    expect($connection->connected())->toBeFalse();
 });
 
 test('a refresh returns and caches the last capability list', function () {
@@ -279,6 +308,26 @@ test('login replaces the advertised capabilities with the tagged response code',
 
     expect($connection->capabilities()->advertised())->toBe(['IMAP4REV1', 'IDLE', 'MOVE']);
     $connection->stream()->assertNotWritten('CAPABILITY');
+});
+
+test('listeners see new capabilities only on the matching authentication reply', function () {
+    $connection = ImapConnection::fake([
+        '* OK [CAPABILITY IMAP4rev1 AUTH=PLAIN] Ready',
+        'tag1 OK [CAPABILITY IMAP4rev1 MOVE] Unrelated completion',
+        'TAG1 OK [CAPABILITY IMAP4rev1 IDLE] Logged in',
+    ]);
+    $connection->connect('imap.example.com', options: ['encryption' => 'tls']);
+    $advertised = [];
+    $connection->listen(function () use ($connection, &$advertised) {
+        $advertised[] = $connection->capabilities()->advertised();
+    });
+
+    $connection->login('user', 'secret');
+
+    expect($advertised)->toBe([
+        ['IMAP4REV1', 'AUTH=PLAIN'],
+        ['IMAP4REV1', 'IDLE'],
+    ]);
 });
 
 test('authenticate uses the capabilities returned after the final challenge', function () {
@@ -427,6 +476,10 @@ test('authentication without a capability code refreshes the list on demand', fu
         'TAG2 OK CAPABILITY completed',
     ]);
     $connection->connect('imap.example.com', options: ['encryption' => 'tls']);
+    $known = [];
+    $connection->listen(function () use ($connection, &$known) {
+        $known[] = $connection->capabilities()->isKnown();
+    });
 
     if ($command === 'LOGIN') {
         $connection->login('user', 'secret');
@@ -434,6 +487,7 @@ test('authentication without a capability code refreshes the list on demand', fu
         $connection->authenticate('XOAUTH2', 'token')->current();
     }
 
+    expect($known)->toBe([true, false]);
     $connection->stream()->assertNotWritten('CAPABILITY');
     expect($connection->capabilities()->advertised())->toBe(['IMAP4REV1', 'IDLE']);
     $connection->stream()->assertWritten("TAG2 CAPABILITY\r\n");
@@ -498,8 +552,9 @@ test('enabling rev2 permits non-synchronizing literals on a dual-version server'
         'TAG1 OK ENABLE completed',
         '* CAPABILITY IMAP4rev1 IMAP4rev2 ENABLE',
         'TAG2 OK CAPABILITY completed',
+        'TAG3 OK SELECT completed',
         '* SEARCH 7',
-        'TAG3 OK SEARCH completed',
+        'TAG4 OK SEARCH completed',
     ]);
     $connection->connect('imap.example.com');
 
@@ -510,9 +565,10 @@ test('enabling rev2 permits non-synchronizing literals on a dual-version server'
     expect($connection->capabilities()->isSupported('LITERAL-'))->toBeTrue();
 
     $connection->capability();
+    $connection->select('INBOX');
     $connection->search(['TEXT', ['{4+}', 'test']]);
 
-    $connection->stream()->assertWritten('TAG3 UID SEARCH TEXT {4+}');
+    $connection->stream()->assertWritten('TAG4 UID SEARCH TEXT {4+}');
 });
 
 test('only extensions confirmed by the server are enabled for the current connection', function () {

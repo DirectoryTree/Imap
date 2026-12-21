@@ -2,6 +2,7 @@
 
 namespace DirectoryTree\Imap\Support;
 
+use DirectoryTree\Imap\Enums\ImapCommandName;
 use InvalidArgumentException;
 use SensitiveParameter;
 
@@ -24,6 +25,20 @@ class Assert
     {
         if (preg_match('/[\x00-\x1F\x7F]/', $token)) {
             throw new InvalidArgumentException('IMAP command syntax cannot contain control characters.');
+        }
+    }
+
+    /**
+     * Ensure the extension command name is a single unreserved IMAP atom.
+     */
+    public static function isValidExtensionCommandName(string $name): void
+    {
+        $name = strtoupper($name);
+
+        if (! static::isAtom($name)
+            || ImapCommandName::tryFrom($name)
+            || in_array($name, ['UID', 'UNAUTHENTICATE', 'COMPRESS'], true)) {
+            throw new InvalidArgumentException('Invalid or reserved IMAP extension command name.');
         }
     }
 
