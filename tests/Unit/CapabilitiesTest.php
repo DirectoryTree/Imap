@@ -160,9 +160,3 @@ test('requiring a capability uses the same rules as checking support', function 
 
     expect(fn () => $capabilities->require('IDLE'))->toThrow(ImapCapabilityException::class, 'IDLE');
 });
-
-test('the former enabled check cannot silently return a truthy list', function () {
-    $capabilities = Capabilities::from('QRESYNC')->withEnabled('UTF8=ACCEPT');
-
-    expect(fn () => $capabilities->enabled('QRESYNC'))->toThrow(ArgumentCountError::class, 'isEnabled');
-});

@@ -2,7 +2,6 @@
 
 namespace DirectoryTree\Imap;
 
-use ArgumentCountError;
 use DirectoryTree\Imap\Connection\Responses\Response;
 use DirectoryTree\Imap\Connection\Responses\UntaggedResponse;
 use DirectoryTree\Imap\Connection\Tokens\Token;
@@ -92,11 +91,6 @@ readonly class Capabilities
      */
     public function enabled(): array
     {
-        // PHP would silently accept enabled($name) and any non-empty list would pass the check.
-        if (func_num_args() > 0) {
-            throw new ArgumentCountError('Use isEnabled() to check whether a capability is enabled.');
-        }
-
         return array_values($this->enabled);
     }
 
