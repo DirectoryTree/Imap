@@ -281,6 +281,26 @@ test('login replaces the advertised capabilities with the tagged response code',
     $connection->stream()->assertNotWritten('CAPABILITY');
 });
 
+test('listeners see new capabilities only on the matching authentication reply', function () {
+    $connection = ImapConnection::fake([
+        '* OK [CAPABILITY IMAP4rev1 AUTH=PLAIN] Ready',
+        'tag1 OK [CAPABILITY IMAP4rev1 MOVE] Unrelated completion',
+        'TAG1 OK [CAPABILITY IMAP4rev1 IDLE] Logged in',
+    ]);
+    $connection->connect('imap.example.com', options: ['encryption' => 'tls']);
+    $advertised = [];
+    $connection->listen(function () use ($connection, &$advertised) {
+        $advertised[] = $connection->capabilities()->advertised();
+    });
+
+    $connection->login('user', 'secret');
+
+    expect($advertised)->toBe([
+        ['IMAP4REV1', 'AUTH=PLAIN'],
+        ['IMAP4REV1', 'IDLE'],
+    ]);
+});
+
 test('authenticate uses the capabilities returned after the final challenge', function () {
     $connection = ImapConnection::fake([
         '* OK [CAPABILITY IMAP4rev1 AUTH=XOAUTH2] Ready',
@@ -498,8 +518,9 @@ test('enabling rev2 permits non-synchronizing literals on a dual-version server'
         'TAG1 OK ENABLE completed',
         '* CAPABILITY IMAP4rev1 IMAP4rev2 ENABLE',
         'TAG2 OK CAPABILITY completed',
+        'TAG3 OK SELECT completed',
         '* SEARCH 7',
-        'TAG3 OK SEARCH completed',
+        'TAG4 OK SEARCH completed',
     ]);
     $connection->connect('imap.example.com');
 
@@ -510,9 +531,10 @@ test('enabling rev2 permits non-synchronizing literals on a dual-version server'
     expect($connection->capabilities()->isSupported('LITERAL-'))->toBeTrue();
 
     $connection->capability();
+    $connection->select('INBOX');
     $connection->search(['TEXT', ['{4+}', 'test']]);
 
-    $connection->stream()->assertWritten('TAG3 UID SEARCH TEXT {4+}');
+    $connection->stream()->assertWritten('TAG4 UID SEARCH TEXT {4+}');
 });
 
 test('only extensions confirmed by the server are enabled for the current connection', function () {

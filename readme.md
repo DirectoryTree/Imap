@@ -66,6 +66,20 @@ tells the server to leave the message's read status unchanged.
 
 For fluent queries, MIME parsing and attachment handling, see [ImapEngine](https://imapengine.com).
 
+## Session state
+
+The connection throws a `LogicException` before sending a command that the current
+session doesn't allow. An `OK` greeting requires authentication before you can open
+a mailbox. A `PREAUTH` greeting means you're already authenticated.
+
+Call `enable()` after authentication and before your first `select()` or `examine()`.
+Once you've attempted to open a mailbox, you can't enable more extensions until
+you reconnect.
+
+Commands such as `search()` and `fetch()` require an open mailbox. If you try to
+switch mailboxes and the server rejects the selection, the previous mailbox is
+also closed. Select or examine a mailbox again before issuing message commands.
+
 ## Server capabilities
 
 Use `capabilities()` to get a read-only snapshot of the current connection.
@@ -102,8 +116,10 @@ The connection remembers the capabilities in the server greeting and discards th
 with the one in the server's `[CAPABILITY ...]` response code. If the server omits the
 list, the next call to `capabilities()` requests it.
 
-The connection picks up unsolicited `CAPABILITY` responses and `[CAPABILITY ...]` codes
-on untagged `OK` and `PREAUTH` replies before notifying listeners.
+Listeners see the updated list when they receive a successful authentication reply
+with a `[CAPABILITY ...]` code. The connection also applies unsolicited `CAPABILITY`
+responses and `[CAPABILITY ...]` codes on untagged `OK` and `PREAUTH` replies before
+notifying listeners.
 
 Call `capability()` to force a refresh and get the last raw `CAPABILITY` response.
 The connection uses the latest list once the command succeeds and preserves enabled
@@ -247,6 +263,16 @@ The connection now handles `send()`, `write()` and `read()` internally.
 If you configure a custom stream, keep a reference to the stream you pass to `ImapConnection`.
 In tests, `ImapConnection::fake()` still exposes `stream()` for queuing responses and checking
 what was written.
+
+### Command names
+
+Pass an `ImapCommandName` case when constructing an `ImapCommand`. For example,
+use `ImapCommandName::UidFetch` for `UID FETCH`. The command's `name()` method
+returns the enum case. Use `$command->name()->value` for the wire name and
+`$command->name()->isSensitive()` to check whether it carries credentials.
+
+`ImapIdentifier::command()` also accepts and returns an `ImapCommandName`.
+To check a pending command by name, use `$result->isPending(ImapCommandName::Enable)`.
 
 ### Capabilities
 

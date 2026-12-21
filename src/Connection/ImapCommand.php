@@ -2,6 +2,9 @@
 
 namespace DirectoryTree\Imap\Connection;
 
+use DirectoryTree\Imap\Connection\Responses\Response;
+use DirectoryTree\Imap\Connection\Responses\TaggedResponse;
+use DirectoryTree\Imap\Enums\ImapCommandName;
 use DirectoryTree\Imap\Support\Assert;
 use InvalidArgumentException;
 use Stringable;
@@ -27,7 +30,7 @@ class ImapCommand implements Stringable
      */
     public function __construct(
         protected string $tag,
-        protected string $command,
+        protected ImapCommandName $name,
         protected array $tokens = [],
     ) {}
 
@@ -40,11 +43,19 @@ class ImapCommand implements Stringable
     }
 
     /**
-     * Get the IMAP command.
+     * Get the IMAP command name.
      */
-    public function command(): string
+    public function name(): ImapCommandName
     {
-        return $this->command;
+        return $this->name;
+    }
+
+    /**
+     * Determine whether the response completes this command.
+     */
+    public function isCompletedBy(Response $response): bool
+    {
+        return $response instanceof TaggedResponse && $response->tag()->is($this->tag);
     }
 
     /**
@@ -70,7 +81,7 @@ class ImapCommand implements Stringable
 
         $lines = [];
 
-        $line = trim(new ImapCommandPart($this->tag).' '.new ImapCommandPart($this->command));
+        $line = trim(new ImapCommandPart($this->tag).' '.$this->name->value);
 
         foreach ($this->parts() as $token) {
             if (! is_array($token)) {
@@ -142,19 +153,11 @@ class ImapCommand implements Stringable
     }
 
     /**
-     * Determine if the command contains sensitive arguments.
-     */
-    public function isSensitive(): bool
-    {
-        return in_array(strtoupper($this->command), ['LOGIN', 'AUTHENTICATE'], true);
-    }
-
-    /**
      * Get a redacted version of the command for safe exposure.
      */
     public function redacted(): ImapCommand
     {
-        $command = new static($this->tag, $this->command, array_map(
+        $command = new static($this->tag, $this->name, array_map(
             function (mixed $token) {
                 return is_array($token)
                     ? [$token[0], '[redacted]']

@@ -8,7 +8,7 @@ use DirectoryTree\Imap\FetchedMessageData;
 
 test('filtering untagged responses by name preserves keys and server order', function () {
     $connection = ImapConnection::fake([
-        '* OK Ready',
+        '* PREAUTH Ready',
         '* 0 Exists',
         '* Ok [UIDVALIDITY 42] UIDs valid',
         '* 0 Recent',
@@ -62,15 +62,17 @@ test('fetch and store exclude updates outside the requested message set', functi
     $number = $identifier === ImapIdentifier::Uid ? 3 : 7;
     $stream = new FakeStream;
     $stream->feed([
-        '* OK Ready',
+        '* PREAUTH Ready',
+        'TAG1 OK SELECT completed',
         '* 99 FETCH (FLAGS (\\Answered))',
         '* 8 FETCH (UID 8 FLAGS (\\Flagged))',
         "* $number FETCH (UID $uid FLAGS (\\Seen))",
-        'TAG1 OK Completed',
+        'TAG2 OK Completed',
     ]);
 
     $connection = new ImapConnection($stream);
     $connection->connect('imap.example.com');
+    $connection->select('INBOX');
 
     $result = $command === 'fetch'
         ? $connection->fetch($set, 'FLAGS', identifier: $identifier)
@@ -93,14 +95,16 @@ test('fetch and store exclude updates outside the requested message set', functi
 test('sequence addressed results do not require a uid', function (string $command) {
     $stream = new FakeStream;
     $stream->feed([
-        '* OK Ready',
+        '* PREAUTH Ready',
+        'TAG1 OK SELECT completed',
         '* 8 FETCH (FLAGS (\\Flagged))',
         '* 7 FETCH (FLAGS (\\Seen))',
-        'TAG1 OK Completed',
+        'TAG2 OK Completed',
     ]);
 
     $connection = new ImapConnection($stream);
     $connection->connect('imap.example.com');
+    $connection->select('INBOX');
 
     $result = $command === 'fetch'
         ? $connection->fetch(7, 'FLAGS', identifier: ImapIdentifier::MessageNumber)
@@ -116,16 +120,18 @@ test('fetch and store filter large sparse message sets', function (string $comma
     $set = range(1, 1999, 2);
     $stream = new FakeStream;
     $stream->feed([
-        '* OK Ready',
+        '* PREAUTH Ready',
+        'TAG1 OK SELECT completed',
         '* 1 FETCH (UID 1 FLAGS (\\Seen))',
         '* 2 FETCH (UID 1000 FLAGS (\\Flagged))',
         '* 3 FETCH (UID 1001 FLAGS (\\Seen))',
         '* 4 FETCH (UID 1999 FLAGS (\\Seen))',
-        'TAG1 OK Completed',
+        'TAG2 OK Completed',
     ]);
 
     $connection = new ImapConnection($stream);
     $connection->connect('imap.example.com');
+    $connection->select('INBOX');
 
     $result = $command === 'fetch'
         ? $connection->fetch($set, 'FLAGS')
@@ -137,17 +143,19 @@ test('fetch and store filter large sparse message sets', function (string $comma
 test('fetch and store filter overlapping message ranges', function (string $command, ImapIdentifier $identifier) {
     $stream = new FakeStream;
     $stream->feed([
-        '* OK Ready',
+        '* PREAUTH Ready',
+        'TAG1 OK SELECT completed',
         '* 4 FETCH (UID 4 FLAGS (\\Flagged))',
         '* 7 FETCH (UID 7 FLAGS (\\Seen))',
         '* 10 FETCH (UID 10 FLAGS (\\Seen))',
         '* 17 FETCH (UID 17 FLAGS (\\Flagged))',
         '* 19 FETCH (UID 19 FLAGS (\\Seen))',
-        'TAG1 OK Completed',
+        'TAG2 OK Completed',
     ]);
 
     $connection = new ImapConnection($stream);
     $connection->connect('imap.example.com');
+    $connection->select('INBOX');
 
     $result = $command === 'fetch'
         ? $connection->fetch('10:5,1:7,20:18', 'FLAGS', identifier: $identifier)
@@ -159,13 +167,15 @@ test('fetch and store filter overlapping message ranges', function (string $comm
 test('server resolved sets do not discard potentially requested messages', function (string $set, string $command) {
     $stream = new FakeStream;
     $stream->feed([
-        '* OK Ready',
+        '* PREAUTH Ready',
+        'TAG1 OK SELECT completed',
         '* 3 FETCH (UID 7 FLAGS (\\Seen))',
-        'TAG1 OK Completed',
+        'TAG2 OK Completed',
     ]);
 
     $connection = new ImapConnection($stream);
     $connection->connect('imap.example.com');
+    $connection->select('INBOX');
 
     $result = $command === 'fetch'
         ? $connection->fetch($set, 'FLAGS')

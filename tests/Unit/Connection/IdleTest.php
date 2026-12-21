@@ -23,7 +23,7 @@ class TimedIdleSession extends IdleSession
 
 test('idle completion uses the supplied timeout', function (?int $timeout, int $expected, bool $consume) {
     $stream = new FakeStream;
-    $stream->feed(['* OK Welcome', '+ idling', '* 4 EXISTS', 'TAG1 OK IDLE completed']);
+    $stream->feed(['* PREAUTH Welcome', '+ idling', '* 4 EXISTS', 'TAG1 OK IDLE completed']);
     $connection = new class($stream) extends ImapConnection
     {
         protected function newIdleSession(ImapCommand $command): TimedIdleSession
@@ -72,7 +72,7 @@ test('idle completion uses the supplied timeout', function (?int $timeout, int $
 test('an idle session owns the connection until it finishes', function () {
     $stream = new FakeStream;
     $stream->open();
-    $stream->feed(['* OK Welcome', '+ idling', '* 4 EXISTS', 'TAG1 OK IDLE completed', 'TAG2 OK NOOP completed']);
+    $stream->feed(['* PREAUTH Welcome', '+ idling', '* 4 EXISTS', 'TAG1 OK IDLE completed', 'TAG2 OK NOOP completed']);
     $connection = new ImapConnection($stream);
     $connection->connect('localhost');
     $session = $connection->idle();
@@ -93,7 +93,7 @@ test('an idle session owns the connection until it finishes', function () {
 test('a session can finish before its responses are consumed', function () {
     $stream = new FakeStream;
     $stream->open();
-    $stream->feed(['* OK Welcome', '* 4 EXISTS', '+ idling', '* 3 EXPUNGE', 'TAG1 OK IDLE completed']);
+    $stream->feed(['* PREAUTH Welcome', '* 4 EXISTS', '+ idling', '* 3 EXPUNGE', 'TAG1 OK IDLE completed']);
     $connection = new ImapConnection($stream);
     $connection->connect('localhost');
     $session = $connection->idle();
@@ -108,7 +108,7 @@ test('a session can finish before its responses are consumed', function () {
 test('a session rejects competing response consumers', function () {
     $stream = new FakeStream;
     $stream->open();
-    $stream->feed(['* OK Welcome', '+ idling', '* 4 EXISTS']);
+    $stream->feed(['* PREAUTH Welcome', '+ idling', '* 4 EXISTS']);
     $connection = new ImapConnection($stream);
     $connection->connect('localhost');
     $session = $connection->idle();
@@ -122,7 +122,7 @@ test('a session rejects competing response consumers', function () {
 test('a disconnected session cannot consume responses from a new session', function () {
     $stream = new FakeStream;
     $stream->open();
-    $stream->feed(['* OK Welcome', '+ idling', '* 4 EXISTS']);
+    $stream->feed(['* PREAUTH Welcome', '+ idling', '* 4 EXISTS']);
     $connection = new ImapConnection($stream);
     $connection->connect('localhost');
     $session = $connection->idle();
@@ -130,7 +130,7 @@ test('a disconnected session cannot consume responses from a new session', funct
     $responses->current();
     $connection->disconnect();
 
-    $stream->feed(['* OK Welcome back', '+ idling', '* 5 EXISTS', 'TAG2 OK IDLE completed']);
+    $stream->feed(['* PREAUTH Welcome back', '+ idling', '* 5 EXISTS', 'TAG2 OK IDLE completed']);
     $connection->connect('localhost');
     $nextSession = $connection->idle();
 
@@ -149,7 +149,7 @@ test('a failed DONE write invalidates the session and closes the connection', fu
             return $data === "DONE\r\n" ? false : parent::fwrite($data);
         }
     };
-    $stream->feed(['* OK Welcome', '+ idling']);
+    $stream->feed(['* PREAUTH Welcome', '+ idling']);
     $connection = new ImapConnection($stream);
     $connection->connect('localhost');
     $session = $connection->idle();
@@ -162,7 +162,7 @@ test('a failed DONE write invalidates the session and closes the connection', fu
 test('a missing done acknowledgement invalidates the session and closes the connection', function () {
     $stream = new FakeStream;
     $stream->open();
-    $stream->feed(['* OK Welcome', '+ idling', '* 4 EXISTS']);
+    $stream->feed(['* PREAUTH Welcome', '+ idling', '* 4 EXISTS']);
     $connection = new ImapConnection($stream);
     $connection->connect('localhost');
     $session = $connection->idle();
@@ -181,7 +181,7 @@ test('idle preserves updates before continuation and while ending', function () 
     $stream = new FakeStream;
     $stream->open();
     $stream->feed([
-        '* OK Welcome',
+        '* PREAUTH Welcome',
         '* 4 EXISTS',
         '+ idling',
         '* 2 FETCH (FLAGS (\\Seen))',
@@ -211,7 +211,7 @@ test('idle preserves updates before continuation and while ending', function () 
 
 test('response listeners observe the entire idle exchange without consuming updates', function () {
     $connection = ImapConnection::fake([
-        '* OK Welcome',
+        '* PREAUTH Welcome',
         '+ idling',
         '* OK [ALERT] Quota exceeded',
         'TAG1 OK IDLE completed',
@@ -233,7 +233,7 @@ test('response listeners observe the entire idle exchange without consuming upda
 test('idle rejection is reported immediately', function () {
     $stream = new FakeStream;
     $stream->open();
-    $stream->feed(['* OK Welcome', 'TAG1 NO IDLE unavailable']);
+    $stream->feed(['* PREAUTH Welcome', 'TAG1 NO IDLE unavailable']);
     $connection = new ImapConnection($stream);
     $connection->connect('localhost');
 
@@ -246,7 +246,7 @@ test('idle rejection is reported immediately', function () {
 test('idle reports server shutdown as a closed connection', function () {
     $stream = new FakeStream;
     $stream->open();
-    $stream->feed(['* OK Welcome', '+ idling', '* BYE Server shutting down']);
+    $stream->feed(['* PREAUTH Welcome', '+ idling', '* BYE Server shutting down']);
     $connection = new ImapConnection($stream);
     $connection->connect('localhost');
 
@@ -256,6 +256,7 @@ test('idle reports server shutdown as a closed connection', function () {
         ->toThrow(ImapConnectionClosedException::class, '* BYE Server shutting down');
 
     expect($connection->connected())->toBeFalse();
+    expect(fn () => $connection->noop())->toThrow(ImapConnectionClosedException::class, '* BYE Server shutting down');
     expect($session->finish())->toBeEmpty();
     $stream->assertNotWritten('DONE');
 });
@@ -264,7 +265,7 @@ test('idle responses retain distinct generator keys across continuation', functi
     $stream = new FakeStream;
     $stream->open();
     $stream->feed([
-        '* OK Welcome', '* 4 EXISTS', '+ idling', '* 3 EXPUNGE', 'TAG1 OK IDLE completed',
+        '* PREAUTH Welcome', '* 4 EXISTS', '+ idling', '* 3 EXPUNGE', 'TAG1 OK IDLE completed',
     ]);
     $connection = new ImapConnection($stream);
     $connection->connect('localhost');
@@ -280,7 +281,7 @@ test('idle responses retain distinct generator keys across continuation', functi
 test('idle can finish after a read timeout without losing queued changes', function () {
     $stream = new FakeStream;
     $stream->open();
-    $stream->feed(['* OK Welcome', '+ idling', '* 4 EXISTS']);
+    $stream->feed(['* PREAUTH Welcome', '+ idling', '* 4 EXISTS']);
     $connection = new ImapConnection($stream);
     $connection->connect('localhost');
     $session = $connection->idle();
@@ -298,7 +299,7 @@ test('idle can finish after a read timeout without losing queued changes', funct
 });
 
 test('idle preserves a timeout thrown by a listener on the continuation', function () {
-    $connection = ImapConnection::fake(['* OK Welcome', '+ idling']);
+    $connection = ImapConnection::fake(['* PREAUTH Welcome', '+ idling']);
     $connection->connect('localhost');
 
     $exception = new ImapConnectionTimedOutException('Listener timed out');
@@ -316,7 +317,7 @@ test('idle preserves a timeout thrown by a listener on the continuation', functi
 test('a timeout before continuation closes the ambiguous session', function () {
     $stream = new FakeStream;
     $stream->open();
-    $stream->feed('* OK Welcome');
+    $stream->feed('* PREAUTH Welcome');
     $connection = new ImapConnection($stream);
     $connection->connect('localhost');
     $stream->setMeta('timed_out', true);
@@ -332,7 +333,7 @@ test('a timeout before continuation closes the ambiguous session', function () {
 test('failed idle completion is surfaced by finish', function () {
     $stream = new FakeStream;
     $stream->open();
-    $stream->feed(['* OK Welcome', '+ idling', '* 4 EXISTS', 'TAG1 NO IDLE failed']);
+    $stream->feed(['* PREAUTH Welcome', '+ idling', '* 4 EXISTS', 'TAG1 NO IDLE failed']);
     $connection = new ImapConnection($stream);
     $connection->connect('localhost');
     $session = $connection->idle();
@@ -347,7 +348,7 @@ test('finish preserves pre-continuation updates not yet consumed by the generato
     $stream = new FakeStream;
     $stream->open();
     $stream->feed([
-        '* OK Welcome', '* 4 EXISTS', '* 2 EXPUNGE', '+ idling',
+        '* PREAUTH Welcome', '* 4 EXISTS', '* 2 EXPUNGE', '+ idling',
         '* 3 EXISTS', 'TAG1 OK IDLE completed',
     ]);
     $connection = new ImapConnection($stream);
@@ -363,9 +364,27 @@ test('finish preserves pre-continuation updates not yet consumed by the generato
     expect($idle->valid())->toBeFalse();
 });
 
+test('the connection releases the IDLE handle when the exchange ends', function (string $status) {
+    $connection = ImapConnection::fake(['* PREAUTH Ready', '+ idling', "TAG1 $status IDLE completed"]);
+    $connection->connect('imap.example.com');
+
+    $idle = $connection->idle();
+    $handle = WeakReference::create($idle);
+
+    if ($status === 'OK') {
+        $idle->finish();
+    } else {
+        expect(fn () => $idle->finish())->toThrow(ImapCommandException::class);
+    }
+
+    unset($idle);
+
+    expect($handle->get())->toBeNull();
+})->with(['OK', 'NO', 'BAD']);
+
 test('idle restores the previous read timeout when the server ends the session', function (bool $finish, string $status) {
     $stream = new FakeStream;
-    $stream->feed(['* OK Welcome', '+ idling', "TAG1 {$status} IDLE completed", 'TAG2 OK NOOP completed']);
+    $stream->feed(['* PREAUTH Welcome', '+ idling', "TAG1 {$status} IDLE completed", 'TAG2 OK NOOP completed']);
     $connection = new ImapConnection($stream);
     $connection->connect('localhost', options: ['timeout' => 45]);
     $stream->setTimeout(37);

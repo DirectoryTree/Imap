@@ -3,20 +3,22 @@
 use DirectoryTree\Imap\Connection\ImapCommand;
 use DirectoryTree\Imap\Connection\ImapCommandLine;
 use DirectoryTree\Imap\Connection\Responses\Response;
+use DirectoryTree\Imap\Enums\ImapCommandName;
 use DirectoryTree\Imap\Exceptions\ImapCommandException;
 
-test('command exceptions redact authentication arguments without changing the original command', function (string $name) {
+test('command exceptions redact authentication arguments without changing the original command', function (ImapCommandName $name) {
     $command = new ImapCommand('A001', $name, ['user', 'secret']);
 
     $exception = ImapCommandException::make($command, new Response([]));
 
-    expect($exception->getMessage())->toContain("A001 {$name} [redacted] [redacted]");
+    expect($exception->getMessage())->toContain("A001 {$name->value} [redacted] [redacted]");
+    expect($exception->command()->name())->toBe($name);
     expect($exception->command()->tokens())->toBe(['[redacted]', '[redacted]']);
     expect($command->tokens())->toBe(['user', 'secret']);
-})->with(['login', 'Authenticate']);
+})->with([ImapCommandName::Login, ImapCommandName::Authenticate]);
 
 test('command exceptions preserve ordinary command arguments', function () {
-    $command = new ImapCommand('A001', 'SELECT', ['INBOX']);
+    $command = new ImapCommand('A001', ImapCommandName::Select, ['INBOX']);
 
     $exception = ImapCommandException::make($command, new Response([]));
 
@@ -24,23 +26,22 @@ test('command exceptions preserve ordinary command arguments', function () {
     expect($exception->command())->toBe($command);
 });
 
-test('compile rejects control characters in command syntax', function (string $tag, string $command, array $tokens) {
-    expect(fn () => (new ImapCommand($tag, $command, $tokens))->compile())
+test('compile rejects control characters in command syntax', function (string $tag, ImapCommandName $name, array $tokens) {
+    expect(fn () => (new ImapCommand($tag, $name, $tokens))->compile())
         ->toThrow(InvalidArgumentException::class);
 })->with([
-    ["A001\r\nX1 NOOP", 'NOOP', []],
-    ['A001', "NOOP\r\nX1 NOOP", []],
-    ['A001', 'UID SEARCH', ["UID 1\r\nX1 SELECT Secret"]],
-    ['A001', 'NOOP', ["foo\rbar"]],
-    ['A001', 'NOOP', ["foo\nbar"]],
-    ['A001', 'NOOP', ["foo\0bar"]],
-    ['A001', 'APPEND', [["{5}\r\nX1 NOOP", 'hello']]],
-    ['A001', 'APPEND', [['{5}', 'hello'], "foo\r\nX1 NOOP"]],
+    ["A001\r\nX1 NOOP", ImapCommandName::Noop, []],
+    ['A001', ImapCommandName::UidSearch, ["UID 1\r\nX1 SELECT Secret"]],
+    ['A001', ImapCommandName::Noop, ["foo\rbar"]],
+    ['A001', ImapCommandName::Noop, ["foo\nbar"]],
+    ['A001', ImapCommandName::Noop, ["foo\0bar"]],
+    ['A001', ImapCommandName::Append, [["{5}\r\nX1 NOOP", 'hello']]],
+    ['A001', ImapCommandName::Append, [['{5}', 'hello'], "foo\r\nX1 NOOP"]],
 ]);
 
 test('compile preserves control characters in literal content', function () {
     $literal = "Subject: Test\r\n\r\nX1 NOOP\r\n";
-    $command = new ImapCommand('A001', 'APPEND', ['"INBOX"', ['{'.strlen($literal).'}', $literal]]);
+    $command = new ImapCommand('A001', ImapCommandName::Append, ['"INBOX"', ['{'.strlen($literal).'}', $literal]]);
 
     $lines = $command->compile();
 
@@ -49,7 +50,7 @@ test('compile preserves control characters in literal content', function () {
 });
 
 test('compile returns correct command lines for no tokens', function () {
-    $cmd = new ImapCommand('A001', 'NOOP');
+    $cmd = new ImapCommand('A001', ImapCommandName::Noop);
 
     $lines = $cmd->compile();
 
@@ -60,7 +61,7 @@ test('compile returns correct command lines for no tokens', function () {
 });
 
 test('compile returns correct command lines for string tokens', function () {
-    $cmd = new ImapCommand('A002', 'LOGIN', ['user', 'pass']);
+    $cmd = new ImapCommand('A002', ImapCommandName::Login, ['user', 'pass']);
 
     $lines = $cmd->compile();
 
@@ -69,7 +70,7 @@ test('compile returns correct command lines for string tokens', function () {
 });
 
 test('redacted returns command lines with tokens redacted for safety', function () {
-    $cmd = new ImapCommand('A002', 'LOGIN', ['user', 'pass']);
+    $cmd = new ImapCommand('A002', ImapCommandName::Login, ['user', 'pass']);
 
     $lines = $cmd->redacted()->compile();
 
@@ -78,7 +79,7 @@ test('redacted returns command lines with tokens redacted for safety', function 
 });
 
 test('redacted preserves literal framing while hiding its contents', function () {
-    $cmd = new ImapCommand('A002', 'LOGIN', [['{4}', 'user']]);
+    $cmd = new ImapCommand('A002', ImapCommandName::Login, [['{4}', 'user']]);
 
     $lines = $cmd->redacted()->compile();
 
@@ -88,7 +89,8 @@ test('redacted preserves literal framing while hiding its contents', function ()
 });
 
 test('compile returns correct command lines with a literal token', function () {
-    $cmd = new ImapCommand('A003', 'APPEND "INBOX"', [
+    $cmd = new ImapCommand('A003', ImapCommandName::Append, [
+        '"INBOX"',
         ['{12}', 'literal-data'],
     ]);
 
@@ -102,7 +104,8 @@ test('compile returns correct command lines with a literal token', function () {
 });
 
 test('compile marks non-synchronizing literal command lines', function () {
-    $cmd = new ImapCommand('A003', 'APPEND "INBOX"', [
+    $cmd = new ImapCommand('A003', ImapCommandName::Append, [
+        '"INBOX"',
         ['{12+}', 'literal-data'],
     ]);
 
@@ -115,22 +118,22 @@ test('compile marks non-synchronizing literal command lines', function () {
 });
 
 test('compile returns correct command lines with multiple tokens including a literal', function () {
-    $cmd = new ImapCommand('A004', 'COMMAND', [
-        'TOKEN1',
+    $cmd = new ImapCommand('A004', ImapCommandName::UidSearch, [
+        'SUBJECT',
         ['{3}', 'LIT'],
-        'TOKEN2',
+        'UNSEEN',
     ]);
 
     $lines = $cmd->compile();
 
     expect($lines)->toHaveCount(2);
-    expect((string) $lines[0])->toBe('A004 COMMAND TOKEN1 {3}');
+    expect((string) $lines[0])->toBe('A004 UID SEARCH SUBJECT {3}');
     expect($lines[0]->synchronizing)->toBeTrue();
-    expect((string) $lines[1])->toBe('LIT TOKEN2');
+    expect((string) $lines[1])->toBe('LIT UNSEEN');
 });
 
 test('compile tracks synchronization and required capabilities for each command line', function () {
-    $cmd = new ImapCommand('A004', 'COMMAND', [
+    $cmd = new ImapCommand('A004', ImapCommandName::Rename, [
         ['{5+}', 'FIRST'],
         ['{6}', 'SECOND'],
     ]);
@@ -138,7 +141,7 @@ test('compile tracks synchronization and required capabilities for each command 
     $lines = $cmd->compile();
 
     expect($lines)->toHaveCount(3);
-    expect((string) $lines[0])->toBe('A004 COMMAND {5+}');
+    expect((string) $lines[0])->toBe('A004 RENAME {5+}');
     expect($lines[0]->synchronizing)->toBeFalse();
     expect($lines[0]->capability)->toBe('LITERAL-');
     expect((string) $lines[1])->toBe('FIRST {6}');
@@ -150,7 +153,8 @@ test('compile tracks synchronization and required capabilities for each command 
 });
 
 test('to string returns the command lines joined by CRLF', function () {
-    $cmd = new ImapCommand('A003', 'APPEND "INBOX"', [
+    $cmd = new ImapCommand('A003', ImapCommandName::Append, [
+        '"INBOX"',
         ['{12}', 'literal-data'],
     ]);
 
@@ -160,7 +164,7 @@ test('to string returns the command lines joined by CRLF', function () {
 });
 
 test('compile caches result on subsequent calls', function () {
-    $cmd = new ImapCommand('A005', 'NOOP');
+    $cmd = new ImapCommand('A005', ImapCommandName::Noop);
 
     $firstCall = $cmd->compile();
     $secondCall = $cmd->compile();
@@ -169,7 +173,7 @@ test('compile caches result on subsequent calls', function () {
 });
 
 test('compile rejects malformed literal tokens', function (array $token) {
-    $cmd = new ImapCommand('A001', 'APPEND', [$token]);
+    $cmd = new ImapCommand('A001', ImapCommandName::Append, [$token]);
 
     expect(fn () => $cmd->compile())->toThrow(InvalidArgumentException::class, 'Invalid IMAP literal token.');
 })->with([
@@ -180,7 +184,7 @@ test('compile rejects malformed literal tokens', function (array $token) {
 ]);
 
 test('compile rejects invalid literal markers', function (string $marker) {
-    $cmd = new ImapCommand('A001', 'APPEND', [[$marker, 'test']]);
+    $cmd = new ImapCommand('A001', ImapCommandName::Append, [[$marker, 'test']]);
 
     expect(fn () => $cmd->compile())->toThrow(InvalidArgumentException::class, 'Invalid IMAP literal marker.');
 })->with([
@@ -189,7 +193,7 @@ test('compile rejects invalid literal markers', function (string $marker) {
 ]);
 
 test('compile preserves control characters inside literal contents', function () {
-    $cmd = new ImapCommand('A001', 'APPEND', [['{12}', "hello\r\nworld"]]);
+    $cmd = new ImapCommand('A001', ImapCommandName::Append, [['{12}', "hello\r\nworld"]]);
 
     $lines = $cmd->compile();
 

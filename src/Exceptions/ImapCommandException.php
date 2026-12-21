@@ -23,7 +23,7 @@ class ImapCommandException extends Exception
      */
     public static function make(#[SensitiveParameter] ImapCommand $command, Response $response): static
     {
-        if ($command->isSensitive()) {
+        if ($command->name()->isSensitive()) {
             $command = $command->redacted();
         }
 

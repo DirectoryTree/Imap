@@ -12,7 +12,7 @@ test('select returns typed condstore metadata', function () {
     $stream = new FakeStream;
     $stream->open();
     $stream->feed([
-        '* OK Welcome to IMAP',
+        '* PREAUTH Welcome to IMAP',
         '* 3 EXISTS',
         '* 0 RECENT',
         '* OK [UIDVALIDITY 777] UIDs valid',
@@ -41,7 +41,7 @@ test('select reports when mod sequences are unavailable', function () {
     $stream = new FakeStream;
     $stream->open();
     $stream->feed([
-        '* OK Welcome to IMAP',
+        '* PREAUTH Welcome to IMAP',
         '* OK [NOMODSEQ] No persistent mod sequences',
         'TAG1 OK SELECT completed',
     ]);
@@ -59,7 +59,7 @@ test('select does not assume mod sequences are supported without a response code
     $stream = new FakeStream;
     $stream->open();
     $stream->feed([
-        '* OK Welcome to IMAP',
+        '* PREAUTH Welcome to IMAP',
         '* OK [UIDVALIDITY 777] UIDs valid',
         'TAG1 OK SELECT completed',
     ]);
@@ -77,7 +77,7 @@ test('quick resync selection includes the saved checkpoint', function () {
     $stream = new FakeStream;
     $stream->open();
     $stream->feed([
-        '* OK Welcome to IMAP',
+        '* PREAUTH Welcome to IMAP',
         '* 1 FETCH (UID 3 FLAGS (\\Seen) MODSEQ (43))',
         '* VANISHED (EARLIER) 2',
         'TAG1 OK SELECT completed',
@@ -97,7 +97,7 @@ test('quick resync selection includes the saved checkpoint', function () {
 
 test('selection ignores response names in status text', function () {
     $connection = ImapConnection::fake([
-        '* OK Welcome',
+        '* PREAUTH Welcome',
         '* 4 EXISTS',
         '* OK EXISTS updated',
         '* OK FETCH completed',
@@ -115,7 +115,7 @@ test('selection ignores response names in status text', function () {
 
 test('quick resync only applies changes after the previous folder closes', function () {
     $connection = ImapConnection::fake([
-        '* OK Welcome',
+        '* PREAUTH Welcome',
         '* ENABLED QRESYNC', 'TAG1 OK ENABLE completed',
         '* OK [UIDVALIDITY 111]', 'TAG2 OK SELECT completed',
         '* 6 FETCH (UID 42 FLAGS (\\Seen) MODSEQ (44))',
@@ -156,7 +156,7 @@ test('enable sends one or more capabilities', function () {
     $stream = new FakeStream;
     $stream->open();
     $stream->feed([
-        '* OK Welcome to IMAP',
+        '* PREAUTH Welcome to IMAP',
         '* ENABLED QRESYNC',
         'TAG1 OK ENABLE completed',
     ]);
@@ -174,18 +174,20 @@ test('fetch changes returns changed and vanished messages', function () {
     $stream = new FakeStream;
     $stream->open();
     $stream->feed([
-        '* OK Welcome to IMAP',
+        '* PREAUTH Welcome to IMAP',
+        'TAG1 OK SELECT completed',
         '* 2 FETCH (UID 7 FLAGS (\\Seen) MODSEQ (43))',
         '* VANISHED (EARLIER) 3:4,6',
-        'TAG1 OK FETCH completed',
+        'TAG2 OK FETCH completed',
     ]);
 
     $connection = new ImapConnection($stream);
     $connection->connect('imap.example.com');
+    $connection->select('INBOX');
 
     $changes = $connection->fetch([1, 2, 3, 4, 6, 7], 'FLAGS', modifiers: new ChangedSince(42, vanished: true));
 
-    $stream->assertWritten('TAG1 UID FETCH 1:4,6:7 (FLAGS) (CHANGEDSINCE 42 VANISHED)');
+    $stream->assertWritten('TAG2 UID FETCH 1:4,6:7 (FLAGS) (CHANGEDSINCE 42 VANISHED)');
     expect($changes->messages())->toHaveCount(1);
     expect($changes->messages()[0]->uid())->toBe(7);
     expect($changes->messages()[0]->flags())->toBe(['\\Seen']);
@@ -200,17 +202,19 @@ test('conditional store returns updated messages', function () {
     $stream = new FakeStream;
     $stream->open();
     $stream->feed([
-        '* OK Welcome to IMAP',
+        '* PREAUTH Welcome to IMAP',
+        'TAG1 OK SELECT completed',
         '* 2 FETCH (UID 7 FLAGS (\\Seen \\Flagged) MODSEQ (44))',
-        'TAG1 OK STORE completed',
+        'TAG2 OK STORE completed',
     ]);
 
     $connection = new ImapConnection($stream);
     $connection->connect('imap.example.com');
+    $connection->select('INBOX');
 
     $result = $connection->store(7, '\\Flagged', modifiers: new UnchangedSince(43));
 
-    $stream->assertWritten('TAG1 UID STORE 7 (UNCHANGEDSINCE 43) +FLAGS.SILENT (\\Flagged)');
+    $stream->assertWritten('TAG2 UID STORE 7 (UNCHANGEDSINCE 43) +FLAGS.SILENT (\\Flagged)');
     expect($result->response()->successful())->toBeTrue();
     expect($result->modified()->all())->toBe([]);
     expect($result->messages())->toHaveCount(1);
@@ -221,12 +225,14 @@ test('conditional store returns conflicting message uids', function () {
     $stream = new FakeStream;
     $stream->open();
     $stream->feed([
-        '* OK Welcome to IMAP',
-        'TAG1 NO [MODIFIED 8:9] Conditional STORE failed',
+        '* PREAUTH Welcome to IMAP',
+        'TAG1 OK SELECT completed',
+        'TAG2 NO [MODIFIED 8:9] Conditional STORE failed',
     ]);
 
     $connection = new ImapConnection($stream);
     $connection->connect('imap.example.com');
+    $connection->select('INBOX');
 
     $result = $connection->store([7, 8, 9], '\\Seen', modifiers: new UnchangedSince(43));
 
@@ -237,7 +243,7 @@ test('conditional store returns conflicting message uids', function () {
 test('the maximum rfc7162 checkpoint round trips without losing precision', function () {
     $stream = new FakeStream;
     $stream->feed([
-        '* OK Ready',
+        '* PREAUTH Ready',
         '* ENABLED QRESYNC',
         'TAG1 OK ENABLE completed',
         '* OK [HIGHESTMODSEQ 9223372036854775807] Highest',
@@ -264,11 +270,13 @@ test('the maximum rfc7162 checkpoint round trips without losing precision', func
 
 test('large vanished ranges can be consumed without expanding the entire response', function () {
     $connection = ImapConnection::fake([
-        '* OK Welcome',
+        '* PREAUTH Welcome',
+        'TAG1 OK SELECT completed',
         '* VANISHED (EARLIER) 1:4294967295',
-        'TAG1 OK FETCH completed',
+        'TAG2 OK FETCH completed',
     ]);
     $connection->connect('imap.example.com');
+    $connection->select('INBOX');
 
     $result = $connection->fetch('1:*', 'FLAGS', modifiers: new ChangedSince(1, true));
     $connection->disconnect();
@@ -282,10 +290,12 @@ test('large vanished ranges can be consumed without expanding the entire respons
 
 test('large modified ranges do not expand when checking a rejected store', function () {
     $connection = ImapConnection::fake([
-        '* OK Welcome',
-        'TAG1 NO [MODIFIED 1:4294967295] Conditional STORE failed',
+        '* PREAUTH Welcome',
+        'TAG1 OK SELECT completed',
+        'TAG2 NO [MODIFIED 1:4294967295] Conditional STORE failed',
     ]);
     $connection->connect('imap.example.com');
+    $connection->select('INBOX');
 
     $result = $connection->store('1:*', '\\Seen', modifiers: new UnchangedSince(1));
     $connection->disconnect();

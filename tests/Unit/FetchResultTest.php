@@ -10,13 +10,15 @@ use DirectoryTree\Imap\Vanished;
 
 test('fetch applies later flag and modification sequence updates while preserving the original replies', function () {
     $connection = ImapConnection::fake([
-        '* OK Ready',
+        '* PREAUTH Ready',
+        'TAG1 OK SELECT completed',
         '* 2 FETCH (UID 7 FLAGS (\Seen) MODSEQ (4) BODY[TEXT]<0> "abc")',
         '* 2 FETCH (MODSEQ (6))',
         '* 2 FETCH (UID 7 FLAGS (\Seen \Flagged))',
-        'TAG1 OK Fetched',
+        'TAG2 OK Fetched',
     ]);
     $connection->connect('imap.example.com');
+    $connection->select('INBOX');
 
     $result = $connection->fetch(7, 'BODY[TEXT]<0.3>');
     $message = $result->messages()->first();
@@ -32,7 +34,8 @@ test('fetch applies later flag and modification sequence updates while preservin
 
 test('fetch matches requested items across interleaved replies for different messages', function () {
     $connection = ImapConnection::fake([
-        '* OK Ready',
+        '* PREAUTH Ready',
+        'TAG1 OK SELECT completed',
         '* 1 FETCH (FLAGS (\Deleted))',
         '* 1 FETCH (UID 7 BODY[TEXT] "first")',
         '* 2 FETCH (UID 9 BODY[TEXT] "second")',
@@ -40,9 +43,10 @@ test('fetch matches requested items across interleaved replies for different mes
         '* 2 FETCH (MODSEQ (8))',
         '* 1 FETCH (MODSEQ (6))',
         '* 4 FETCH (UID 13 FLAGS (\Seen))',
-        'TAG1 OK Fetched',
+        'TAG2 OK Fetched',
     ]);
     $connection->connect('imap.example.com');
+    $connection->select('INBOX');
 
     $messages = $connection->fetch([7, 9, 13], ['BODY.PEEK[TEXT]', 'MODSEQ'])->messages();
 
@@ -56,14 +60,16 @@ test('fetch matches requested items across interleaved replies for different mes
 
 test('uid fetch stops matching by sequence number after a removal', function (string $removal) {
     $connection = ImapConnection::fake([
-        '* OK Ready',
+        '* PREAUTH Ready',
+        'TAG1 OK SELECT completed',
         '* 2 FETCH (UID 7 FLAGS (\Seen))',
         '* 2 FETCH (MODSEQ (6))',
         $removal,
         '* 2 FETCH (FLAGS () MODSEQ (8))',
-        'TAG1 OK Fetched',
+        'TAG2 OK Fetched',
     ]);
     $connection->connect('imap.example.com');
+    $connection->select('INBOX');
 
     $message = $connection->fetch(7, 'FLAGS')->messages()->first();
 
@@ -73,13 +79,15 @@ test('uid fetch stops matching by sequence number after a removal', function (st
 
 test('historical removals leave current fetch sequence numbers intact', function () {
     $connection = ImapConnection::fake([
-        '* OK Ready',
+        '* PREAUTH Ready',
+        'TAG1 OK SELECT completed',
         '* 2 FETCH (UID 7 FLAGS (\Seen))',
         '* VANISHED (EARLIER) 3:4',
         '* 2 FETCH (MODSEQ (6))',
-        'TAG1 OK Fetched',
+        'TAG2 OK Fetched',
     ]);
     $connection->connect('imap.example.com');
+    $connection->select('INBOX');
 
     $result = $connection->fetch([3, 7], 'FLAGS', modifiers: new ChangedSince(4, vanished: true));
 
@@ -89,16 +97,18 @@ test('historical removals leave current fetch sequence numbers intact', function
 
 test('uid fetch follows an explicit uid when its sequence number changes', function () {
     $connection = ImapConnection::fake([
-        '* OK Ready',
+        '* PREAUTH Ready',
+        'TAG1 OK SELECT completed',
         '* 2 FETCH (UID 7 BODY[TEXT] "first")',
         '* 1 EXPUNGE',
         '* 2 FETCH (UID 9 BODY[TEXT] "second")',
         '* 1 FETCH (UID 7 FLAGS ())',
         '* 2 FETCH (MODSEQ (8))',
         '* 1 FETCH (MODSEQ (6))',
-        'TAG1 OK Fetched',
+        'TAG2 OK Fetched',
     ]);
     $connection->connect('imap.example.com');
+    $connection->select('INBOX');
 
     $messages = $connection->fetch([7, 9], 'BODY[TEXT]')->messages();
 
@@ -110,12 +120,14 @@ test('uid fetch follows an explicit uid when its sequence number changes', funct
 
 test('message number fetch combines split attributes without requiring a uid', function () {
     $connection = ImapConnection::fake([
-        '* OK Ready',
+        '* PREAUTH Ready',
+        'TAG1 OK SELECT completed',
         '* 2 FETCH (FLAGS ())',
         '* 2 FETCH (MODSEQ (6))',
-        'TAG1 OK Fetched',
+        'TAG2 OK Fetched',
     ]);
     $connection->connect('imap.example.com');
+    $connection->select('INBOX');
 
     $messages = $connection->fetch(2, ['FLAGS', 'MODSEQ'], ImapIdentifier::MessageNumber)->messages();
 
