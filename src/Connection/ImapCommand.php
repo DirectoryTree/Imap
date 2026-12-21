@@ -2,11 +2,17 @@
 
 namespace DirectoryTree\Imap\Connection;
 
+use DirectoryTree\Imap\Support\Assert;
 use InvalidArgumentException;
 use Stringable;
 
 class ImapCommand implements Stringable
 {
+    /**
+     * Redacted commands retain the original literal markers for display.
+     */
+    protected bool $redacted = false;
+
     /**
      * The compiled command lines.
      *
@@ -67,40 +73,54 @@ class ImapCommand implements Stringable
         $line = trim(new CommandPart($this->tag).' '.new CommandPart($this->command));
 
         foreach ($this->parts() as $token) {
-            if (is_array($token)) {
-                // For tokens provided as arrays, the first element is a placeholder
-                // (for example, "{20}") that signals a literal value will follow.
-                // The second element holds the actual literal content.
-                if (count($token) !== 2 || ! is_string($token[0]) || ! is_string($token[1])) {
-                    throw new InvalidArgumentException('Invalid IMAP literal token.');
-                }
-
-                [$length, $literal] = $token;
-
-                $length = (string) new CommandPart($length);
-
-                if (! preg_match('/\A\(?\{\d+\+?\}\z/', $length)) {
-                    throw new InvalidArgumentException('Invalid IMAP literal marker.');
-                }
-
-                if (str_contains($literal, "\0")) {
-                    throw new InvalidArgumentException('IMAP strings cannot contain NUL bytes.');
-                }
-
-                $lines[] = new ImapCommandLine(
-                    value: $line.$length,
-                    synchronizing: ! str_contains($length, '+'),
-                );
-
-                $line = $literal;
-            } else {
+            if (! is_array($token)) {
                 $line .= new CommandPart($token);
+
+                continue;
             }
+
+            Assert::isValidLiteralToken($token);
+
+            [$marker, $literal] = $token;
+
+            $size = $this->parseLiteralSize($marker);
+
+            if (! $this->redacted) {
+                Assert::hasValidLiteralSize($literal, $size);
+            }
+
+            Assert::hasNoNullBytes($literal);
+
+            $synchronizing = ! str_contains($marker, '+');
+
+            $lines[] = new ImapCommandLine(
+                value: $line.$marker,
+                synchronizing: $synchronizing,
+                capability: match (true) {
+                    $synchronizing => null,
+                    $size > 4096 => 'LITERAL+',
+                    default => 'LITERAL-',
+                },
+            );
+
+            $line = $literal;
         }
 
         $lines[] = new ImapCommandLine($line);
 
         return $this->compiled = $lines;
+    }
+
+    /**
+     * Parse the byte count declared by a literal marker.
+     */
+    protected function parseLiteralSize(string $marker): int
+    {
+        if (! preg_match('/\A\(?\{(\d+)\+?\}\z/', $marker, $matches)) {
+            throw new InvalidArgumentException('Invalid IMAP literal marker.');
+        }
+
+        return (int) $matches[1];
     }
 
     /**
@@ -134,13 +154,17 @@ class ImapCommand implements Stringable
      */
     public function redacted(): ImapCommand
     {
-        return new static($this->tag, $this->command, array_map(
+        $command = new static($this->tag, $this->command, array_map(
             function (mixed $token) {
                 return is_array($token)
                     ? [$token[0], '[redacted]']
                     : '[redacted]';
             }, $this->tokens)
         );
+
+        $command->redacted = true;
+
+        return $command;
     }
 
     /**

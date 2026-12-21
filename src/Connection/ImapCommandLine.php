@@ -12,6 +12,7 @@ class ImapCommandLine implements Stringable
     public function __construct(
         public string $value,
         public bool $synchronizing = false,
+        public ?string $capability = null,
     ) {}
 
     /**

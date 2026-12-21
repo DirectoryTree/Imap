@@ -243,6 +243,10 @@ readonly class Capabilities
             return $this->isAdvertised('QRESYNC') || $this->isEnabled('QRESYNC');
         }
 
+        if ($capability === 'LITERAL-' && $this->isAdvertised('LITERAL+')) {
+            return true;
+        }
+
         return $this->usesImap4Rev2()
             && in_array($capability, static::IMAP4REV2_CAPABILITIES, true);
     }

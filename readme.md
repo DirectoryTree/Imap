@@ -234,6 +234,11 @@ Include `ALL` to read the matches through `identifiers()`. With `SAVE` alone, `r
 IMAP4rev2 includes these options. IMAP4rev1 servers need `ESEARCH` for result values
 and `SEARCHRES` for `SAVE`.
 
+When passing a literal to `search()` or `sort()`, use its byte count. For example,
+`['{5}', 'café']` waits for the server to signal that it's ready. The `{5+}` form
+sends the text immediately and requires `LITERAL-`, `LITERAL+` or an active IMAP4rev2
+session. Only `LITERAL+` allows this form above 4,096 bytes.
+
 ## Connection API changes in v2
 
 Use the connection's command methods to send commands and `listen()` to observe replies.

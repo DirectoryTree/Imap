@@ -905,6 +905,12 @@ class ImapConnection implements ConnectionInterface
 
         $lines = $command->compile();
 
+        foreach ($lines as $line) {
+            if ($line->capability !== null) {
+                $this->capabilities()->require($line->capability);
+            }
+        }
+
         $sensitive = $command->isSensitive();
 
         if ($sensitive) {
