@@ -123,7 +123,7 @@ interface ConnectionInterface
     public function expunge(array|int|string|null $uids = null): ExpungeResult;
 
     /**
-     * Get the server's advertised capabilities, requesting them only when unknown.
+     * Get the advertised and enabled capabilities, requesting the advertised list only when unknown.
      */
     public function capabilities(): Capabilities;
 

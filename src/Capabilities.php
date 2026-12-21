@@ -2,6 +2,7 @@
 
 namespace DirectoryTree\Imap;
 
+use ArgumentCountError;
 use DirectoryTree\Imap\Connection\Responses\Response;
 use DirectoryTree\Imap\Connection\Responses\UntaggedResponse;
 use DirectoryTree\Imap\Connection\Tokens\Token;
@@ -32,30 +33,34 @@ readonly class Capabilities
     ];
 
     /**
-     * @param  array<string, Capability>  $items
+     * @param  array<array-key, string>|null  $advertised
+     * @param  array<array-key, string>  $enabled
      */
     protected function __construct(
-        protected array $items
+        protected ?array $advertised,
+        protected array $enabled = [],
     ) {}
 
     /**
-     * Create a capability collection from the given items.
+     * Start with an unknown list until the server sends its capabilities.
      */
-    public static function from(Capability ...$capabilities): static
+    public static function unknown(): static
     {
-        $items = [];
+        return new static(null);
+    }
 
-        foreach ($capabilities as $capability) {
-            $items[$capability->name()] = $capability;
-        }
-
-        return new static($items);
+    /**
+     * Create a snapshot from the names advertised by the server.
+     */
+    public static function from(string ...$capabilities): static
+    {
+        return new static(static::keyByName($capabilities));
     }
 
     /**
      * Read an untagged CAPABILITY response or a [CAPABILITY ...] response code.
      */
-    public static function fromResponse(Response $response): ?static
+    public static function fromResponse(Response $response): static
     {
         $code = $response->code();
 
@@ -64,48 +69,75 @@ readonly class Capabilities
         } elseif ($code?->is(ImapResponseCode::Capability)) {
             $tokens = $code->tokensAfter(1);
         } else {
-            return null;
+            return static::unknown();
         }
 
-        return static::from(...array_map(
-            fn (Token $token) => Capability::make($token->value),
-            $tokens,
-        ));
+        return static::from(...array_map(fn (Token $token) => $token->value, $tokens));
     }
 
     /**
-     * Get the capability items.
+     * Get the names advertised by the server.
      *
-     * @return array<string, Capability>
+     * @return list<string>
      */
-    public function items(): array
+    public function advertised(): array
     {
-        return $this->items;
+        return array_values($this->advertised ?? []);
     }
 
     /**
-     * Get the names of all advertised capabilities.
+     * Get the extensions the server has enabled on this connection.
+     *
+     * @return list<string>
      */
-    public function all(): array
+    public function enabled(): array
     {
-        return array_keys($this->items);
+        // PHP would silently accept enabled($name) and any non-empty list would pass the check.
+        if (func_num_args() > 0) {
+            throw new ArgumentCountError('Use isEnabled() to check whether a capability is enabled.');
+        }
+
+        return array_values($this->enabled);
     }
 
     /**
-     * Determine if the server advertised the exact capability.
+     * Determine whether the server has supplied a capability list.
      */
-    public function has(string $capability): bool
+    public function isKnown(): bool
     {
-        return isset($this->items[strtoupper($capability)]);
+        return $this->advertised !== null;
     }
 
     /**
-     * Determine if the capability is supported.
+     * Determine whether the server advertised the exact capability.
      */
-    public function supports(string $capability): bool
+    public function isAdvertised(string $capability): bool
     {
-        return (bool) $this->find($capability)
-            || $this->supportsImplicitly($capability);
+        return isset($this->advertised[strtoupper($capability)]);
+    }
+
+    /**
+     * Determine whether the server explicitly enabled the capability.
+     */
+    public function isEnabled(string $capability): bool
+    {
+        return isset($this->enabled[strtoupper($capability)]);
+    }
+
+    /**
+     * Determine whether the server supports the capability, including implied support.
+     */
+    public function isSupported(string $capability): bool
+    {
+        $capability = strtoupper($capability);
+
+        foreach (($this->advertised ?? []) + $this->enabled as $name) {
+            if ($name === $capability || str_starts_with($name, "{$capability}=")) {
+                return true;
+            }
+        }
+
+        return $this->isImplicitlySupported($capability);
     }
 
     /**
@@ -115,38 +147,33 @@ readonly class Capabilities
      */
     public function require(string $capability): void
     {
-        if (! $this->supports($capability)) {
+        if (! $this->isSupported($capability)) {
             throw new ImapCapabilityException("The IMAP server does not support the [$capability] capability.");
         }
     }
 
     /**
-     * Dual-version servers remain in rev1 mode until rev2 is enabled.
-     *
-     * @see https://www.rfc-editor.org/rfc/rfc9051#appendix-A
+     * Replace the advertised list without losing enabled extensions.
      */
-    public function usesImap4Rev2(): bool
+    public function withAdvertised(string ...$capabilities): static
     {
-        return $this->enabled('IMAP4REV2')
-            || ($this->has('IMAP4REV2') && ! $this->has('IMAP4REV1'));
+        return new static(static::keyByName($capabilities), $this->enabled);
     }
 
     /**
-     * Determine if the current session uses UTF-8.
-     *
-     * @see https://www.rfc-editor.org/rfc/rfc6855#section-3
+     * Forget the advertised list without losing enabled extensions.
      */
-    public function usesUtf8(): bool
+    public function withoutAdvertised(): static
     {
-        return $this->enabled('UTF8=ACCEPT') || $this->usesImap4Rev2();
+        return new static(null, $this->enabled);
     }
 
     /**
-     * Determine if the capability was explicitly enabled.
+     * Remember the extensions confirmed by the server for this connection.
      */
-    public function enabled(string $capability): bool
+    public function withEnabled(string ...$capabilities): static
     {
-        return ($this->items[strtoupper($capability)] ?? null)?->enabled() ?? false;
+        return new static($this->advertised, $this->enabled + static::keyByName($capabilities));
     }
 
     /**
@@ -160,19 +187,55 @@ readonly class Capabilities
     {
         $requested = [];
 
-        foreach (array_unique(array_map('strtoupper', $capabilities)) as $capability) {
-            if (! $this->has($capability)) {
+        foreach (static::keyByName($capabilities) as $capability) {
+            if ($this->isEnabled($capability)) {
+                continue;
+            }
+
+            if (! $this->isAdvertised($capability)) {
                 throw new ImapCapabilityException(
-                    "Unable to enable capability [$capability]. IMAP server does not support it."
+                    "Unable to enable capability [$capability]. The IMAP server did not advertise it."
                 );
             }
 
-            if (! $this->enabled($capability)) {
-                $requested[] = $capability;
-            }
+            $requested[] = $capability;
         }
 
         return $requested;
+    }
+
+    /**
+     * Dual-version servers remain in rev1 mode until rev2 is enabled.
+     *
+     * @see https://www.rfc-editor.org/rfc/rfc9051#appendix-A
+     */
+    public function usesImap4Rev2(): bool
+    {
+        return $this->isEnabled('IMAP4REV2')
+            || ($this->isAdvertised('IMAP4REV2') && ! $this->isAdvertised('IMAP4REV1'));
+    }
+
+    /**
+     * Determine if the current session uses UTF-8.
+     *
+     * @see https://www.rfc-editor.org/rfc/rfc6855#section-3
+     */
+    public function usesUtf8(): bool
+    {
+        return $this->isEnabled('UTF8=ACCEPT') || $this->usesImap4Rev2();
+    }
+
+    /**
+     * Index unique capability names in the order they were received.
+     *
+     * @param  array<string>  $capabilities
+     * @return array<array-key, string>
+     */
+    protected static function keyByName(array $capabilities): array
+    {
+        $names = array_map('strtoupper', $capabilities);
+
+        return array_combine($names, $names);
     }
 
     /**
@@ -180,29 +243,13 @@ readonly class Capabilities
      *
      * @see https://www.rfc-editor.org/rfc/rfc7162#section-3.2.2
      */
-    protected function supportsImplicitly(string $capability): bool
+    protected function isImplicitlySupported(string $capability): bool
     {
-        $capability = strtoupper($capability);
-
         if ($capability === 'CONDSTORE') {
-            return $this->has('QRESYNC');
+            return $this->isAdvertised('QRESYNC') || $this->isEnabled('QRESYNC');
         }
 
         return $this->usesImap4Rev2()
             && in_array($capability, static::IMAP4REV2_CAPABILITIES, true);
-    }
-
-    /**
-     * Find a supported capability.
-     */
-    protected function find(string $capability): ?Capability
-    {
-        foreach ($this->items as $item) {
-            if ($item->matches($capability)) {
-                return $item;
-            }
-        }
-
-        return null;
     }
 }

@@ -68,11 +68,32 @@ For fluent queries, MIME parsing and attachment handling, see [ImapEngine](https
 
 ## Server capabilities
 
-Use `capabilities()` to check what the server currently advertises.
+Use `capabilities()` to get a read-only snapshot of the current connection.
 
 ```php
-$supportsIdle = $connection->capabilities()->supports('IDLE');
+$capabilities = $connection->capabilities();
+
+$advertised = $capabilities->advertised();
+$enabled = $capabilities->enabled();
+
+$isAdvertised = $capabilities->isAdvertised('CONDSTORE');
+$isEnabled = $capabilities->isEnabled('CONDSTORE');
+$isSupported = $capabilities->isSupported('CONDSTORE');
 ```
+
+Both lists contain uppercase names. All checks are case-insensitive. `isAdvertised()`
+and `isEnabled()` check exact names in their respective lists. `isSupported()` checks
+both lists and recognizes capability families such as `AUTH` for `AUTH=PLAIN`.
+
+For example, advertising `QRESYNC` implies support for `CONDSTORE`. If the server replies with
+`* ENABLED CONDSTORE QRESYNC`, both extensions appear in `enabled()` even if only
+`QRESYNC` appears in `advertised()`.
+
+Call `$connection->capabilities()` again after `$connection->enable('QRESYNC')`
+to see which extensions the server enabled.
+
+Use `usesImap4Rev2()` and `usesUtf8()` to check the current session mode. For example,
+an IMAP4rev2-only session uses UTF-8 even when `isEnabled('UTF8=ACCEPT')` is false.
 
 The connection remembers the capabilities in the server greeting and discards them after
 `STARTTLS`. When `login()` or `authenticate()` succeeds, the connection replaces the list
@@ -80,11 +101,27 @@ with the one in the server's `[CAPABILITY ...]` response code. If the server omi
 list, the next call to `capabilities()` requests it.
 
 The connection also picks up unsolicited `CAPABILITY` responses. Call `capability()` to
-force a refresh and get the raw server response. Refreshing the list preserves the
-extensions the server confirmed with `ENABLED`.
+force a refresh and get the last raw `CAPABILITY` response. If the server sends a new
+list but rejects the command, the next call to `capabilities()` requests a fresh list.
+Refreshing the list preserves the extensions the server confirmed with `ENABLED`.
+
+You can also build a snapshot without sending any commands.
+
+```php
+use DirectoryTree\Imap\Capabilities;
+
+$capabilities = Capabilities::from('IMAP4rev1', 'ENABLE', 'QRESYNC')
+    ->withEnabled('QRESYNC', 'CONDSTORE');
+```
+
+`withAdvertised()` replaces the advertised list and `withEnabled()` adds enabled
+extensions. `withoutAdvertised()` keeps enabled extensions and marks the advertised
+list as unknown. Use `isKnown()` to distinguish an unknown list from an empty one.
 
 While `authenticate()` is waiting for a challenge response, you can read cached
 capabilities. Finish the exchange before issuing another command, including a refresh.
+If the exchange times out or you discard the generator before it finishes, the
+connection closes.
 
 `login()` requires TLS and refuses to send credentials if the server advertises
 `LOGINDISABLED`. If the connection has no current list, `login()` requests it first.
@@ -197,3 +234,18 @@ The connection now handles `send()`, `write()` and `read()` internally.
 If you configure a custom stream, keep a reference to the stream you pass to `ImapConnection`.
 In tests, `ImapConnection::fake()` still exposes `stream()` for queuing responses and checking
 what was written.
+
+### Capabilities
+
+Pass names directly to `Capabilities::from()`. The individual `Capability` class has been
+removed. If a response omits its capability list, `Capabilities::fromResponse()` returns
+a snapshot whose `isKnown()` method returns `false`.
+
+| Previous call | v2 equivalent |
+| --- | --- |
+| `all()` or `items()` | `advertised()` returns a list of names |
+| `has($name)` | `isAdvertised($name)` |
+| `supports($name)` | `isSupported($name)` |
+| `enabled($name)` | `isEnabled($name)` |
+
+Use `enabled()` without arguments to get all enabled names.
