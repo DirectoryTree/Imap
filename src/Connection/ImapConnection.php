@@ -17,6 +17,7 @@ use DirectoryTree\Imap\Connection\Streams\StreamInterface;
 use DirectoryTree\Imap\Enums\ImapAuthMechanism;
 use DirectoryTree\Imap\Enums\ImapCommandName;
 use DirectoryTree\Imap\Enums\ImapIdentifier;
+use DirectoryTree\Imap\Enums\ImapRedaction;
 use DirectoryTree\Imap\Enums\ImapResponseType;
 use DirectoryTree\Imap\Exceptions\Exception as ImapException;
 use DirectoryTree\Imap\Exceptions\ImapCapabilityException;
@@ -397,7 +398,7 @@ class ImapConnection implements ConnectionInterface
                     $answer = $answer->getValue();
                 }
 
-                $this->write($answer === null ? '*' : base64_encode($answer), sensitive: true);
+                $this->write($answer === null ? '*' : base64_encode($answer), $command->redaction);
             }
         } finally {
             $this->disconnectIfPending($command);
@@ -654,7 +655,7 @@ class ImapConnection implements ConnectionInterface
     /**
      * {@inheritDoc}
      */
-    public function append(string $folder, string $message, ?array $flags = null, ?DateTimeInterface $date = null): AppendResult
+    public function append(string $folder, #[SensitiveParameter] string $message, ?array $flags = null, ?DateTimeInterface $date = null): AppendResult
     {
         $tokens = [];
 
@@ -878,7 +879,7 @@ class ImapConnection implements ConnectionInterface
     }
 
     /**
-     * Send a command and return its tagged copy with sensitive arguments redacted.
+     * Send a command and return its tagged copy without arguments.
      */
     protected function send(#[SensitiveParameter] CommandInterface $command): TaggedCommand
     {
@@ -923,7 +924,7 @@ class ImapConnection implements ConnectionInterface
                     $this->session->capabilities()->require($line->capability);
                 }
 
-                $this->write($line->value, sensitive: $tagged->isSensitive());
+                $this->write($line->value, $tagged->redaction);
 
                 if ($line->synchronizing) {
                     $this->assertContinuationResponse($tagged);
@@ -949,9 +950,9 @@ class ImapConnection implements ConnectionInterface
     }
 
     /**
-     * Write a complete protocol line, redacting sensitive data from the log.
+     * Write a complete protocol line and log it once the write succeeds.
      */
-    protected function write(#[SensitiveParameter] string $data, bool $sensitive = false): void
+    protected function write(#[SensitiveParameter] string $data, ImapRedaction $redaction): void
     {
         $line = $data."\r\n";
         $offset = 0;
@@ -963,24 +964,22 @@ class ImapConnection implements ConnectionInterface
             try {
                 $written = $this->stream->fwrite($chunk);
             } catch (Throwable $e) {
-                if (! $sensitive) {
+                if ($redaction->isSafeToRethrow()) {
                     throw $e;
                 }
 
-                // The original exception trace may contain the credentials passed to fwrite().
+                // The original exception and its trace can contain the data passed to fwrite().
                 $written = false;
             }
 
             if ($written === false || $written === 0) {
-                $this->disconnect();
-
                 throw new ImapStreamException('Failed to write data to stream');
             }
 
             $offset += $written;
         }
 
-        $this->logger?->sent($sensitive ? '[redacted]' : $data);
+        $this->logger?->sent($redaction->toLog($data));
     }
 
     /**
@@ -1044,7 +1043,7 @@ class ImapConnection implements ConnectionInterface
             connection: $this,
             stream: $this->stream,
             read: $this->read(...),
-            done: fn () => $this->write('DONE'),
+            done: fn () => $this->write('DONE', $command->redaction),
         );
     }
 

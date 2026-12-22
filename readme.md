@@ -1077,6 +1077,7 @@ name and requires an authenticated connection.
 ```php
 use DirectoryTree\Imap\Connection\CommandArgumentFormatter;
 use DirectoryTree\Imap\Connection\CommandInterface;
+use DirectoryTree\Imap\Enums\ImapRedaction;
 use DirectoryTree\Imap\Enums\ImapSessionState;
 
 class GetAcl implements CommandInterface
@@ -1098,9 +1099,9 @@ class GetAcl implements CommandInterface
         return $state !== ImapSessionState::NotAuthenticated;
     }
 
-    public function isSensitive(): bool
+    public function redaction(): ImapRedaction
     {
-        return false;
+        return ImapRedaction::None;
     }
 }
 ```
@@ -1150,9 +1151,17 @@ If the server rejects the command, the connection throws an
 
 ### Redacting Arguments
 
-If your command sends credentials or other sensitive data, return `true`
-from `isSensitive()`. The connection redacts the arguments in command results
-and exceptions and hides the outgoing lines in [protocol logs](#logging-commands-and-responses).
+Use `redaction()` to control how the connection handles errors thrown by the
+stream during a write and what it records in [protocol logs](#logging-commands-and-responses)
+after a successful write.
+
+| Redaction policy | Stream write errors | Outgoing protocol logs |
+| --- | --- | --- |
+| `ImapRedaction::None` | Original exception | Original line |
+| `ImapRedaction::Exceptions` | Generic `ImapStreamException` | Original line |
+| `ImapRedaction::Always` | Generic `ImapStreamException` | `[redacted]` |
+
+If your command sends credentials, return `ImapRedaction::Always`.
 The server still receives the original arguments, and its replies remain visible.
 
 ### Sending Literals
@@ -1248,10 +1257,17 @@ test('it reports a rejected password', function () {
 
 ### Handling Command Failures
 
-When the server rejects a command, `ImapCommandException` gives you the command
-and the server's reply. Check the response code to decide whether you can
-recover. For example, a `TRYCREATE` response to `COPY` means the destination
-mailbox doesn't exist and the server suggests creating it.
+When the server rejects a command, `ImapCommandException` includes the command
+name and the server's reply. The connection omits the arguments for every
+command. For example, a rejected `APPEND` might produce this message.
+
+```text
+IMAP command "APPEND" failed. Response: "TAG1 NO [OVERQUOTA] Mailbox full"
+```
+
+Check the response code to decide whether you can recover. For example, a
+`TRYCREATE` response to `COPY` means the destination mailbox doesn't exist
+and the server suggests creating it.
 
 ```php
 use DirectoryTree\Imap\Enums\ImapResponseCode;
@@ -1310,8 +1326,7 @@ with a path your application can write to.
 > and `FETCH`. Outgoing `LOGIN` and `AUTHENTICATE` lines are redacted. Server
 > replies are logged as received. Review logs before sharing them.
 
-If the server rejects an `APPEND`, the exception can also contain the entire
-message. For custom commands, you can [redact sensitive arguments](#redacting-arguments).
+For custom commands, you can [redact sensitive arguments](#redacting-arguments).
 
 [Back to index](#index)
 
@@ -1405,8 +1420,9 @@ echo $tagged; // A001 UID FETCH 1:* (FLAGS)
 `ImapCommandException::command()` and `ImapCommandResult::command()` now
 return a `TaggedCommand`. Replace `$e->command()->command()` with
 `$e->command()->name()`. Use `type()` for the corresponding `ImapCommandName`
-case, or `null` for a custom command. The connection applies the command's
-[redaction policy](#redacting-arguments) before storing it.
+case, or `null` for a custom command. The connection keeps the tag, name, and
+type but omits arguments from results and exceptions. Calling `tokens()` on
+the returned command gives you an empty array.
 
 `ImapIdentifier::command()` now accepts and returns an `ImapCommandName`.
 If you extend `ImapConnection`, the protected `execute()` method accepts

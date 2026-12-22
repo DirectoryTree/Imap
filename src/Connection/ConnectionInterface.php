@@ -268,7 +268,7 @@ interface ConnectionInterface
      *
      * @see https://datatracker.ietf.org/doc/html/rfc9051#name-append-command
      */
-    public function append(string $folder, string $message, ?array $flags = null, ?DateTimeInterface $date = null): AppendResult;
+    public function append(string $folder, #[SensitiveParameter] string $message, ?array $flags = null, ?DateTimeInterface $date = null): AppendResult;
 
     /**
      * Copy messages from the selected mailbox to the destination mailbox.

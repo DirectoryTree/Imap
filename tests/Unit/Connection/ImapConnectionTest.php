@@ -328,6 +328,23 @@ test('a failed write closes the connection without logging the incomplete comman
     $logger->assertNotSent('TAG1 NOOP');
 })->with([0, false]);
 
+test('a failed write preserves the stream error for an unredacted command', function () {
+    $stream = new class extends FakeStream
+    {
+        public function fwrite(string $data): int|false
+        {
+            throw new RuntimeException('Broken pipe');
+        }
+    };
+    $stream->feed('* OK Ready');
+
+    $connection = new ImapConnection($stream);
+    $connection->connect('localhost');
+
+    expect(fn () => $connection->noop())->toThrow(RuntimeException::class, 'Broken pipe');
+    expect($connection->connected())->toBeFalse();
+});
+
 test('connections keep protocol I/O internal', function (string $connection) {
     expect(array_intersect(get_class_methods($connection), ['send', 'read', 'write', 'stream']))->toBeEmpty();
 })->with([ConnectionInterface::class, ImapConnection::class]);
@@ -515,7 +532,7 @@ test('login failure', function () {
     $connection->connect('imap.example.com', options: ['encryption' => 'tls']);
 
     $connection->login('foo', 'bar');
-})->throws(ImapCommandException::class, 'IMAP command "TAG1 LOGIN [redacted] [redacted]" failed. Response: "TAG1 BAD Authentication failed"');
+})->throws(ImapCommandException::class, 'IMAP command "LOGIN" failed. Response: "TAG1 BAD Authentication failed"');
 
 test('login redacts credentials when the server rejects a literal', function () {
     $stream = new FakeStream;
@@ -529,7 +546,7 @@ test('login redacts credentials when the server rejects a literal', function () 
     $connection->connect('imap.example.com', options: ['encryption' => 'tls']);
 
     expect(fn () => $connection->login('username', 'café-password'))
-        ->toThrow(ImapCommandException::class, "TAG1 LOGIN [redacted] {14}\r\n[redacted]");
+        ->toThrow(ImapCommandException::class, 'IMAP command "LOGIN" failed. Response: "TAG1 NO Authentication unavailable"');
 
     $stream->assertNotWritten('café-password');
 });
@@ -739,7 +756,7 @@ test('authenticate failure', function () {
     $connection->connect('imap.example.com', options: ['encryption' => 'tls']);
 
     (new Authentication($connection, new XOAuth2('foo', 'bar')))->authenticate();
-})->throws(ImapCommandException::class, 'IMAP command "TAG1 AUTHENTICATE [redacted]" failed. Response: "TAG1 BAD Authentication failed"');
+})->throws(ImapCommandException::class, 'IMAP command "AUTHENTICATE" failed. Response: "TAG1 BAD Authentication failed"');
 
 test('external authentication sends the authorization identity after the continuation', function (string $user) {
     $stream = new FakeStream;
@@ -840,7 +857,7 @@ test('start tls failure', function () {
     $connection->connect('imap.example.com');
 
     $connection->startTls();
-})->throws(ImapCommandException::class, 'IMAP command "TAG1 STARTTLS" failed. Response: "TAG1 BAD TLS negotiation failed"');
+})->throws(ImapCommandException::class, 'IMAP command "STARTTLS" failed. Response: "TAG1 BAD TLS negotiation failed"');
 
 test('start tls cannot negotiate encryption after BYE even with a tagged OK', function () {
     $stream = new FakeStream;
@@ -1376,7 +1393,7 @@ test('append sends literal data after receiving a continuation response', functi
     $stream->assertWritten($message);
 });
 
-test('append does not send literal data when the server rejects the command', function () {
+test('append withholds and redacts the message when the server rejects the command', function () {
     $stream = new FakeStream;
     $stream->open();
 
@@ -1391,10 +1408,73 @@ test('append does not send literal data when the server rejects the command', fu
     $message = "Subject: probe\r\n\r\nbody";
 
     expect(fn () => $connection->append('Missing', $message))
-        ->toThrow(ImapCommandException::class);
+        ->toThrow(function (ImapCommandException $exception) use ($message) {
+            expect($exception->getMessage())->not->toContain($message);
+            expect($exception->getMessage())->toBe('IMAP command "APPEND" failed. Response: "TAG1 NO [TRYCREATE] No such mailbox"');
+            expect((string) $exception->command())->toBe('TAG1 APPEND');
+            expect($exception->command()->tokens())->toBeEmpty();
+        });
 
     $stream->assertWritten('TAG1 APPEND "Missing" {22}');
     $stream->assertNotWritten($message);
+    expect(var_export($connection, true))->not->toContain('Subject: probe');
+});
+
+test('a failed append write keeps the message out of the stream exception', function () {
+    $stream = new class extends FakeStream
+    {
+        public function fwrite(string $data): int|false
+        {
+            if (str_contains($data, 'Private message')) {
+                throw new RuntimeException("Failed to write $data");
+            }
+
+            return parent::fwrite($data);
+        }
+    };
+    $stream->feed(['* PREAUTH Ready', '+ Ready']);
+
+    $connection = new ImapConnection($stream);
+    $connection->connect('imap.example.com');
+
+    $ignoreArgs = ini_set('zend.exception_ignore_args', '0');
+
+    try {
+        expect(fn () => $connection->append('INBOX', 'Private message'))
+            ->toThrow(function (ImapStreamException $exception) {
+                $arguments = array_column($exception->getTrace(), 'args');
+
+                expect($exception->getMessage())->not->toContain('Private message');
+                expect($exception->getPrevious())->toBeNull();
+                expect(var_export($arguments, true))->not->toContain('Private message');
+            });
+    } finally {
+        ini_set('zend.exception_ignore_args', $ignoreArgs);
+    }
+
+    expect($connection->connected())->toBeFalse();
+});
+
+test('append hides the message in exception traces after uploading it', function () {
+    $connection = ImapConnection::fake(['* PREAUTH Ready', '+ Ready', 'TAG1 NO [OVERQUOTA] Mailbox full']);
+    $connection->connect('imap.example.com');
+
+    $ignoreArgs = ini_set('zend.exception_ignore_args', '0');
+
+    try {
+        expect(fn () => $connection->append('INBOX', 'Private message'))
+            ->toThrow(function (ImapCommandException $exception) {
+                $arguments = array_column($exception->getTrace(), 'args', 'function');
+
+                expect($arguments['append'][1])->toBeInstanceOf(SensitiveParameterValue::class);
+                expect($exception->getMessage())->not->toContain('Private message');
+                expect((string) $exception->command())->not->toContain('Private message');
+            });
+    } finally {
+        ini_set('zend.exception_ignore_args', $ignoreArgs);
+    }
+
+    $connection->stream()->assertWritten("Private message\r\n");
 });
 
 test('search sends supported non-synchronizing literals without waiting for a continuation', function (string $capabilities, int $size) {
@@ -2201,7 +2281,7 @@ test('login literal rejection does not expose credentials in exceptions', functi
         expect($exception->getMessage())->not->toContain($password);
         expect((string) $exception->command())->not->toContain($username);
         expect((string) $exception->command())->not->toContain($password);
-        expect($exception->getMessage())->toContain('[redacted]');
+        expect($exception->getMessage())->toContain('IMAP command "LOGIN" failed');
     } finally {
         $connection->disconnect();
     }

@@ -114,12 +114,12 @@ test('plain authentication cancels an unexpected challenge without resending cre
     $authentication = new Authentication($connection, new Plain('user', 'secret'));
 
     expect(fn () => $authentication->authenticate(initial: true))->toThrow(function (ImapCommandException $e) {
-        expect($e->command()->tokens())->toBe(['[redacted]', '[redacted]']);
+        expect($e->command()->tokens())->toBeEmpty();
         expect($e->getMessage())->not->toContain('secret');
         expect($e->getMessage())->not->toContain(base64_encode("\0user\0secret"));
     });
 
-    $stream->assertWritten("TAG1 AUTHENTICATE PLAIN ".base64_encode("\0user\0secret")."\r\n");
+    $stream->assertWritten('TAG1 AUTHENTICATE PLAIN '.base64_encode("\0user\0secret")."\r\n");
     $stream->assertWritten("*\r\n");
     $stream->assertNotWritten(base64_encode("\0user\0secret"));
     expect($connection->noop()->successful())->toBeTrue();

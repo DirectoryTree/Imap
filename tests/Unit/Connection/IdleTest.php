@@ -34,7 +34,7 @@ test('idle completion uses the supplied timeout', function (?int $timeout, int $
                 connection: $this,
                 stream: $this->stream,
                 read: $this->read(...),
-                done: fn () => $this->write('DONE'),
+                done: fn () => $this->write('DONE', $command->redaction),
             );
         }
     };
