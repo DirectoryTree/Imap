@@ -154,6 +154,28 @@ test('fetch expands macros into valid data item lists', function (array|string $
     [['macro' => 'FAST', 'identifier' => 'UID'], 'FLAGS INTERNALDATE RFC822.SIZE UID', ' UID 42'],
 ]);
 
+test('UID fetch combines equivalent header sections across replies', function () {
+    $connection = ImapConnection::fake([
+        '* PREAUTH Ready',
+        'TAG1 OK SELECT completed',
+        '* 1 FETCH (UID 7 BODY[HEADER.FIELDS ("Subject" From)] "first")',
+        '* 1 FETCH (BODY[HEADER.FIELDS (FROM SUBJECT)] "second")',
+        'TAG2 OK FETCH completed',
+    ]);
+    $connection->connect('imap.example.com');
+    $connection->select();
+
+    $item = 'BODY.PEEK[HEADER.FIELDS (SUBJECT FROM)]';
+    $result = $connection->fetch(7, $item);
+
+    expect($result->messages())->toHaveCount(1)
+        ->and($result->messages()->first()->get($item))->toBe('second')
+        ->and($result->messages()->first()->only($item)->toArray())->toBe([
+            'BODY[HEADER.FIELDS ("SUBJECT" FROM)]' => 'second',
+        ])
+        ->and($result->responses()->fetches())->toHaveCount(2);
+});
+
 test('sequence fetch accepts both request and response keys for peek and partial requests', function (string $request, string $attribute) {
     $stream = new FakeStream;
     $stream->feed([

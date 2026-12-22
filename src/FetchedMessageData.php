@@ -15,6 +15,13 @@ use LogicException;
 class FetchedMessageData
 {
     /**
+     * The original response keys for header sections, indexed by field set.
+     *
+     * @var array<string, string>
+     */
+    protected array $headerKeys = [];
+
+    /**
      * Normalize the fetched attributes and record the message sequence number.
      */
     public function __construct(
@@ -24,7 +31,12 @@ class FetchedMessageData
         $normalized = [];
 
         foreach ($attributes as $key => $value) {
-            $key = $this->normalizeKey($key);
+            $key = $this->responseKey($key);
+
+            if ($header = $this->headerKey($key)) {
+                $this->headerKeys[$header] ??= $key;
+                $key = $header;
+            }
 
             $normalized[$key] = $this->castAttribute($key, $value);
         }
@@ -82,7 +94,7 @@ class FetchedMessageData
      */
     public function has(FetchItemInterface|string $key): bool
     {
-        return array_key_exists($this->resolveKey($key), $this->attributes);
+        return array_key_exists($this->normalizeKey($key), $this->attributes);
     }
 
     /**
@@ -90,7 +102,7 @@ class FetchedMessageData
      */
     public function get(FetchItemInterface|string $key, mixed $default = null): mixed
     {
-        $key = $this->resolveKey($key);
+        $key = $this->normalizeKey($key);
 
         return array_key_exists($key, $this->attributes)
             ? $this->value($this->attributes[$key])
@@ -102,10 +114,11 @@ class FetchedMessageData
      */
     public function only(FetchItemInterface|string ...$keys): static
     {
-        $keys = array_map($this->resolveKey(...), $keys);
+        $keys = array_map($this->normalizeKey(...), $keys);
 
         $copy = clone $this;
         $copy->attributes = array_intersect_key($this->attributes, array_flip($keys));
+        $copy->headerKeys = array_intersect_key($this->headerKeys, $copy->attributes);
 
         return $copy;
     }
@@ -118,11 +131,9 @@ class FetchedMessageData
         $data = is_array($attributes) ? new static($attributes) : $attributes;
 
         $merged = clone $this;
+        $merged->attributes = array_replace($this->attributes, $data->attributes);
+        $merged->headerKeys += $data->headerKeys;
         $merged->sequenceNumber = $data->sequenceNumber ?? $this->sequenceNumber;
-
-        foreach ($data->attributes as $key => $value) {
-            $merged->attributes[$merged->resolveKey($key)] = $value;
-        }
 
         return $merged;
     }
@@ -209,46 +220,39 @@ class FetchedMessageData
      */
     public function toArray(): array
     {
-        return array_map($this->value(...), $this->attributes);
+        $attributes = [];
+
+        foreach ($this->attributes as $key => $value) {
+            $attributes[$this->headerKeys[$key] ?? $key] = $this->value($value);
+        }
+
+        return $attributes;
     }
 
     /**
-     * Find the stored response key for a fetch item or attribute name.
+     * Get the lookup key shared by equivalent fetch items.
      */
-    protected function resolveKey(FetchItemInterface|string $key): string
+    protected function normalizeKey(FetchItemInterface|string $key): string
     {
-        $key = $this->normalizeKey($key);
+        $key = $this->responseKey($key);
 
-        if (! str_contains($key, 'HEADER.FIELDS') || array_key_exists($key, $this->attributes)) {
-            return $key;
-        }
-
-        $normalized = $this->normalizeHeaderFields($key);
-
-        foreach (array_keys($this->attributes) as $attribute) {
-            if ($this->normalizeHeaderFields($attribute) === $normalized) {
-                return $attribute;
-            }
-        }
-
-        return $key;
+        return $this->headerKey($key) ?? $key;
     }
 
     /**
-     * Normalize the spelling and order of the header names in a BODY section.
+     * Get a consistent key for a BODY section regardless of header quoting or order.
      */
-    protected function normalizeHeaderFields(string $key): string
+    protected function headerKey(string $key): ?string
     {
-        if (! preg_match('/\A(BODY\[(?:\d+\.)*HEADER\.FIELDS(?:\.NOT)?) \((.+)\)\](<\d+>)?\z/s', $key, $matches)) {
-            return $key;
+        if (! str_contains($key, 'HEADER.FIELDS')
+            || ! preg_match('/\A(BODY\[(?:\d+\.)*HEADER\.FIELDS(?:\.NOT)?) \((.+)\)\](<\d+>)?\z/s', $key, $matches)) {
+            return null;
         }
 
-        $fields = array_map(function (string $field) {
-            if (str_starts_with($field, '"')) {
-                return strtr(substr($field, 1, -1), ['\\"' => '"', '\\\\' => '\\']);
-            }
-
-            return preg_replace('/\A\{\d+\}\r\n/', '', $field);
+        $fields = array_map(static fn (string $field): string => match (true) {
+            str_starts_with($field, '"') => strtr(substr($field, 1, -1), ['\\"' => '"', '\\\\' => '\\']),
+            str_contains($field, "\r\n") => explode("\r\n", $field, 2)[1],
+            default => $field,
         }, explode(' ', $matches[2]));
 
         sort($fields, SORT_STRING);
@@ -259,7 +263,7 @@ class FetchedMessageData
     /**
      * Normalize a requested fetch item to its response form.
      */
-    protected function normalizeKey(FetchItemInterface|string $key): string
+    protected function responseKey(FetchItemInterface|string $key): string
     {
         $key = strtoupper($key instanceof FetchItemInterface ? $key->key() : $key);
 

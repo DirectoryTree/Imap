@@ -89,12 +89,17 @@ test('header field lookups preserve the section, field set and partial offset', 
         ->and($data->has('BODY[1.HEADER.FIELDS (FROM SUBJECT)]<5>'))->toBeFalse();
 });
 
-test('merging equivalent header fields updates the original response key', function () {
-    $data = new FetchedMessageData(['BODY[HEADER.FIELDS (FROM SUBJECT)]' => 'first']);
+test('equivalent header lists identify one attribute even when the last value is NIL', function () {
+    $data = new FetchedMessageData([
+        'BODY[HEADER.FIELDS (Subject From)]' => 'first',
+        'BODY[HEADER.FIELDS ("From" Subject)]' => null,
+    ]);
 
-    $merged = $data->merge(['BODY[HEADER.FIELDS ("Subject" From)]' => 'second']);
+    $key = 'BODY.PEEK[HEADER.FIELDS (FROM SUBJECT)]';
 
-    expect($merged->toArray())->toBe(['BODY[HEADER.FIELDS (FROM SUBJECT)]' => 'second']);
+    expect($data->has($key))->toBeTrue()
+        ->and($data->get($key, 'missing'))->toBeNull()
+        ->and($data->only($key)->toArray())->toBe(['BODY[HEADER.FIELDS (SUBJECT FROM)]' => null]);
 });
 
 test('merging fetch requests keeps one response key per section and offset', function () {
