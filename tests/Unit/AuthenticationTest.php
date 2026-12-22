@@ -11,29 +11,40 @@ use DirectoryTree\Imap\Connection\Streams\FakeStream;
 use DirectoryTree\Imap\Exceptions\ImapCommandException;
 use DirectoryTree\Imap\Exceptions\ImapStreamException;
 
-test('plain authentication sends credentials after the continuation', function () {
+test('plain authentication waits for a continuation without SASL-IR', function (bool $initial) {
     $stream = new FakeStream;
-    $stream->feed(['* OK Ready', '+', 'TAG1 OK Authenticated']);
+    $stream->feed([
+        '* OK [CAPABILITY IMAP4rev1 AUTH=PLAIN] Ready',
+        '+',
+        'TAG1 OK Authenticated',
+    ]);
 
     $logger = new FakeLogger;
     $connection = new ImapConnection($stream, $logger);
     $connection->connect('imap.example.com', options: ['encryption' => 'tls']);
 
-    $response = (new Authentication($connection, new Plain('user', 'secret')))->authenticate();
+    $response = (new Authentication($connection, new Plain('user', 'secret')))->authenticate(initial: $initial);
 
     expect($response->successful())->toBeTrue();
     $stream->assertWritten("TAG1 AUTHENTICATE PLAIN\r\n");
     $stream->assertWritten(base64_encode("\0user\0secret")."\r\n");
     $logger->assertSent('[redacted]', 2);
-});
+})->with([false, true]);
 
 test('plain authentication supports an initial response and an authorization identity after STARTTLS', function () {
     $stream = new FakeStream;
-    $stream->feed(['* OK Ready', 'TAG1 OK Begin TLS', 'TAG2 OK Authenticated']);
+    $stream->feed([
+        '* OK Ready',
+        'TAG1 OK Begin TLS',
+        '* CAPABILITY IMAP4rev1 AUTH=PLAIN SASL-IR',
+        'TAG2 OK CAPABILITY completed',
+        'TAG3 OK Authenticated',
+    ]);
 
     $logger = new FakeLogger;
     $connection = new ImapConnection($stream, $logger);
     $connection->connect('imap.example.com', options: ['encryption' => 'starttls']);
+    $connection->capability();
 
     $authenticator = new Plain('admin', 'sëcret', authorizationId: 'user@example.com');
     $response = (new Authentication($connection, $authenticator))->authenticate(initial: true);
@@ -41,7 +52,7 @@ test('plain authentication supports an initial response and an authorization ide
     $credentials = base64_encode("user@example.com\0admin\0sëcret");
 
     expect($response->successful())->toBeTrue();
-    $stream->assertWritten("TAG2 AUTHENTICATE PLAIN $credentials\r\n");
+    $stream->assertWritten("TAG3 AUTHENTICATE PLAIN $credentials\r\n");
     $logger->assertSent('[redacted]');
 });
 
@@ -53,7 +64,7 @@ test('a failed authentication write does not expose or retain the credentials', 
             throw new ErrorException("Failed to write $data");
         }
     };
-    $stream->feed('* OK Ready');
+    $stream->feed('* OK [CAPABILITY IMAP4rev1 AUTH=PLAIN SASL-IR] Ready');
 
     $connection = new ImapConnection($stream);
     $connection->connect('imap.example.com', options: ['encryption' => 'tls']);
@@ -104,9 +115,13 @@ test('plain authentication rejects invalid credentials', function (string $user,
     ['user', "\xff", ''],
 ]);
 
-test('plain authentication cancels an unexpected challenge without resending credentials', function () {
+test('plain authentication cancels an unexpected challenge without resending credentials', function (bool $saslIr) {
     $stream = new FakeStream;
-    $stream->feed(['* OK Ready', '+', 'TAG1 BAD Cancelled', 'TAG2 OK NOOP completed']);
+    $stream->feed($saslIr
+        ? ['* OK [CAPABILITY IMAP4rev1 AUTH=PLAIN SASL-IR] Ready']
+        : ['* OK [CAPABILITY IMAP4rev1 AUTH=PLAIN] Ready', '+']
+    );
+    $stream->feed(['+', 'TAG1 BAD Cancelled', 'TAG2 OK NOOP completed']);
 
     $connection = new ImapConnection($stream);
     $connection->connect('imap.example.com', options: ['encryption' => 'tls']);
@@ -119,19 +134,19 @@ test('plain authentication cancels an unexpected challenge without resending cre
         expect($e->getMessage())->not->toContain(base64_encode("\0user\0secret"));
     });
 
-    $stream->assertWritten('TAG1 AUTHENTICATE PLAIN '.base64_encode("\0user\0secret")."\r\n");
+    $stream->assertWritten(base64_encode("\0user\0secret")."\r\n");
     $stream->assertWritten("*\r\n");
     $stream->assertNotWritten(base64_encode("\0user\0secret"));
     expect($connection->noop()->successful())->toBeTrue();
-});
+})->with([false, true]);
 
 test('oauth authentication requires TLS before sending a command', function (bool $initial) {
-    $connection = ImapConnection::fake(array_filter([
-        '* OK Ready',
+    $connection = ImapConnection::fake([
+        '* OK [CAPABILITY IMAP4rev1 STARTTLS SASL-IR] Ready',
         'TAG1 OK Begin TLS',
-        $initial ? null : '+',
+        '+',
         'TAG2 OK Authenticated',
-    ]));
+    ]);
     $connection->connect('imap.example.com');
 
     $authentication = new Authentication($connection, new XOAuth2('foo', 'secret'));
@@ -144,12 +159,13 @@ test('oauth authentication requires TLS before sending a command', function (boo
     $connection->startTls();
 
     expect($authentication->authenticate(initial: $initial)->successful())->toBeTrue();
+    $connection->stream()->assertWritten("TAG2 AUTHENTICATE XOAUTH2\r\n");
 })->with([false, true]);
 
 test('oauth authentication optionally includes an initial response and redacts credentials', function (bool $initialResponse) {
     $stream = new FakeStream;
     $stream->feed(array_filter([
-        '* OK Ready',
+        '* OK [CAPABILITY IMAP4rev1 AUTH=XOAUTH2 SASL-IR] Ready',
         $initialResponse ? null : '+',
         'TAG1 OK Authenticated',
     ]));
@@ -195,7 +211,7 @@ test('oauth protects the challenge response in exception traces', function () {
 test('oauth acknowledges an error challenge with an empty continuation and consumes completion', function (bool $initialResponse) {
     $stream = new FakeStream;
     $stream->feed(array_filter([
-        '* OK Ready',
+        '* OK [CAPABILITY IMAP4rev1 AUTH=XOAUTH2 SASL-IR] Ready',
         $initialResponse ? null : '+',
         '+ '.base64_encode('{"status":"401","schemes":"bearer"}'),
         'TAG1 NO Invalid credentials',
@@ -270,7 +286,7 @@ test('authentication supports multiple decoded challenges for custom mechanisms'
 test('authentication encodes an empty initial response as equals', function () {
     $stream = new FakeStream;
     $stream->feed([
-        '* OK Ready',
+        '* OK [CAPABILITY IMAP4rev1 AUTH=EXTERNAL SASL-IR] Ready',
         'TAG1 OK Authenticated',
     ]);
 
@@ -280,6 +296,24 @@ test('authentication encodes an empty initial response as equals', function () {
     (new Authentication($connection, new External))->authenticate(initial: true);
 
     $stream->assertWritten("TAG1 AUTHENTICATE EXTERNAL =\r\n");
+});
+
+test('an empty initial response without SASL-IR is sent as an empty continuation', function () {
+    $connection = ImapConnection::fake([
+        '* OK [CAPABILITY IMAP4rev1 AUTH=EXTERNAL] Ready',
+        '+',
+        'TAG1 OK Authenticated',
+    ]);
+    $connection->connect('imap.example.com', options: ['encryption' => 'tls']);
+
+    $exchange = $connection->authenticate('EXTERNAL', '');
+
+    expect($exchange->valid())->toBeFalse();
+    expect($exchange->getReturn()->successful())->toBeTrue();
+    $connection->stream()->assertWritten("TAG1 AUTHENTICATE EXTERNAL\r\n");
+    $connection->stream()->assertNotWritten('=');
+    $connection->stream()->assertNotWritten('*');
+    $connection->stream()->assertWritten("\r\n");
 });
 
 test('authentication can be cancelled by the authenticator', function () {

@@ -73,10 +73,11 @@ interface ConnectionInterface
     public function logout(): void;
 
     /**
-     * Authenticate using a SASL mechanism, yielding each decoded challenge.
+     * Authenticate using a SASL mechanism, yielding decoded challenges.
      *
+     * An initial response is sent with the command when SASL-IR is supported.
+     * Otherwise, it answers the first continuation.
      * Send replies through Generator::send() or send null to cancel the exchange.
-     * Providing an initial response requires SASL-IR support.
      *
      * @return Generator<int, string, string|SensitiveParameterValue|null, TaggedResponse>
      *

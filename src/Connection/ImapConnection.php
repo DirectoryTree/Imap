@@ -375,8 +375,9 @@ class ImapConnection implements ConnectionInterface
 
         $tokens = [CommandArgumentFormatter::mechanism($mechanism)];
 
-        if ($initial !== null) {
+        if ($initial !== null && $this->session->capabilities()->isSupported('SASL-IR')) {
             $tokens[] = $initial === '' ? '=' : base64_encode($initial);
+            $initial = null;
         }
 
         $command = $this->send(new ImapCommand(ImapCommandName::Authenticate, $tokens));
@@ -389,7 +390,13 @@ class ImapConnection implements ConnectionInterface
                     break;
                 }
 
-                $answer = yield base64_decode(trim(substr((string) $response, 1)));
+                // Without SASL-IR, send the initial response on the first continuation.
+                if ($initial !== null) {
+                    $answer = $initial;
+                    $initial = null;
+                } else {
+                    $answer = yield base64_decode(trim(substr((string) $response, 1)));
+                }
 
                 if (! $this->connected() || ! $this->session->isPending($command)) {
                     throw new ImapConnectionClosedException('The authentication exchange is no longer active.');
