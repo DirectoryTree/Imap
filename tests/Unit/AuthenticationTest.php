@@ -125,6 +125,27 @@ test('plain authentication cancels an unexpected challenge without resending cre
     expect($connection->noop()->successful())->toBeTrue();
 });
 
+test('oauth authentication requires TLS before sending a command', function (bool $initial) {
+    $connection = ImapConnection::fake(array_filter([
+        '* OK Ready',
+        'TAG1 OK Begin TLS',
+        $initial ? null : '+',
+        'TAG2 OK Authenticated',
+    ]));
+    $connection->connect('imap.example.com');
+
+    $authentication = new Authentication($connection, new XOAuth2('foo', 'secret'));
+
+    expect(fn () => $authentication->authenticate(initial: $initial))
+        ->toThrow(LogicException::class, 'XOAUTH2 authentication requires a TLS connection.');
+
+    $connection->stream()->assertNotWritten('AUTHENTICATE');
+
+    $connection->startTls();
+
+    expect($authentication->authenticate(initial: $initial)->successful())->toBeTrue();
+})->with([false, true]);
+
 test('oauth authentication optionally includes an initial response and redacts credentials', function (bool $initialResponse) {
     $stream = new FakeStream;
     $stream->feed(array_filter([
@@ -136,7 +157,7 @@ test('oauth authentication optionally includes an initial response and redacts c
     $logger = new FakeLogger;
 
     $connection = new ImapConnection($stream, $logger);
-    $connection->connect('imap.example.com');
+    $connection->connect('imap.example.com', options: ['encryption' => 'tls']);
     $response = (new Authentication($connection, new XOAuth2('foo', 'secret')))
         ->authenticate(initial: $initialResponse);
 
@@ -155,7 +176,7 @@ test('oauth authentication optionally includes an initial response and redacts c
 
 test('oauth protects the challenge response in exception traces', function () {
     $connection = ImapConnection::fake(['* OK Welcome', '+', 'TAG1 NO Authentication failed']);
-    $connection->connect('localhost');
+    $connection->connect('localhost', options: ['encryption' => 'tls']);
     $authentication = new Authentication($connection, new XOAuth2('foo', 'secret'));
 
     $ignoreArgs = ini_set('zend.exception_ignore_args', '0');
@@ -182,7 +203,7 @@ test('oauth acknowledges an error challenge with an empty continuation and consu
     ]));
 
     $connection = new ImapConnection($stream);
-    $connection->connect('imap.example.com');
+    $connection->connect('imap.example.com', options: ['encryption' => 'tls']);
 
     expect(fn () => (new Authentication($connection, new XOAuth2('foo', 'secret')))
         ->authenticate(initial: $initialResponse))

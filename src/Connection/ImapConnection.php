@@ -364,6 +364,7 @@ class ImapConnection implements ConnectionInterface
         $requiresTls = in_array($mechanism, [
             ImapAuthMechanism::External->value,
             ImapAuthMechanism::Plain->value,
+            ImapAuthMechanism::XOAuth2->value,
         ], true);
 
         if ($requiresTls && ! $this->encrypted()) {
