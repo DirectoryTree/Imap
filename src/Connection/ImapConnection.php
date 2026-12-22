@@ -917,18 +917,13 @@ class ImapConnection implements ConnectionInterface
         $this->session->startCommand($tagged);
 
         try {
-            foreach ($lines as $index => $line) {
+            foreach ($lines as $line) {
                 // The server may have updated its capabilities while we waited for a continuation.
                 if ($line->capability !== null) {
                     $this->session->capabilities()->require($line->capability);
                 }
 
-                // Only the last line of APPEND contains the message itself.
-                $sensitive = $tagged->type() === ImapCommandName::Append
-                    ? $index === array_key_last($lines)
-                    : $tagged->isSensitive();
-
-                $this->write($line->value, sensitive: $sensitive);
+                $this->write($line->value, sensitive: $line->sensitive);
 
                 if ($line->synchronizing) {
                     $this->assertContinuationResponse($tagged);
