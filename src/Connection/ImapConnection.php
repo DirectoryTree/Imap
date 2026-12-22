@@ -14,6 +14,7 @@ use DirectoryTree\Imap\Connection\Responses\Response;
 use DirectoryTree\Imap\Connection\Responses\TaggedResponse;
 use DirectoryTree\Imap\Connection\Responses\UntaggedResponse;
 use DirectoryTree\Imap\Connection\Streams\StreamInterface;
+use DirectoryTree\Imap\Connection\Tokens\Token;
 use DirectoryTree\Imap\Enums\ImapAuthMechanism;
 use DirectoryTree\Imap\Enums\ImapCommandName;
 use DirectoryTree\Imap\Enums\ImapIdentifier;
@@ -522,7 +523,19 @@ class ImapConnection implements ConnectionInterface
             CommandArgumentFormatter::list(CommandArgumentFormatter::atoms($items)),
         ]));
 
-        return $result->responses()->untagged(ImapResponseType::Status)->firstOrFail();
+        return $result->responses()
+            ->untagged(ImapResponseType::Status)
+            ->firstOrFail(function (UntaggedResponse $response) use ($folder): bool {
+                $mailbox = $response->tokenAt(2);
+
+                if (! $mailbox instanceof Token) {
+                    return false;
+                }
+
+                return strcasecmp($folder, 'INBOX') === 0
+                    ? strcasecmp($mailbox->value, $folder) === 0
+                    : $mailbox->is($folder);
+            });
     }
 
     /**

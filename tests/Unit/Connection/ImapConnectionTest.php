@@ -1057,17 +1057,57 @@ test('status folder', function () {
     expect($response->is(ImapResponseType::Status))->toBeTrue();
 });
 
-test('status requires an untagged STATUS response even when the command succeeds', function () {
+test('status returns the requested mailbox while listeners receive both replies in order', function () {
+    $connection = ImapConnection::fake([
+        '* PREAUTH Ready',
+        '* STATUS Archive (MESSAGES 1 UIDNEXT 2 UNSEEN 1)',
+        '* STATUS Spare (MESSAGES 0)',
+        'TAG1 OK STATUS completed',
+    ]);
+    $connection->connect('imap.example.com');
+
+    $replies = [];
+    $connection->listen(function (ResponseReceived $event) use (&$replies) {
+        $replies[] = $event->response;
+    });
+
+    $response = $connection->status('Spare', ['MESSAGES']);
+
+    expect($response->toArray())->toBe(['*', 'STATUS', 'Spare', ['MESSAGES', '0']]);
+    expect((string) $replies[0])->toBe('* STATUS Archive (MESSAGES 1 UIDNEXT 2 UNSEEN 1)');
+    expect($replies[1])->toBe($response);
+    expect((string) $replies[2])->toBe('TAG1 OK STATUS completed');
+});
+
+test('status matches INBOX regardless of case when another mailbox follows it', function () {
+    $connection = ImapConnection::fake([
+        '* PREAUTH Ready',
+        '* STATUS "Inbox" (MESSAGES 2)',
+        '* STATUS Archive (MESSAGES 1)',
+        'TAG1 OK STATUS completed',
+    ]);
+    $connection->connect('imap.example.com');
+
+    $response = $connection->status('iNbOx', ['MESSAGES']);
+
+    expect($response->tokenAt(2)->value)->toBe('Inbox');
+});
+
+test('status requires a reply for the requested mailbox even when the command succeeds', function (string $reply) {
     $connection = ImapConnection::fake([
         '* PREAUTH Welcome to IMAP',
-        '* 3 EXISTS',
+        $reply,
         'TAG1 OK STATUS completed',
     ]);
 
     $connection->connect('imap.example.com');
 
-    expect(fn (): UntaggedResponse => $connection->status())->toThrow(ImapResponseException::class);
-});
+    expect(fn () => $connection->status('Archive', ['MESSAGES']))->toThrow(ImapResponseException::class);
+})->with([
+    'no status' => '* 3 EXISTS',
+    'another mailbox' => '* STATUS Spare (MESSAGES 0)',
+    'different case' => '* STATUS archive (MESSAGES 1)',
+]);
 
 test('create folder', function () {
     $stream = new FakeStream;

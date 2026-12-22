@@ -368,6 +368,11 @@ For a reply of `* STATUS INBOX (MESSAGES 25 UNSEEN 3)`, `$total` is `25` and
 as strings. If you omit the second argument, `status()` also requests
 `UIDNEXT` and `UIDVALIDITY`.
 
+The server can also send `STATUS` updates for other mailboxes. [Listeners](#listening-for-responses)
+receive every reply in order. `status()` returns the first matching reply and
+ignores case only for `INBOX`. If the command succeeds without a matching reply,
+`status()` throws an `ImapResponseException`.
+
 ### Opening a Mailbox
 
 Use `examine()` when you only need to read messages. Use `select()` when you
