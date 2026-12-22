@@ -104,6 +104,30 @@ test('invalid literal arguments are never retained on the connection', function 
     expect(var_export($connection, true))->not->toContain('sensitive-text');
 });
 
+test('only the server can set the \Recent flag', function () {
+    $connection = ImapConnection::fake([
+        '* PREAUTH Ready',
+        'TAG1 OK SELECT completed',
+        '* 1 FETCH (UID 7 FLAGS (\Recent Recent))',
+        'TAG2 OK STORE completed',
+    ]);
+    $connection->connect('localhost');
+    $connection->select();
+
+    expect(fn () => $connection->store(7, '\\Recent'))
+        ->toThrow(InvalidArgumentException::class);
+
+    expect(fn () => $connection->append('INBOX', 'Message', ['\\Seen', '\\rEcEnT']))
+        ->toThrow(InvalidArgumentException::class);
+
+    $connection->stream()->assertNotWritten('TAG2');
+
+    $result = $connection->store(7, 'Recent', silent: false);
+
+    $connection->stream()->assertWritten('TAG2 UID STORE 7 +FLAGS (Recent)');
+    expect($result->messages()->first()->flags())->toBe(['\\Recent', 'Recent']);
+});
+
 test('store accepts system flags and custom keywords', function () {
     $stream = new FakeStream;
     $stream->open();

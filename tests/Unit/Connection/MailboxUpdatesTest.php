@@ -68,9 +68,11 @@ test('listeners see all updates while the selection only includes those after CL
         '* PREAUTH Ready',
         'TAG1 OK SELECT completed',
         '* 3 EXPUNGE',
+        '* 2 RECENT',
         '* OK [CLOSED] Previous mailbox closed',
         '* FLAGS (\Seen)',
         '* 4 EXISTS',
+        '* 1 RECENT',
         'TAG2 OK EXAMINE completed',
     ]);
     $connection->connect('localhost');
@@ -85,7 +87,8 @@ test('listeners see all updates while the selection only includes those after CL
     $responses = $selection->responses();
 
     expect($replies)->toBe($responses->all());
-    expect($selection->updates()->all())->toBe([$responses[2], $responses[3]]);
+    expect($selection->recent())->toBe(1);
+    expect($selection->updates()->all())->toBe([$responses[3], $responses[4], $responses[5]]);
 });
 
 test('selection includes all mailbox updates when the server omits CLOSED', function () {
@@ -93,6 +96,7 @@ test('selection includes all mailbox updates when the server omits CLOSED', func
         '* PREAUTH Ready',
         'TAG1 OK SELECT completed',
         '* 2 EXISTS',
+        '* 1 RECENT',
         '* OK [UIDVALIDITY 123] UIDs valid',
         '* FLAGS (\Seen)',
         'TAG2 OK SELECT completed',
@@ -104,7 +108,8 @@ test('selection includes all mailbox updates when the server omits CLOSED', func
 
     expect($selection->updates()->all())->toBe([
         0 => $selection->responses()[0],
-        2 => $selection->responses()[2],
+        1 => $selection->responses()[1],
+        3 => $selection->responses()[3],
     ]);
 });
 

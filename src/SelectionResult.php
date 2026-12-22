@@ -170,6 +170,7 @@ class SelectionResult
     {
         return $this->changes->responses()->untagged(
             ImapResponseType::Exists,
+            ImapResponseType::Recent,
             ImapResponseType::Expunge,
             ImapResponseType::Flags,
             ImapResponseType::Fetch,
