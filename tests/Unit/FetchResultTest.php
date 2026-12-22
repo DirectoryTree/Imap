@@ -58,6 +58,33 @@ test('fetch matches requested items across interleaved replies for different mes
         ->and($messages[1]->modSequence())->toBe(8);
 });
 
+test('fetch keeps lazy previews returned as text, an empty string or NIL', function () {
+    $connection = ImapConnection::fake([
+        '* PREAUTH Ready',
+        'TAG1 OK SELECT completed',
+        '* 1 FETCH (UID 1 FLAGS (\Recent) PREVIEW NIL)',
+        '* 2 FETCH (UID 2 FLAGS () PREVIEW "Hello")',
+        '* 3 FETCH (UID 3 FLAGS () PREVIEW "")',
+        '* 4 FETCH (UID 4 FLAGS (\Seen))',
+        'TAG2 OK Fetched',
+    ]);
+    $connection->connect('imap.example.com');
+    $connection->select('INBOX');
+
+    $messages = $connection->fetch('1:4', ['FLAGS', 'PREVIEW (LAZY)'])->messages();
+
+    $connection->stream()->assertWritten('TAG2 UID FETCH 1:4 (FLAGS PREVIEW (LAZY))');
+
+    expect($messages)->toHaveCount(3)
+        ->and($messages->find(1)->flags())->toBe(['\Recent'])
+        ->and($messages->find(1)->has('PREVIEW'))->toBeTrue()
+        ->and($messages->find(1)->get('PREVIEW', 'missing'))->toBeNull()
+        ->and($messages->find(2)->get('PREVIEW'))->toBe('Hello')
+        ->and($messages->find(2)->get('preview (lazy)'))->toBe('Hello')
+        ->and($messages->find(3)->get('PREVIEW'))->toBe('')
+        ->and($messages->find(4))->toBeNull();
+});
+
 test('uid fetch stops matching by sequence number after a removal', function (string $removal) {
     $connection = ImapConnection::fake([
         '* PREAUTH Ready',

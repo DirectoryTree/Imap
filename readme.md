@@ -661,6 +661,7 @@ the same section with `BODY` can set the `\Seen` flag in a writable mailbox.
 | Flags | `FLAGS` | `$message->flags()` |
 | Size in bytes | `RFC822.SIZE` | `$message->size()` |
 | Subject | `ENVELOPE` | `$message->get('ENVELOPE')[1]` |
+| Preview when readily available | `PREVIEW (LAZY)` | `$message->get('PREVIEW')` |
 | Headers | `BODY.PEEK[HEADER]` | `$message->head()` |
 | Body without the top-level headers | `BODY.PEEK[TEXT]` | `$message->body()` |
 | Entire message | `BODY.PEEK[]` | `$message->get('BODY[]')` |
@@ -673,6 +674,11 @@ distinguish a missing section from an empty one.
 The body contains the raw MIME data. For a multipart message, that can include
 HTML, plain text, and encoded attachments. For decoded parts and attachments,
 see [ImapEngine's message documentation](https://imapengine.com/docs/usage/messages).
+
+On servers that support [PREVIEW](https://www.rfc-editor.org/rfc/rfc8970.html#section-4.1),
+use `PREVIEW (LAZY)` to request a preview when it's readily available.
+If the server replies with `PREVIEW NIL`, the message is still included.
+`has('PREVIEW')` returns `true` and `get('PREVIEW')` returns `null`.
 
 #### Saving a Message as an EML File
 

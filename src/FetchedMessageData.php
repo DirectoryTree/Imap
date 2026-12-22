@@ -216,6 +216,10 @@ class FetchedMessageData
     {
         $key = strtoupper($key instanceof FetchItemInterface ? $key->key() : $key);
 
+        if ($key === 'PREVIEW (LAZY)') {
+            return 'PREVIEW';
+        }
+
         // Responses omit PEEK and the requested length, keeping only the offset.
         if (str_contains($key, '.PEEK[')) {
             $key = preg_replace('/^(BODY|BINARY)\.PEEK\[/', '$1[', $key);
