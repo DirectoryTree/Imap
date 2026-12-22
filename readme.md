@@ -303,6 +303,15 @@ Use `name()` for the command string and `type()` for the corresponding
 `ImapIdentifier::command()` accepts and returns an `ImapCommandName`.
 To check a pending command by name, use `$result->isPending(ImapCommandName::Enable)`.
 
+### Protocol logging
+
+When you call `append()`, the protocol logger records the `APPEND` command and byte
+count, then logs `[redacted]` in place of the message. If the server rejects the
+command, the exception includes the byte count and the server's reply.
+
+The logger receives incoming responses unchanged. A `FETCH` response can contain
+the entire message and its attachments.
+
 ### Custom commands
 
 If your server supports a command the library doesn't implement, pass a

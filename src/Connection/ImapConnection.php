@@ -654,7 +654,7 @@ class ImapConnection implements ConnectionInterface
     /**
      * {@inheritDoc}
      */
-    public function append(string $folder, string $message, ?array $flags = null, ?DateTimeInterface $date = null): AppendResult
+    public function append(string $folder, #[SensitiveParameter] string $message, ?array $flags = null, ?DateTimeInterface $date = null): AppendResult
     {
         $tokens = [];
 
@@ -917,13 +917,18 @@ class ImapConnection implements ConnectionInterface
         $this->session->startCommand($tagged);
 
         try {
-            foreach ($lines as $line) {
+            foreach ($lines as $index => $line) {
                 // The server may have updated its capabilities while we waited for a continuation.
                 if ($line->capability !== null) {
                     $this->session->capabilities()->require($line->capability);
                 }
 
-                $this->write($line->value, sensitive: $tagged->isSensitive());
+                // Only the last line of APPEND contains the message itself.
+                $sensitive = $tagged->type() === ImapCommandName::Append
+                    ? $index === array_key_last($lines)
+                    : $tagged->isSensitive();
+
+                $this->write($line->value, sensitive: $sensitive);
 
                 if ($line->synchronizing) {
                     $this->assertContinuationResponse($tagged);
@@ -967,7 +972,7 @@ class ImapConnection implements ConnectionInterface
                     throw $e;
                 }
 
-                // The original exception trace may contain the credentials passed to fwrite().
+                // The original exception trace may contain sensitive data passed to fwrite().
                 $written = false;
             }
 

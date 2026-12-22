@@ -281,7 +281,7 @@ test('a failing response listener closes the connection before unread replies ca
     expect($connection->connected())->toBeFalse();
 });
 
-test('partial writes preserve the complete APPEND command and message literal', function () {
+test('partial writes send the full APPEND message and redact it in the log', function () {
     $stream = new class extends FakeStream
     {
         public array $written = [];
@@ -302,7 +302,8 @@ test('partial writes preserve the complete APPEND command and message literal', 
 
     expect(implode('', $stream->written))->toBe($command."\r\nCafé\r\n");
     $logger->assertSent($command);
-    $logger->assertSent('Café');
+    $logger->assertSent('[redacted]');
+    $logger->assertNotSent('Café');
 });
 
 test('a failed write closes the connection without logging the incomplete command', function (int|false $result) {
@@ -1376,7 +1377,7 @@ test('append sends literal data after receiving a continuation response', functi
     $stream->assertWritten($message);
 });
 
-test('append does not send literal data when the server rejects the command', function () {
+test('append withholds and redacts the message when the server rejects the command', function () {
     $stream = new FakeStream;
     $stream->open();
 
@@ -1391,10 +1392,38 @@ test('append does not send literal data when the server rejects the command', fu
     $message = "Subject: probe\r\n\r\nbody";
 
     expect(fn () => $connection->append('Missing', $message))
-        ->toThrow(ImapCommandException::class);
+        ->toThrow(function (ImapCommandException $exception) use ($message) {
+            expect($exception->getMessage())->not->toContain($message);
+            expect($exception->getMessage())->toContain('TAG1 NO [TRYCREATE] No such mailbox');
+            expect((string) $exception->command())->toContain('TAG1 APPEND', "{22}\r\n[redacted]");
+            expect($exception->command()->tokens()[1])->toBe(['{22}', '[redacted]']);
+        });
 
     $stream->assertWritten('TAG1 APPEND "Missing" {22}');
     $stream->assertNotWritten($message);
+    expect(var_export($connection, true))->not->toContain('Subject: probe');
+});
+
+test('append hides the message in exception traces after uploading it', function () {
+    $connection = ImapConnection::fake(['* PREAUTH Ready', '+ Ready', 'TAG1 NO [OVERQUOTA] Mailbox full']);
+    $connection->connect('imap.example.com');
+
+    $ignoreArgs = ini_set('zend.exception_ignore_args', '0');
+
+    try {
+        expect(fn () => $connection->append('INBOX', 'Private message'))
+            ->toThrow(function (ImapCommandException $exception) {
+                $arguments = array_column($exception->getTrace(), 'args', 'function');
+
+                expect($arguments['append'][1])->toBeInstanceOf(SensitiveParameterValue::class);
+                expect($exception->getMessage())->not->toContain('Private message');
+                expect((string) $exception->command())->not->toContain('Private message');
+            });
+    } finally {
+        ini_set('zend.exception_ignore_args', $ignoreArgs);
+    }
+
+    $connection->stream()->assertWritten("Private message\r\n");
 });
 
 test('search sends supported non-synchronizing literals without waiting for a continuation', function (string $capabilities, int $size) {

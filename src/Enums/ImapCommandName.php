@@ -101,10 +101,10 @@ enum ImapCommandName: string
     }
 
     /**
-     * Determine whether the command carries credentials.
+     * Determine whether the command carries credentials or message content.
      */
     public function isSensitive(): bool
     {
-        return $this === self::Login || $this === self::Authenticate;
+        return in_array($this, [self::Login, self::Authenticate, self::Append], true);
     }
 }
