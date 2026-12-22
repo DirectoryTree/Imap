@@ -216,7 +216,7 @@ class FetchedMessageData
     {
         $key = strtoupper($key instanceof FetchItemInterface ? $key->key() : $key);
 
-        if ($key === 'PREVIEW (LAZY)') {
+        if (str_starts_with($key, 'PREVIEW (') && str_ends_with($key, ')')) {
             return 'PREVIEW';
         }
 
