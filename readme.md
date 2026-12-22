@@ -327,11 +327,12 @@ the matching tagged response. It throws an `ImapCommandException` if the
 server rejects the command.
 
 The command supplies its name, formatted arguments, allowed session states
-and whether its arguments should be redacted.
+and redaction policy.
 
 ```php
 use DirectoryTree\Imap\Connection\CommandArgumentFormatter;
 use DirectoryTree\Imap\Connection\CommandInterface;
+use DirectoryTree\Imap\Enums\ImapRedaction;
 use DirectoryTree\Imap\Enums\ImapSessionState;
 
 class GetAcl implements CommandInterface
@@ -353,9 +354,9 @@ class GetAcl implements CommandInterface
         return $state !== ImapSessionState::NotAuthenticated;
     }
 
-    public function isSensitive(): bool
+    public function redaction(): ImapRedaction
     {
-        return false;
+        return ImapRedaction::None;
     }
 }
 ```
@@ -365,8 +366,16 @@ reserved. `custom()` also rejects [`UNAUTHENTICATE`](https://datatracker.ietf.or
 because it resets the session's authentication state and enabled extensions.
 
 The connection supplies the tag and line endings. It handles continuations for
-literals only. Return `true` from `isSensitive()` to redact arguments in logs,
-command results and exceptions.
+literals only. Use `redaction()` to choose where the command's arguments appear.
+
+| Redaction policy | Command results and exceptions | Outgoing protocol logs |
+| --- | --- | --- |
+| `ImapRedaction::None` | Original | Original |
+| `ImapRedaction::Exceptions` | Redacted | Original |
+| `ImapRedaction::Always` | Redacted | Redacted |
+
+Use `ImapRedaction::Always` for credentials. Redaction leaves the data sent to
+the server and the server's replies unchanged.
 
 ### Capabilities
 

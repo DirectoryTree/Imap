@@ -397,7 +397,7 @@ class ImapConnection implements ConnectionInterface
                     $answer = $answer->getValue();
                 }
 
-                $this->write($answer === null ? '*' : base64_encode($answer), sensitive: true);
+                $this->sendLine($command, $answer === null ? '*' : base64_encode($answer));
             }
         } finally {
             $this->disconnectIfPending($command);
@@ -923,7 +923,7 @@ class ImapConnection implements ConnectionInterface
                     $this->session->capabilities()->require($line->capability);
                 }
 
-                $this->write($line->value, sensitive: $tagged->isSensitive());
+                $this->sendLine($tagged, $line->value);
 
                 if ($line->synchronizing) {
                     $this->assertContinuationResponse($tagged);
@@ -949,9 +949,25 @@ class ImapConnection implements ConnectionInterface
     }
 
     /**
-     * Write a complete protocol line, redacting sensitive data from the log.
+     * Send a protocol line and record it once the write succeeds.
      */
-    protected function write(#[SensitiveParameter] string $data, bool $sensitive = false): void
+    protected function sendLine(TaggedCommand $command, #[SensitiveParameter] string $data): void
+    {
+        try {
+            $this->write($data);
+        } catch (Throwable $e) {
+            $this->disconnect();
+
+            throw $command->redaction->writeFailure($e);
+        }
+
+        $this->logger?->sent($command->redaction->forLog($data));
+    }
+
+    /**
+     * Write the full line to the stream, retrying partial writes.
+     */
+    protected function write(#[SensitiveParameter] string $data): void
     {
         $line = $data."\r\n";
         $offset = 0;
@@ -960,27 +976,14 @@ class ImapConnection implements ConnectionInterface
             // Limit retries to avoid repeatedly copying the rest of a large literal.
             $chunk = $offset === 0 ? $line : substr($line, $offset, 8192);
 
-            try {
-                $written = $this->stream->fwrite($chunk);
-            } catch (Throwable $e) {
-                if (! $sensitive && ! $this->session->isPending(ImapCommandName::Append)) {
-                    throw $e;
-                }
-
-                // The original exception trace may contain sensitive data passed to fwrite().
-                $written = false;
-            }
+            $written = $this->stream->fwrite($chunk);
 
             if ($written === false || $written === 0) {
-                $this->disconnect();
-
                 throw new ImapStreamException('Failed to write data to stream');
             }
 
             $offset += $written;
         }
-
-        $this->logger?->sent($sensitive ? '[redacted]' : $data);
     }
 
     /**
@@ -1044,7 +1047,7 @@ class ImapConnection implements ConnectionInterface
             connection: $this,
             stream: $this->stream,
             read: $this->read(...),
-            done: fn () => $this->write('DONE'),
+            done: fn () => $this->sendLine($command, 'DONE'),
         );
     }
 

@@ -101,10 +101,14 @@ enum ImapCommandName: string
     }
 
     /**
-     * Determine whether the command carries credentials.
+     * Get the command's redaction policy.
      */
-    public function isSensitive(): bool
+    public function redaction(): ImapRedaction
     {
-        return $this === self::Login || $this === self::Authenticate;
+        return match ($this) {
+            self::Login, self::Authenticate => ImapRedaction::Always,
+            self::Append => ImapRedaction::Exceptions,
+            default => ImapRedaction::None,
+        };
     }
 }

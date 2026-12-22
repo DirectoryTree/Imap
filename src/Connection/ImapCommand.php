@@ -3,6 +3,7 @@
 namespace DirectoryTree\Imap\Connection;
 
 use DirectoryTree\Imap\Enums\ImapCommandName;
+use DirectoryTree\Imap\Enums\ImapRedaction;
 use DirectoryTree\Imap\Enums\ImapSessionState;
 use SensitiveParameter;
 
@@ -45,8 +46,8 @@ readonly class ImapCommand implements CommandInterface
     /**
      * {@inheritDoc}
      */
-    public function isSensitive(): bool
+    public function redaction(): ImapRedaction
     {
-        return $this->name->isSensitive();
+        return $this->name->redaction();
     }
 }

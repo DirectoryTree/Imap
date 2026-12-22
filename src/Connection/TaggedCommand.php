@@ -5,6 +5,7 @@ namespace DirectoryTree\Imap\Connection;
 use DirectoryTree\Imap\Connection\Responses\Response;
 use DirectoryTree\Imap\Connection\Responses\TaggedResponse;
 use DirectoryTree\Imap\Enums\ImapCommandName;
+use DirectoryTree\Imap\Enums\ImapRedaction;
 use DirectoryTree\Imap\Support\Assert;
 use InvalidArgumentException;
 use SensitiveParameter;
@@ -25,9 +26,9 @@ class TaggedCommand implements Stringable
     protected array $tokens;
 
     /**
-     * Whether the command's arguments must be redacted.
+     * The redaction policy for this command and its continuations.
      */
-    protected bool $sensitive;
+    public readonly ImapRedaction $redaction;
 
     /**
      * Redacted commands retain the original literal markers for display.
@@ -54,7 +55,7 @@ class TaggedCommand implements Stringable
         }
 
         $this->tokens = $command->tokens();
-        $this->sensitive = $command->isSensitive();
+        $this->redaction = $command->redaction();
     }
 
     /**
@@ -79,14 +80,6 @@ class TaggedCommand implements Stringable
     public function type(): ?ImapCommandName
     {
         return ImapCommandName::tryFrom($this->name);
-    }
-
-    /**
-     * Determine whether the command's arguments must be redacted.
-     */
-    public function isSensitive(): bool
-    {
-        return $this->sensitive;
     }
 
     /**
@@ -196,7 +189,7 @@ class TaggedCommand implements Stringable
      */
     public function redacted(): static
     {
-        if ($this->redacted || (! $this->sensitive && $this->type() !== ImapCommandName::Append)) {
+        if ($this->redacted || $this->redaction === ImapRedaction::None) {
             return $this;
         }
 

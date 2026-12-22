@@ -328,8 +328,25 @@ test('a failed write closes the connection without logging the incomplete comman
     $logger->assertNotSent('TAG1 NOOP');
 })->with([0, false]);
 
+test('a failed write preserves the stream error for an unredacted command', function () {
+    $stream = new class extends FakeStream
+    {
+        public function fwrite(string $data): int|false
+        {
+            throw new RuntimeException('Broken pipe');
+        }
+    };
+    $stream->feed('* OK Ready');
+
+    $connection = new ImapConnection($stream);
+    $connection->connect('localhost');
+
+    expect(fn () => $connection->noop())->toThrow(RuntimeException::class, 'Broken pipe');
+    expect($connection->connected())->toBeFalse();
+});
+
 test('connections keep protocol I/O internal', function (string $connection) {
-    expect(array_intersect(get_class_methods($connection), ['send', 'read', 'write', 'stream']))->toBeEmpty();
+    expect(array_intersect(get_class_methods($connection), ['send', 'sendLine', 'read', 'write', 'stream']))->toBeEmpty();
 })->with([ConnectionInterface::class, ImapConnection::class]);
 
 test('connect success', function () {
@@ -1420,11 +1437,20 @@ test('a failed append write keeps the message out of the stream exception', func
     $connection = new ImapConnection($stream);
     $connection->connect('imap.example.com');
 
-    expect(fn () => $connection->append('INBOX', 'Private message'))
-        ->toThrow(function (ImapStreamException $exception) {
-            expect($exception->getMessage())->not->toContain('Private message');
-            expect($exception->getPrevious())->toBeNull();
-        });
+    $ignoreArgs = ini_set('zend.exception_ignore_args', '0');
+
+    try {
+        expect(fn () => $connection->append('INBOX', 'Private message'))
+            ->toThrow(function (ImapStreamException $exception) {
+                $arguments = array_column($exception->getTrace(), 'args');
+
+                expect($exception->getMessage())->not->toContain('Private message');
+                expect($exception->getPrevious())->toBeNull();
+                expect(var_export($arguments, true))->not->toContain('Private message');
+            });
+    } finally {
+        ini_set('zend.exception_ignore_args', $ignoreArgs);
+    }
 
     expect($connection->connected())->toBeFalse();
 });
