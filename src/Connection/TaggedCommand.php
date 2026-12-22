@@ -143,7 +143,6 @@ class TaggedCommand implements Stringable
 
             $synchronizing = ! str_contains($marker, '+');
 
-            // Only the final line of APPEND contains the message itself.
             $lines[] = new ImapCommandLine(
                 value: $line.$marker,
                 synchronizing: $synchronizing,
@@ -152,13 +151,12 @@ class TaggedCommand implements Stringable
                     $size > 4096 => 'LITERAL+',
                     default => 'LITERAL-',
                 },
-                sensitive: $this->sensitive && $this->type() !== ImapCommandName::Append,
             );
 
             $line = $literal;
         }
 
-        $lines[] = new ImapCommandLine($line, sensitive: $this->sensitive);
+        $lines[] = new ImapCommandLine($line);
 
         return $this->compiled = $lines;
     }
@@ -198,7 +196,7 @@ class TaggedCommand implements Stringable
      */
     public function redacted(): static
     {
-        if (! $this->sensitive || $this->redacted) {
+        if ($this->redacted || (! $this->sensitive && $this->type() !== ImapCommandName::Append)) {
             return $this;
         }
 

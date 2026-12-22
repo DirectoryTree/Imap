@@ -281,7 +281,7 @@ test('a failing response listener closes the connection before unread replies ca
     expect($connection->connected())->toBeFalse();
 });
 
-test('partial writes send the full APPEND message and redact it in the log', function () {
+test('partial writes preserve the complete APPEND command and message literal', function () {
     $stream = new class extends FakeStream
     {
         public array $written = [];
@@ -302,8 +302,7 @@ test('partial writes send the full APPEND message and redact it in the log', fun
 
     expect(implode('', $stream->written))->toBe($command."\r\nCafé\r\n");
     $logger->assertSent($command);
-    $logger->assertSent('[redacted]');
-    $logger->assertNotSent('Café');
+    $logger->assertSent('Café');
 });
 
 test('a failed write closes the connection without logging the incomplete command', function (int|false $result) {
@@ -1402,6 +1401,32 @@ test('append withholds and redacts the message when the server rejects the comma
     $stream->assertWritten('TAG1 APPEND "Missing" {22}');
     $stream->assertNotWritten($message);
     expect(var_export($connection, true))->not->toContain('Subject: probe');
+});
+
+test('a failed append write keeps the message out of the stream exception', function () {
+    $stream = new class extends FakeStream
+    {
+        public function fwrite(string $data): int|false
+        {
+            if (str_contains($data, 'Private message')) {
+                throw new RuntimeException("Failed to write $data");
+            }
+
+            return parent::fwrite($data);
+        }
+    };
+    $stream->feed(['* PREAUTH Ready', '+ Ready']);
+
+    $connection = new ImapConnection($stream);
+    $connection->connect('imap.example.com');
+
+    expect(fn () => $connection->append('INBOX', 'Private message'))
+        ->toThrow(function (ImapStreamException $exception) {
+            expect($exception->getMessage())->not->toContain('Private message');
+            expect($exception->getPrevious())->toBeNull();
+        });
+
+    expect($connection->connected())->toBeFalse();
 });
 
 test('append hides the message in exception traces after uploading it', function () {

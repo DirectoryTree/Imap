@@ -62,7 +62,6 @@ test('compile returns correct command lines for no tokens', function () {
     expect($lines[0])->toBeInstanceOf(ImapCommandLine::class);
     expect((string) $lines[0])->toBe('A001 NOOP');
     expect($lines[0]->synchronizing)->toBeFalse();
-    expect($lines[0]->sensitive)->toBeFalse();
 });
 
 test('compile returns correct command lines for string tokens', function () {
@@ -72,7 +71,6 @@ test('compile returns correct command lines for string tokens', function () {
 
     expect($lines)->toHaveCount(1);
     expect((string) $lines[0])->toBe('A002 LOGIN user pass');
-    expect($lines[0]->sensitive)->toBeTrue();
 });
 
 test('redacted returns command lines with tokens redacted for safety', function () {
@@ -106,21 +104,8 @@ test('compile returns correct command lines with a literal token', function () {
     expect($lines)->toHaveCount(2);
     expect((string) $lines[0])->toBe('A003 APPEND "INBOX" {12}');
     expect($lines[0]->synchronizing)->toBeTrue();
-    expect($lines[0]->sensitive)->toBeFalse();
     expect((string) $lines[1])->toBe('literal-data');
     expect($lines[1]->synchronizing)->toBeFalse();
-    expect($lines[1]->sensitive)->toBeTrue();
-});
-
-test('compile marks only the APPEND message as sensitive when the mailbox is a literal', function () {
-    $cmd = new TaggedCommand('A003', new ImapCommand(ImapCommandName::Append, [
-        ['{5}', 'Café'],
-        ['{12}', 'literal-data'],
-    ]));
-
-    $lines = $cmd->compile();
-
-    expect(array_column($lines, 'sensitive'))->toBe([false, false, true]);
 });
 
 test('compile marks non-synchronizing literal command lines', function () {

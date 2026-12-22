@@ -923,7 +923,7 @@ class ImapConnection implements ConnectionInterface
                     $this->session->capabilities()->require($line->capability);
                 }
 
-                $this->write($line->value, sensitive: $line->sensitive);
+                $this->write($line->value, sensitive: $tagged->isSensitive());
 
                 if ($line->synchronizing) {
                     $this->assertContinuationResponse($tagged);
@@ -963,7 +963,7 @@ class ImapConnection implements ConnectionInterface
             try {
                 $written = $this->stream->fwrite($chunk);
             } catch (Throwable $e) {
-                if (! $sensitive) {
+                if (! $sensitive && ! $this->session->isPending(ImapCommandName::Append)) {
                     throw $e;
                 }
 
