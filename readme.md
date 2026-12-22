@@ -140,6 +140,9 @@ $capabilities = Capabilities::from('IMAP4rev1', 'ENABLE', 'QRESYNC')
 extensions. `withoutAdvertised()` keeps enabled extensions and marks the advertised
 list as unknown. Use `isKnown()` to distinguish an unknown list from an empty one.
 
+`authenticate()` requires TLS for `PLAIN`, `EXTERNAL` and `XOAUTH2`. Set the
+`encryption` option to `tls` or `starttls` when calling `connect()`.
+
 While `authenticate()` is waiting for a challenge response, you can read cached
 capabilities. Finish the exchange before issuing another command, including a refresh.
 If the exchange times out or you discard the generator before it finishes, the

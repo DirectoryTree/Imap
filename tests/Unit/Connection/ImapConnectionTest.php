@@ -718,7 +718,7 @@ test('authenticate success', function () {
     ]);
 
     $connection = new ImapConnection($stream);
-    $connection->connect('imap.example.com');
+    $connection->connect('imap.example.com', options: ['encryption' => 'tls']);
 
     (new Authentication($connection, new XOAuth2('foo', 'bar')))->authenticate();
 
@@ -736,7 +736,7 @@ test('authenticate failure', function () {
     ]);
 
     $connection = new ImapConnection($stream);
-    $connection->connect('imap.example.com');
+    $connection->connect('imap.example.com', options: ['encryption' => 'tls']);
 
     (new Authentication($connection, new XOAuth2('foo', 'bar')))->authenticate();
 })->throws(ImapCommandException::class, 'IMAP command "TAG1 AUTHENTICATE [redacted]" failed. Response: "TAG1 BAD Authentication failed"');
