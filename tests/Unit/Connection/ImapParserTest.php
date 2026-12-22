@@ -792,7 +792,7 @@ test('preserves brackets in header names without consuming the section or offset
     expect((string) $parser->next())->toBe('TAG1 OK Done');
 });
 
-test('preserves unquoted mailbox names and the following response', function (string $line, array $data) {
+test('preserves unquoted names and the following response', function (string $line, array $data) {
     $stream = new FakeStream;
     $stream->open();
     $stream->feedRaw(str_split($line."\r\n"));
@@ -807,6 +807,8 @@ test('preserves unquoted mailbox names and the following response', function (st
     ['* LSUB () NIL A]B', ['*', 'LSUB', [], 'NIL', 'A]B']],
     ['* Status A>B (MESSAGES 4)', ['*', 'Status', 'A>B', ['MESSAGES', '4']]],
     ['* QUOTAROOT 123[work "root"', ['*', 'QUOTAROOT', '123[work', 'root']],
+    ['* QUOTA user[home (STORAGE 1 2)', ['*', 'QUOTA', 'user[home', ['STORAGE', '1', '2']]],
+    ['* X-LABELS (A>B [Inbox])', ['*', 'X-LABELS', ['A>B', '[Inbox]']]],
     ['* LIST () "/" <new> (OLDNAME (A>B))', ['*', 'LIST', [], '/', '<new>', ['OLDNAME', ['A>B']]]],
 ]);
 

@@ -45,40 +45,42 @@ class ImapParser
         }
 
         return match ($tag->value) {
-            '+' => new ContinuationResponse($this->parseResponseTokens($tokens, ImapParseContext::ContinuationResponse)),
-            '*' => new UntaggedResponse($this->parseResponseTokens($tokens, ImapParseContext::UntaggedResponse)),
-            default => new TaggedResponse($this->parseResponseTokens($tokens, ImapParseContext::TaggedResponse)),
+            '+' => new ContinuationResponse($this->parseResponseTokens($tag, ImapParseContext::ContinuationResponse)),
+            '*' => new UntaggedResponse($this->parseResponseTokens($tag, ImapParseContext::UntaggedResponse)),
+            default => new TaggedResponse($this->parseResponseTokens($tag, ImapParseContext::TaggedResponse)),
         };
     }
 
     /**
      * Read one response through its line ending without reading ahead.
      *
-     * @param  Generator<int, Token>  $tokens
      * @return list<Token|Data>
      */
-    protected function parseResponseTokens(Generator $tokens, ImapParseContext $context): array
+    protected function parseResponseTokens(Atom|Number $tag, ImapParseContext $context): array
     {
-        $response = [$tokens->current()];
+        $response = [$tag];
 
         if ($context === ImapParseContext::ContinuationResponse) {
             $tokens = $this->tokenizer->responseText();
         } else {
-            $tokens->next();
+            $tokens = $this->tokenizer->responseData();
 
-            $name = $tokens->current();
-            $type = $name instanceof Atom ? ImapResponseType::tryFrom(strtoupper($name->value)) : null;
-
-            if ($type?->hasStatusText()) {
-                $response[] = $name;
+            if ($this->isStatus($tokens->current())) {
+                $response[] = $tokens->current();
                 $tokens = $this->tokenizer->responseText();
-            } elseif ($context === ImapParseContext::UntaggedResponse && $type?->hasMailboxOrCapabilityNames()) {
-                $response[] = $name;
-                $tokens = $this->tokenizer->tokens(allowBrackets: true);
             }
         }
 
         return $this->parseUntil($tokens, Crlf::class, $context, $response);
+    }
+
+    /**
+     * Determine whether the token introduces response text.
+     */
+    protected function isStatus(?Token $token): bool
+    {
+        return $token instanceof Atom
+            && ImapResponseType::tryFrom(strtoupper($token->value))?->hasStatusText();
     }
 
     /**
@@ -92,7 +94,7 @@ class ImapParser
 
         if ($token instanceof ListOpen) {
             if ($parent === ImapParseContext::FetchSection) {
-                $tokens = $this->tokenizer->tokens(allowBrackets: true);
+                $tokens = $this->tokenizer->responseData();
             } else {
                 $tokens->next();
             }
@@ -129,9 +131,11 @@ class ImapParser
             }
 
             if ($token instanceof ListOpen && $this->isFetchList($context, $elements)) {
-                $tokens->next();
-
-                $elements[] = new ListData($this->parseUntil($tokens, ListClose::class, ImapParseContext::FetchAttributes));
+                $elements[] = new ListData($this->parseUntil(
+                    $this->tokenizer->tokens(),
+                    ListClose::class,
+                    ImapParseContext::FetchAttributes,
+                ));
             } elseif ($token instanceof ListOpen && $this->isFlagList($context, $elements)) {
                 $elements[] = new ListData($this->tokenizer->readFlags());
             } elseif (! $token instanceof Crlf) {
