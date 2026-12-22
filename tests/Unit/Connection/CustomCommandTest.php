@@ -128,7 +128,7 @@ test('rejected sensitive custom command tokens are hidden in stack traces', func
     'literal marker' => [['secret', 'value']],
 ]);
 
-test('a custom command can redact exceptions while keeping its arguments in the protocol log', function () {
+test('a rejected custom command omits arguments from the exception and keeps them in the protocol log', function () {
     $stream = new FakeStream;
     $stream->feed(['* PREAUTH Ready', 'TAG1 NO Command rejected']);
     $logger = new FakeLogger;
@@ -138,7 +138,7 @@ test('a custom command can redact exceptions while keeping its arguments in the 
     $command = new CustomCommand('X-NOTE', ['"draft"'], redaction: ImapRedaction::Exceptions);
 
     expect(fn () => $connection->custom($command))->toThrow(function (ImapCommandException $e) {
-        expect((string) $e->command())->toBe('TAG1 X-NOTE [redacted]');
+        expect((string) $e->command())->toBe('TAG1 X-NOTE');
         expect($e->getMessage())->not->toContain('draft');
     });
 
@@ -156,9 +156,9 @@ test('a sensitive custom command keeps literal framing and redacts its arguments
     $command = new CustomCommand('X-TOKEN', [['{6}', 'secret']], redaction: ImapRedaction::Always);
 
     expect(fn () => $connection->custom($command))->toThrow(function (ImapCommandException $e) {
-        expect((string) $e->command())->toBe("TAG1 X-TOKEN {6}\r\n[redacted]");
+        expect((string) $e->command())->toBe('TAG1 X-TOKEN');
         expect($e->command()->type())->toBeNull();
-        expect($e->command()->tokens())->toBe([['{6}', '[redacted]']]);
+        expect($e->command()->tokens())->toBeEmpty();
         expect($e->getMessage())->not->toContain('secret');
     });
 

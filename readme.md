@@ -295,18 +295,23 @@ echo $tagged; // A001 UID FETCH 1:* (FLAGS)
 The protected `execute()` method returns an `ImapCommandResult`. Use `response()`
 for the matching tagged completion and `responses()` for all replies in order.
 
-`ImapCommandException::command()` and `ImapCommandResult::command()` return the
-`TaggedCommand`. The connection redacts sensitive arguments before storing it.
-Use `name()` for the command string and `type()` for the corresponding
-`ImapCommandName` case, or `null` for a custom command.
+The connection omits command arguments from both results and exceptions.
+`ImapCommandResult::command()` and `ImapCommandException::command()` return a
+`TaggedCommand` with its `tag()`, `name()` and `type()` intact. Its `tokens()`
+method returns an empty array. For custom commands, `type()` returns `null`.
 
 `ImapIdentifier::command()` accepts and returns an `ImapCommandName`.
 To check a pending command by name, use `$result->isPending(ImapCommandName::Enable)`.
 
-If the server rejects an `APPEND`, the exception includes the message size and
-the server's reply. The message itself is redacted. If you enable protocol
-logging, both `APPEND` commands and `FETCH` responses can include entire messages
-and their attachments.
+If the server rejects a command, the exception includes the command name and
+the server's reply. For example, a rejected `APPEND` might produce this message.
+
+```text
+IMAP command "APPEND" failed. Response: "TAG1 NO [OVERQUOTA] Mailbox full"
+```
+
+If you enable protocol logging, both `APPEND` commands and `FETCH` responses can
+include entire messages and their attachments.
 
 ### Custom commands
 
@@ -366,13 +371,14 @@ reserved. `custom()` also rejects [`UNAUTHENTICATE`](https://datatracker.ietf.or
 because it resets the session's authentication state and enabled extensions.
 
 The connection supplies the tag and line endings. It handles continuations for
-literals only. Use `redaction()` to choose where the command's arguments appear.
+literals only. Use `redaction()` to control how the connection handles errors
+thrown by the stream during a write and what it logs after a successful write.
 
-| Redaction policy | Command results and exceptions | Outgoing protocol logs |
+| Redaction policy | Stream write errors | Outgoing protocol logs |
 | --- | --- | --- |
-| `ImapRedaction::None` | Original | Original |
-| `ImapRedaction::Exceptions` | Redacted | Original |
-| `ImapRedaction::Always` | Redacted | Redacted |
+| `ImapRedaction::None` | Original exception | Original line |
+| `ImapRedaction::Exceptions` | Generic `ImapStreamException` | Original line |
+| `ImapRedaction::Always` | Generic `ImapStreamException` | `[redacted]` |
 
 Use `ImapRedaction::Always` for credentials. Redaction leaves the data sent to
 the server and the server's replies unchanged.

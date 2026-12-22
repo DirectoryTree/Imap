@@ -346,7 +346,7 @@ test('a failed write preserves the stream error for an unredacted command', func
 });
 
 test('connections keep protocol I/O internal', function (string $connection) {
-    expect(array_intersect(get_class_methods($connection), ['send', 'sendLine', 'read', 'write', 'stream']))->toBeEmpty();
+    expect(array_intersect(get_class_methods($connection), ['send', 'read', 'write', 'stream']))->toBeEmpty();
 })->with([ConnectionInterface::class, ImapConnection::class]);
 
 test('connect success', function () {
@@ -532,7 +532,7 @@ test('login failure', function () {
     $connection->connect('imap.example.com', options: ['encryption' => 'tls']);
 
     $connection->login('foo', 'bar');
-})->throws(ImapCommandException::class, 'IMAP command "TAG1 LOGIN [redacted] [redacted]" failed. Response: "TAG1 BAD Authentication failed"');
+})->throws(ImapCommandException::class, 'IMAP command "LOGIN" failed. Response: "TAG1 BAD Authentication failed"');
 
 test('login redacts credentials when the server rejects a literal', function () {
     $stream = new FakeStream;
@@ -546,7 +546,7 @@ test('login redacts credentials when the server rejects a literal', function () 
     $connection->connect('imap.example.com', options: ['encryption' => 'tls']);
 
     expect(fn () => $connection->login('username', 'café-password'))
-        ->toThrow(ImapCommandException::class, "TAG1 LOGIN [redacted] {14}\r\n[redacted]");
+        ->toThrow(ImapCommandException::class, 'IMAP command "LOGIN" failed. Response: "TAG1 NO Authentication unavailable"');
 
     $stream->assertNotWritten('café-password');
 });
@@ -756,7 +756,7 @@ test('authenticate failure', function () {
     $connection->connect('imap.example.com', options: ['encryption' => 'tls']);
 
     (new Authentication($connection, new XOAuth2('foo', 'bar')))->authenticate();
-})->throws(ImapCommandException::class, 'IMAP command "TAG1 AUTHENTICATE [redacted]" failed. Response: "TAG1 BAD Authentication failed"');
+})->throws(ImapCommandException::class, 'IMAP command "AUTHENTICATE" failed. Response: "TAG1 BAD Authentication failed"');
 
 test('external authentication sends the authorization identity after the continuation', function (string $user) {
     $stream = new FakeStream;
@@ -857,7 +857,7 @@ test('start tls failure', function () {
     $connection->connect('imap.example.com');
 
     $connection->startTls();
-})->throws(ImapCommandException::class, 'IMAP command "TAG1 STARTTLS" failed. Response: "TAG1 BAD TLS negotiation failed"');
+})->throws(ImapCommandException::class, 'IMAP command "STARTTLS" failed. Response: "TAG1 BAD TLS negotiation failed"');
 
 test('start tls cannot negotiate encryption after BYE even with a tagged OK', function () {
     $stream = new FakeStream;
@@ -1410,9 +1410,9 @@ test('append withholds and redacts the message when the server rejects the comma
     expect(fn () => $connection->append('Missing', $message))
         ->toThrow(function (ImapCommandException $exception) use ($message) {
             expect($exception->getMessage())->not->toContain($message);
-            expect($exception->getMessage())->toContain('TAG1 NO [TRYCREATE] No such mailbox');
-            expect((string) $exception->command())->toContain('TAG1 APPEND', "{22}\r\n[redacted]");
-            expect($exception->command()->tokens()[1])->toBe(['{22}', '[redacted]']);
+            expect($exception->getMessage())->toBe('IMAP command "APPEND" failed. Response: "TAG1 NO [TRYCREATE] No such mailbox"');
+            expect((string) $exception->command())->toBe('TAG1 APPEND');
+            expect($exception->command()->tokens())->toBeEmpty();
         });
 
     $stream->assertWritten('TAG1 APPEND "Missing" {22}');
@@ -2281,7 +2281,7 @@ test('login literal rejection does not expose credentials in exceptions', functi
         expect($exception->getMessage())->not->toContain($password);
         expect((string) $exception->command())->not->toContain($username);
         expect((string) $exception->command())->not->toContain($password);
-        expect($exception->getMessage())->toContain('[redacted]');
+        expect($exception->getMessage())->toContain('IMAP command "LOGIN" failed');
     } finally {
         $connection->disconnect();
     }

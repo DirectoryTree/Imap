@@ -31,11 +31,6 @@ class TaggedCommand implements Stringable
     public readonly ImapRedaction $redaction;
 
     /**
-     * Redacted commands retain the original literal markers for display.
-     */
-    protected bool $redacted = false;
-
-    /**
      * The compiled command lines.
      *
      * @var ImapCommandLine[]|null
@@ -128,10 +123,7 @@ class TaggedCommand implements Stringable
 
             $size = $this->parseLiteralSize($marker);
 
-            if (! $this->redacted) {
-                Assert::hasValidLiteralSize($literal, $size);
-            }
-
+            Assert::hasValidLiteralSize($literal, $size);
             Assert::hasNoNullBytes($literal);
 
             $synchronizing = ! str_contains($marker, '+');
@@ -185,21 +177,17 @@ class TaggedCommand implements Stringable
     }
 
     /**
-     * Redact sensitive arguments while preserving the original literal markers.
+     * Get the tagged command without its arguments or compiled lines.
      */
     public function redacted(): static
     {
-        if ($this->redacted || $this->redaction === ImapRedaction::None) {
+        if ($this->tokens === []) {
             return $this;
         }
 
         $command = clone $this;
+        $command->tokens = [];
         $command->compiled = null;
-        $command->redacted = true;
-        $command->tokens = array_map(
-            fn ($token) => is_array($token) ? [$token[0], '[redacted]'] : '[redacted]',
-            $this->tokens,
-        );
 
         return $command;
     }

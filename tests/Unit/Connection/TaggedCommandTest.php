@@ -12,20 +12,23 @@ test('command exceptions redact authentication arguments without changing the or
 
     $exception = ImapCommandException::make($command, new Response([]));
 
-    expect($exception->getMessage())->toContain("A001 {$name->value} [redacted] [redacted]");
+    expect($exception->getMessage())->toContain("IMAP command \"{$name->value}\" failed");
     expect($exception->command()->name())->toBe($name->value);
     expect($exception->command()->type())->toBe($name);
-    expect($exception->command()->tokens())->toBe(['[redacted]', '[redacted]']);
+    expect($exception->command()->tokens())->toBeEmpty();
     expect($command->tokens())->toBe(['user', 'secret']);
 })->with([ImapCommandName::Login, ImapCommandName::Authenticate]);
 
-test('command exceptions preserve ordinary command arguments', function () {
+test('command exceptions omit ordinary command arguments', function () {
     $command = new TaggedCommand('A001', new ImapCommand(ImapCommandName::Select, ['INBOX']));
 
     $exception = ImapCommandException::make($command, new Response([]));
 
-    expect($exception->getMessage())->toContain('A001 SELECT INBOX');
-    expect($exception->command())->toBe($command);
+    expect($exception->getMessage())->toContain('IMAP command "SELECT" failed');
+    expect($exception->getMessage())->not->toContain('INBOX');
+    expect($exception->command()->tokens())->toBeEmpty();
+    expect($exception->command()->tag())->toBe('A001');
+    expect($command->tokens())->toBe(['INBOX']);
 });
 
 test('compile rejects control characters in command syntax', function (string $tag, ImapCommandName $name, array $tokens) {
@@ -73,24 +76,24 @@ test('compile returns correct command lines for string tokens', function () {
     expect((string) $lines[0])->toBe('A002 LOGIN user pass');
 });
 
-test('redacted returns command lines with tokens redacted for safety', function () {
+test('redacted drops cached command lines without changing the original command', function () {
     $cmd = new TaggedCommand('A002', new ImapCommand(ImapCommandName::Login, ['user', 'pass']));
 
     $cmd->compile();
     $lines = $cmd->redacted()->compile();
 
     expect($lines)->toHaveCount(1);
-    expect((string) $lines[0])->toBe('A002 LOGIN [redacted] [redacted]');
+    expect((string) $lines[0])->toBe('A002 LOGIN');
+    expect((string) $cmd)->toBe('A002 LOGIN user pass');
 });
 
-test('redacted preserves literal framing while hiding its contents', function () {
+test('redacted removes literal markers and contents', function () {
     $cmd = new TaggedCommand('A002', new ImapCommand(ImapCommandName::Login, [['{4}', 'user']]));
 
     $lines = $cmd->redacted()->compile();
 
-    expect($lines)->toHaveCount(2);
-    expect((string) $lines[0])->toBe('A002 LOGIN {4}');
-    expect((string) $lines[1])->toBe('[redacted]');
+    expect($lines)->toHaveCount(1);
+    expect((string) $lines[0])->toBe('A002 LOGIN');
 });
 
 test('compile returns correct command lines with a literal token', function () {
