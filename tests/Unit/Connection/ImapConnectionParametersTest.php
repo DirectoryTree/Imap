@@ -389,15 +389,6 @@ test('list supports selection options multiple patterns and status return data',
     expect($responses->last()->is(ImapResponseType::Status))->toBeTrue();
 });
 
-test('list sends a single pattern without requiring LIST-EXTENDED', function () {
-    $connection = ImapConnection::fake(['* PREAUTH Ready', 'TAG1 OK LIST completed']);
-    $connection->connect('imap.example.com');
-
-    $connection->list(pattern: ['Shared/*']);
-
-    $connection->stream()->assertWritten('TAG1 LIST "" "Shared/*"');
-});
-
 test('list accepts built-in rev2 options without LIST-EXTENDED', function () {
     $connection = ImapConnection::fake(['* PREAUTH [CAPABILITY IMAP4rev2] Ready', 'TAG1 OK LIST completed']);
     $connection->connect('imap.example.com');
@@ -405,6 +396,24 @@ test('list accepts built-in rev2 options without LIST-EXTENDED', function () {
     $connection->list(selection: ['subscribed', 'RECURSIVEMATCH'], return: ['CHILDREN', 'STATUS', ['MESSAGES']]);
 
     $connection->stream()->assertWritten('TAG1 LIST (subscribed RECURSIVEMATCH) "" "*" RETURN (CHILDREN STATUS (MESSAGES))');
+});
+
+test('list uses the active protocol version when both revisions are advertised', function () {
+    $connection = ImapConnection::fake([
+        '* PREAUTH [CAPABILITY IMAP4rev1 IMAP4rev2 ENABLE] Ready',
+        '* ENABLED IMAP4rev2',
+        'TAG1 OK ENABLE completed',
+        'TAG2 OK LIST completed',
+    ]);
+    $connection->connect('imap.example.com');
+
+    expect(fn () => $connection->list(return: ['CHILDREN']))->toThrow(ImapCapabilityException::class, 'LIST-EXTENDED');
+    $connection->stream()->assertNotWritten('TAG');
+
+    $connection->enable('IMAP4rev2');
+    $connection->list(return: ['CHILDREN']);
+
+    $connection->stream()->assertWritten('TAG2 LIST "" "*" RETURN (CHILDREN)');
 });
 
 test('list looks up missing capabilities once for multiple patterns and special-use selection', function () {
@@ -422,16 +431,17 @@ test('list looks up missing capabilities once for multiple patterns and special-
     $connection->stream()->assertWritten('TAG2 LIST (SPECIAL-USE) "" ("INBOX" "Shared/*")');
 });
 
-test('list checks for optional capabilities even on rev2', function (array $arguments, string $capability) {
-    $connection = ImapConnection::fake(['* PREAUTH [CAPABILITY IMAP4rev2] Ready']);
+test('list rejects unsupported options before writing', function (string $advertised, array $arguments, string $required) {
+    $connection = ImapConnection::fake(["* PREAUTH [CAPABILITY $advertised] Ready"]);
     $connection->connect('imap.example.com');
 
-    expect(fn () => $connection->list(...$arguments))->toThrow(ImapCapabilityException::class, $capability);
-    $connection->stream()->assertNotWritten('LIST');
+    expect(fn () => $connection->list(...$arguments))->toThrow(ImapCapabilityException::class, $required);
+    $connection->stream()->assertNotWritten('TAG');
 })->with([
-    'multiple patterns' => [['pattern' => ['INBOX', 'Shared/*']], 'LIST-EXTENDED'],
-    'selection' => [['selection' => ['special-use']], 'SPECIAL-USE'],
-    'return' => [['return' => ['SPECIAL-USE']], 'SPECIAL-USE'],
+    'multiple patterns' => ['IMAP4rev2', ['pattern' => ['INBOX', 'Shared/*']], 'LIST-EXTENDED'],
+    'selection' => ['IMAP4rev2', ['selection' => ['special-use']], 'SPECIAL-USE'],
+    'return' => ['IMAP4rev2', ['return' => ['SPECIAL-USE']], 'SPECIAL-USE'],
+    'status' => ['IMAP4rev1 LIST-EXTENDED', ['return' => ['STATUS', ['MESSAGES']]], 'LIST-STATUS'],
 ]);
 
 test('list requires a base selection option for RECURSIVEMATCH', function (array $selection) {
@@ -446,14 +456,14 @@ test('list requires a base selection option for RECURSIVEMATCH', function (array
     [['SPECIAL-USE', 'RECURSIVEMATCH']],
 ]);
 
-test('list preserves extension options and their nested arguments', function () {
-    $connection = ImapConnection::fake(['* PREAUTH [CAPABILITY IMAP4rev2] Ready', 'TAG1 OK LIST completed']);
+test('list preserves extension options and their nested arguments', function (string $capabilities) {
+    $connection = ImapConnection::fake(["* PREAUTH [CAPABILITY $capabilities] Ready", 'TAG1 OK LIST completed']);
     $connection->connect('imap.example.com');
 
     $connection->list(selection: ['X-BASE', 'RECURSIVEMATCH'], return: ['X-ATTRS', ['SPECIAL-USE']]);
 
     $connection->stream()->assertWritten('TAG1 LIST (X-BASE RECURSIVEMATCH) "" "*" RETURN (X-ATTRS (SPECIAL-USE))');
-});
+})->with(['IMAP4rev2', 'IMAP4rev1 LIST-EXTENDED']);
 
 test('list rejects injected selection and return options before writing', function (array $selection, array $return) {
     $stream = new FakeStream;

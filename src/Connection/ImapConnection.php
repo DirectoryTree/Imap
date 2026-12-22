@@ -612,14 +612,19 @@ class ImapConnection implements ConnectionInterface
             throw new InvalidArgumentException('At least one mailbox pattern is required.');
         }
 
-        $tokens = $selection ? [CommandArgumentFormatter::list(CommandArgumentFormatter::atoms($selection))] : [];
+        $multiple = count($patterns) > 1;
+        $tokens = [];
+
+        if ($selection) {
+            $tokens[] = CommandArgumentFormatter::list(CommandArgumentFormatter::atoms($selection));
+        }
 
         $tokens[] = CommandArgumentFormatter::literal($reference);
 
-        if (count($patterns) === 1) {
-            $tokens[] = CommandArgumentFormatter::literal($patterns[0]);
-        } else {
+        if ($multiple) {
             array_push($tokens, ...CommandArgumentFormatter::literalList($patterns));
+        } else {
+            $tokens[] = CommandArgumentFormatter::literal($patterns[0]);
         }
 
         if ($return) {
@@ -627,19 +632,20 @@ class ImapConnection implements ConnectionInterface
             $tokens[] = CommandArgumentFormatter::list(CommandArgumentFormatter::atoms($return));
         }
 
-        return $this->execute(new ImapCommand(
-            ImapCommandName::List,
-            $tokens,
-            $this->requiredListCapabilities($patterns, $selection, $return),
-        ))->responses()->untagged();
+        $command = new ImapCommand(ImapCommandName::List, $tokens);
+
+        if ($multiple || $selection || $return) {
+            $this->assertCanSend($command);
+            $this->assertListOptions($multiple, $selection, $return);
+        }
+
+        return $this->execute($command)->responses()->untagged();
     }
 
     /**
-     * Validate the LIST options and determine which capabilities they require.
-     *
-     * @return list<string>
+     * Ensure the requested LIST options are valid and supported by the server.
      */
-    protected function requiredListCapabilities(array $patterns, array $selection, array $return): array
+    protected function assertListOptions(bool $multiple, array $selection, array $return): void
     {
         $selection = array_map('strtoupper', array_filter($selection, 'is_string'));
         $return = array_map('strtoupper', array_filter($return, 'is_string'));
@@ -649,13 +655,19 @@ class ImapConnection implements ConnectionInterface
             throw new InvalidArgumentException('RECURSIVEMATCH requires a base selection option such as SUBSCRIBED.');
         }
 
-        $required = count($patterns) > 1 ? ['LIST-EXTENDED'] : [];
+        $capabilities = $this->capabilities();
 
-        if (in_array('SPECIAL-USE', $selection, true) || in_array('SPECIAL-USE', $return, true)) {
-            $required[] = 'SPECIAL-USE';
+        if ($multiple || ! $capabilities->usesImap4Rev2()) {
+            $capabilities->require('LIST-EXTENDED');
         }
 
-        return $required;
+        if (in_array('STATUS', $return, true)) {
+            $capabilities->require('LIST-STATUS');
+        }
+
+        if (in_array('SPECIAL-USE', $selection, true) || in_array('SPECIAL-USE', $return, true)) {
+            $capabilities->require('SPECIAL-USE');
+        }
     }
 
     /**
@@ -909,9 +921,9 @@ class ImapConnection implements ConnectionInterface
     }
 
     /**
-     * Send a command and return its tagged copy with sensitive arguments redacted.
+     * Ensure the connection and session both allow the command.
      */
-    protected function send(#[SensitiveParameter] CommandInterface $command): TaggedCommand
+    protected function assertCanSend(#[SensitiveParameter] CommandInterface $command): void
     {
         $this->assertConnected();
 
@@ -920,15 +932,17 @@ class ImapConnection implements ConnectionInterface
         }
 
         $this->session->assertAllowed($command);
+    }
 
-        if ($command instanceof ImapCommand) {
-            if ($command->name() === ImapCommandName::Login->value) {
-                $this->assertLoginEnabled();
-            }
+    /**
+     * Send a command and return its tagged copy with sensitive arguments redacted.
+     */
+    protected function send(#[SensitiveParameter] CommandInterface $command): TaggedCommand
+    {
+        $this->assertCanSend($command);
 
-            foreach ($command->requiredCapabilities as $capability) {
-                $this->capabilities()->require($capability);
-            }
+        if ($command instanceof ImapCommand && $command->name() === ImapCommandName::Login->value) {
+            $this->assertLoginEnabled();
         }
 
         $tagged = new TaggedCommand('TAG'.++$this->sequence, $command);

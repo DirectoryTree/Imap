@@ -12,12 +12,10 @@ readonly class ImapCommand implements CommandInterface
      * Create a built-in IMAP command with the given arguments.
      *
      * @param  array<string|array{string, string}|ImapCommandArgument>  $tokens
-     * @param  list<string>  $requiredCapabilities
      */
     public function __construct(
         protected ImapCommandName $name,
         #[SensitiveParameter] protected array $tokens = [],
-        public array $requiredCapabilities = [],
     ) {}
 
     /**

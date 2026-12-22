@@ -220,11 +220,12 @@ interface ConnectionInterface
      * List matching mailboxes and include any data requested by the return options.
      *
      * IMAP4rev2 includes the SUBSCRIBED, REMOTE and RECURSIVEMATCH selection
-     * options and the SUBSCRIBED, CHILDREN and STATUS return options.
-     * RECURSIVEMATCH needs a base selection option such as SUBSCRIBED.
-     * Multiple patterns require LIST-EXTENDED even on IMAP4rev2.
-     * SPECIAL-USE requires its own capability as a selection or return option.
-     * Callers are responsible for checking support for other extensions.
+     * options and the SUBSCRIBED, CHILDREN and STATUS return options. On
+     * IMAP4rev1, options require LIST-EXTENDED and STATUS needs LIST-STATUS.
+     *
+     * Multiple patterns always require LIST-EXTENDED. RECURSIVEMATCH needs
+     * a base selection option such as SUBSCRIBED. SPECIAL-USE requires its
+     * own capability whether used for selection or as a return option.
      *
      * @return ResponseCollection<array-key, UntaggedResponse>
      *
