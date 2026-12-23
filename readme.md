@@ -307,6 +307,12 @@ on this connection. If the server didn't enable it, `require()` throws an
 Once the server answers `select()` or `examine()` with `OK` or `NO`, you'll
 need a new connection to enable additional extensions.
 
+If an IMAP4rev1 server advertises [`UTF8=ONLY`](https://www.rfc-editor.org/rfc/rfc9755.html#section-7),
+call `$connection->enable('UTF8=ACCEPT')` before opening a mailbox.
+`isSupported('UTF8=ACCEPT')` returns `true` even though the server omits
+that name from its capability list. `usesUtf8()` returns `true` once the
+server confirms `* ENABLED UTF8=ACCEPT`.
+
 ### Disconnecting
 
 `logout()` tells the server you're finished and closes the stream. To close
