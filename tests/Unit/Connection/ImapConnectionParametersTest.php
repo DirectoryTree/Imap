@@ -36,6 +36,16 @@ test('enable rejects invalid capability names before writing', function (string 
     $stream->assertNotWritten('TAG1');
 })->with(['', 'BAD CAPABILITY', "QRESYNC\r\nTAG2 LOGOUT", 'BAD]CAPABILITY']);
 
+test('enable rejects UTF8=ONLY before writing any part of the command', function () {
+    $connection = ImapConnection::fake(['* PREAUTH [CAPABILITY IMAP4rev1 ENABLE QRESYNC UTF8=ONLY] Ready']);
+    $connection->connect('imap.example.com');
+
+    expect(fn () => $connection->enable('QRESYNC', 'utf8=only'))
+        ->toThrow(InvalidArgumentException::class, 'UTF8=ACCEPT');
+
+    $connection->stream()->assertNotWritten('TAG');
+});
+
 test('enable rejects an empty capability list before writing', function () {
     $stream = new FakeStream;
     $stream->feed('* OK Ready');

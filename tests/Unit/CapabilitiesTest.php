@@ -80,6 +80,23 @@ test('it determines whether the session uses UTF-8', function (array $advertised
     'rev2 enabled' => [['IMAP4rev1', 'IMAP4rev2'], ['IMAP4rev2'], true],
 ]);
 
+test('UTF8=ONLY implies support for enabling UTF8=ACCEPT', function () {
+    $capabilities = Capabilities::from('IMAP4rev1', 'ENABLE', 'utf8=only');
+
+    expect($capabilities->isAdvertised('UTF8=ONLY'))->toBeTrue();
+    expect($capabilities->isAdvertised('UTF8=ACCEPT'))->toBeFalse();
+    expect($capabilities->isSupported('utf8=accept'))->toBeTrue();
+    expect($capabilities->toEnable('utf8=accept', 'UTF8=ACCEPT'))->toBe(['UTF8=ACCEPT']);
+    expect($capabilities->usesUtf8())->toBeFalse();
+});
+
+test('UTF8=ONLY cannot be requested as an ENABLE option', function () {
+    $capabilities = Capabilities::from('IMAP4rev1', 'ENABLE', 'UTF8=ONLY');
+
+    expect(fn () => $capabilities->toEnable('utf8=only'))
+        ->toThrow(InvalidArgumentException::class, 'UTF8=ACCEPT');
+});
+
 test('qresync implies condstore support without advertising or enabling it separately', function (array $advertised, array $enabled) {
     $capabilities = Capabilities::from(...$advertised)->withEnabled(...$enabled);
 
@@ -153,7 +170,7 @@ test('it returns only distinct capabilities that still need enabling in request 
     expect($capabilities->toEnable())->toBe([]);
 });
 
-test('it requires an exact advertisement even when support is implied', function () {
+test('enabling condstore requires an exact advertisement even when qresync implies support', function () {
     $capabilities = Capabilities::from('QRESYNC');
 
     expect(fn (): array => $capabilities->toEnable('qresync', 'condstore'))->toThrow(

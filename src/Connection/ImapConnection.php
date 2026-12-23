@@ -37,6 +37,7 @@ use DirectoryTree\Imap\Selection\OptionInterface;
 use DirectoryTree\Imap\SelectionResult;
 use DirectoryTree\Imap\Store\ModifierInterface as StoreModifierInterface;
 use DirectoryTree\Imap\StoreResult;
+use DirectoryTree\Imap\Support\Assert;
 use DirectoryTree\Imap\Support\SequenceSet;
 use DirectoryTree\Imap\TransferResult;
 use Generator;
@@ -423,6 +424,8 @@ class ImapConnection implements ConnectionInterface
         if (! $capabilities) {
             throw new InvalidArgumentException('At least one capability is required.');
         }
+
+        Assert::isValidEnableList($capabilities);
 
         return $this->execute(new ImapCommand(ImapCommandName::Enable, CommandArgumentFormatter::atoms($capabilities)))
             ->responses()

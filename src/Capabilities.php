@@ -8,6 +8,8 @@ use DirectoryTree\Imap\Connection\Tokens\Token;
 use DirectoryTree\Imap\Enums\ImapResponseCode;
 use DirectoryTree\Imap\Enums\ImapResponseType;
 use DirectoryTree\Imap\Exceptions\ImapCapabilityException;
+use DirectoryTree\Imap\Support\Assert;
+use InvalidArgumentException;
 
 readonly class Capabilities
 {
@@ -180,9 +182,12 @@ readonly class Capabilities
      * @return list<string>
      *
      * @throws ImapCapabilityException
+     * @throws InvalidArgumentException
      */
     public function toEnable(string ...$capabilities): array
     {
+        Assert::isValidEnableList($capabilities);
+
         $requested = [];
 
         foreach (static::keyByName($capabilities) as $capability) {
@@ -190,7 +195,9 @@ readonly class Capabilities
                 continue;
             }
 
-            if (! $this->isAdvertised($capability)) {
+            $implied = $capability === 'UTF8=ACCEPT' && $this->isImplicitlySupported($capability);
+
+            if (! $implied && ! $this->isAdvertised($capability)) {
                 throw new ImapCapabilityException(
                     "Unable to enable capability [$capability]. The IMAP server did not advertise it."
                 );
@@ -216,7 +223,7 @@ readonly class Capabilities
     /**
      * Determine if the current session uses UTF-8.
      *
-     * @see https://www.rfc-editor.org/rfc/rfc6855#section-3
+     * @see https://www.rfc-editor.org/rfc/rfc9755#section-3
      */
     public function usesUtf8(): bool
     {
@@ -240,6 +247,7 @@ readonly class Capabilities
      * Determine if the IMAP version or another extension implies support.
      *
      * @see https://www.rfc-editor.org/rfc/rfc7162#section-3.2.2
+     * @see https://www.rfc-editor.org/rfc/rfc9755#section-7
      */
     protected function isImplicitlySupported(string $capability): bool
     {
@@ -250,6 +258,7 @@ readonly class Capabilities
         return match ($capability) {
             'CONDSTORE' => $this->isAdvertised('QRESYNC') || $this->isEnabled('QRESYNC'),
             'LITERAL-' => $this->isAdvertised('LITERAL+') || $this->isEnabled('LITERAL+'),
+            'UTF8=ACCEPT' => $this->isAdvertised('UTF8=ONLY'),
             default => false,
         };
     }
