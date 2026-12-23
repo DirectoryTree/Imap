@@ -2,11 +2,11 @@
 
 namespace DirectoryTree\Imap\Authentication;
 
-use DirectoryTree\Imap\AuthenticatorInterface;
+use DirectoryTree\Imap\Authenticator;
 use DirectoryTree\Imap\Enums\ImapAuthMechanism;
 use SensitiveParameter;
 
-class XOAuth2 implements AuthenticatorInterface
+class XOAuth2 extends Authenticator
 {
     /**
      * Create an XOAUTH2 authenticator for the given user and access token.

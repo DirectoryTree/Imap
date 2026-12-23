@@ -243,9 +243,17 @@ For servers that identify you by a TLS client certificate, pass `local_cert`
 and, if needed, `local_pk` in the `tls` options. Then use
 `DirectoryTree\Imap\Authentication\External` in place of `Plain`.
 
-By default, `Authentication` waits for the server's challenge. If the server
-supports `SASL-IR`, you may call `$auth->authenticate(initial: true)` to send
-the first response with the command and save a round trip.
+By default, `Authentication` waits for the server's challenge. Calling
+`$auth->authenticate(initial: true)` sends the first response with the
+`AUTHENTICATE` command when the server has advertised `SASL-IR` or the session
+is using IMAP4rev2. If support is unknown or unavailable, the client waits
+for the challenge without issuing a separate `CAPABILITY` command.
+
+For a custom SASL mechanism, extend `DirectoryTree\Imap\Authenticator` and
+return its name from `mechanism()`. Override `initial()` to supply an initial
+response or `respond()` to answer a decoded challenge. By default, the
+authenticator waits for a challenge and cancels the exchange if it receives one.
+You can also implement `DirectoryTree\Imap\AuthenticatorInterface` directly.
 
 ### Checking Server Capabilities
 

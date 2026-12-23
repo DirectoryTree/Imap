@@ -43,7 +43,6 @@ use Generator;
 use InvalidArgumentException;
 use LogicException;
 use SensitiveParameter;
-use SensitiveParameterValue;
 use Throwable;
 
 class ImapConnection implements ConnectionInterface
@@ -363,43 +362,23 @@ class ImapConnection implements ConnectionInterface
     {
         $this->assertConnected();
 
-        $requiresTls = in_array($mechanism, [
-            ImapAuthMechanism::External->value,
-            ImapAuthMechanism::Plain->value,
-            ImapAuthMechanism::XOAuth2->value,
-        ], true);
-
-        if ($requiresTls && ! $this->encrypted()) {
+        if (ImapAuthMechanism::tryFrom($mechanism) && ! $this->encrypted()) {
             throw new LogicException("$mechanism authentication requires a TLS connection.");
         }
 
-        $tokens = [CommandArgumentFormatter::mechanism($mechanism)];
+        $exchange = new SaslExchange($mechanism, $initial);
 
-        if ($initial !== null) {
-            $tokens[] = $initial === '' ? '=' : base64_encode($initial);
-        }
-
-        $command = $this->send(new ImapCommand(ImapCommandName::Authenticate, $tokens));
+        $command = $this->send($exchange->command($this->session->capabilities()));
 
         try {
-            while (true) {
-                $response = $this->awaitResponse($command, continuation: true);
-
-                if ($response instanceof TaggedResponse) {
-                    break;
-                }
-
-                $answer = yield base64_decode(trim(substr((string) $response, 1)));
+            while (($response = $this->awaitResponse($command, continuation: true)) instanceof ContinuationResponse) {
+                $answer = yield from $exchange->respond($response);
 
                 if (! $this->connected() || ! $this->session->isPending($command)) {
                     throw new ImapConnectionClosedException('The authentication exchange is no longer active.');
                 }
 
-                if ($answer instanceof SensitiveParameterValue) {
-                    $answer = $answer->getValue();
-                }
-
-                $this->write($answer === null ? '*' : base64_encode($answer), $command->redaction);
+                $this->write($answer, $command->redaction);
             }
         } finally {
             $this->disconnectIfPending($command);
