@@ -296,12 +296,14 @@ $connection->capabilities()->require('QRESYNC');
 
 $connection->enable('QRESYNC');
 
-$enabled = $connection->capabilities()->isEnabled('QRESYNC');
+$connection->capabilities()->require('QRESYNC', enabled: true);
 ```
 
-Read a fresh snapshot after `enable()` to see what the server accepted.
-If your application requires `QRESYNC`, `requireEnabled('QRESYNC')` throws an
-`ImapCapabilityException` unless the server confirmed it on this connection.
+The first `require()` checks whether the server supports `QRESYNC`. After
+`enable()`, pass `enabled: true` on a fresh snapshot to require confirmation
+on this connection. If the server didn't enable it, `require()` throws an
+`ImapCapabilityException`. Use `isEnabled('QRESYNC')` if you have a fallback.
+
 Once the server answers `select()` or `examine()` with `OK` or `NO`, you'll
 need a new connection to enable additional extensions.
 

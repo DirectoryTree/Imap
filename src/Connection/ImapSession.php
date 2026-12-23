@@ -101,7 +101,7 @@ class ImapSession
             }
 
             if (($capability = $parameter->capability()) !== null) {
-                $this->capabilities->requireEnabled($capability);
+                $this->capabilities->require($capability, enabled: true);
             }
         }
     }

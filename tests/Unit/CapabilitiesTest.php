@@ -173,7 +173,12 @@ test('requiring a capability uses the same rules as checking support', function 
 test('requiring an enabled capability needs confirmation from the server', function () {
     $capabilities = Capabilities::from('QRESYNC');
 
-    expect(fn () => $capabilities->requireEnabled('QRESYNC'))->toThrow(ImapCapabilityException::class, 'QRESYNC');
+    $capabilities->require('QRESYNC');
 
-    $capabilities->withEnabled('QRESYNC')->requireEnabled('qresync');
+    expect(fn () => $capabilities->require('QRESYNC', enabled: true))->toThrow(
+        ImapCapabilityException::class,
+        'The IMAP server has not enabled [QRESYNC] on this connection.',
+    );
+
+    $capabilities->withEnabled('QRESYNC')->require('qresync', enabled: true);
 });
