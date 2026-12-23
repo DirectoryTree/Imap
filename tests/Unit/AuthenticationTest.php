@@ -12,7 +12,19 @@ use DirectoryTree\Imap\Exceptions\ImapCommandException;
 use DirectoryTree\Imap\Exceptions\ImapStreamException;
 
 test('plain authentication waits for a continuation without SASL-IR', function (bool $initial) {
-    $stream = new FakeStream;
+    $stream = new class extends FakeStream
+    {
+        public function fgets(): string|false
+        {
+            $line = parent::fgets();
+
+            if ($line === "+\r\n") {
+                $this->assertNotWritten(base64_encode("\0user\0secret"));
+            }
+
+            return $line;
+        }
+    };
     $stream->feed([
         '* OK [CAPABILITY IMAP4rev1 AUTH=PLAIN] Ready',
         '+',
