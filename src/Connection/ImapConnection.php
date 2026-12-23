@@ -457,6 +457,8 @@ class ImapConnection implements ConnectionInterface
                 fn (OptionInterface $option) => $option->toImap(),
                 $options,
             ));
+
+            $this->session->assertEnabled($options);
         }
 
         $result = $this->execute(new ImapCommand($command, $tokens));
@@ -995,6 +997,8 @@ class ImapConnection implements ConnectionInterface
                 fn (FetchModifierInterface $modifier) => $modifier->toImap($identifier),
                 $modifiers,
             ));
+
+            $this->session->assertEnabled($modifiers);
         }
 
         $result = $this->execute(new ImapCommand($identifier->command(ImapCommandName::Fetch), $tokens));

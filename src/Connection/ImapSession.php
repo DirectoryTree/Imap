@@ -13,6 +13,7 @@ use DirectoryTree\Imap\Enums\ImapResponseCode;
 use DirectoryTree\Imap\Enums\ImapResponseType;
 use DirectoryTree\Imap\Enums\ImapSessionState;
 use DirectoryTree\Imap\Exceptions\ImapResponseException;
+use DirectoryTree\Imap\RequiresEnablementInterface;
 use LogicException;
 use SensitiveParameter;
 
@@ -87,6 +88,22 @@ class ImapSession
     public function capabilities(): Capabilities
     {
         return $this->capabilities;
+    }
+
+    /**
+     * Ensure the server enabled any extensions required by the command parameters.
+     */
+    public function assertEnabled(array $parameters): void
+    {
+        foreach ($parameters as $parameter) {
+            if (! $parameter instanceof RequiresEnablementInterface) {
+                continue;
+            }
+
+            if (($capability = $parameter->capability()) !== null) {
+                $this->capabilities->require($capability, enabled: true);
+            }
+        }
     }
 
     /**

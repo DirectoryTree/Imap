@@ -135,13 +135,17 @@ readonly class Capabilities
     }
 
     /**
-     * Ensure the server supports the required capability.
+     * Require server support or explicit enablement on this connection.
      *
      * @throws ImapCapabilityException
      */
-    public function require(string $capability): void
+    public function require(string $capability, bool $enabled = false): void
     {
-        if (! $this->isSupported($capability)) {
+        if ($enabled && ! $this->isEnabled($capability)) {
+            throw new ImapCapabilityException("The IMAP server has not enabled [$capability] on this connection.");
+        }
+
+        if (! $enabled && ! $this->isSupported($capability)) {
             throw new ImapCapabilityException("The IMAP server does not support the [$capability] capability.");
         }
     }

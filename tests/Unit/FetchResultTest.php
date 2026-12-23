@@ -107,13 +107,16 @@ test('uid fetch stops matching by sequence number after a removal', function (st
 test('historical removals leave current fetch sequence numbers intact', function () {
     $connection = ImapConnection::fake([
         '* PREAUTH Ready',
-        'TAG1 OK SELECT completed',
+        '* ENABLED QRESYNC',
+        'TAG1 OK ENABLE completed',
+        'TAG2 OK SELECT completed',
         '* 2 FETCH (UID 7 FLAGS (\Seen))',
         '* VANISHED (EARLIER) 3:4',
         '* 2 FETCH (MODSEQ (6))',
-        'TAG2 OK Fetched',
+        'TAG3 OK Fetched',
     ]);
     $connection->connect('imap.example.com');
+    $connection->enable('QRESYNC');
     $connection->select('INBOX');
 
     $result = $connection->fetch([3, 7], 'FLAGS', modifiers: new ChangedSince(4, vanished: true));

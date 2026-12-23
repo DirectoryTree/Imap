@@ -2,7 +2,10 @@
 
 namespace DirectoryTree\Imap\Selection;
 
-interface RequiresEnablementInterface
+/**
+ * Mark selection options whose capability must be enabled before opening a mailbox.
+ */
+interface RequiresEnablementInterface extends \DirectoryTree\Imap\RequiresEnablementInterface
 {
     //
 }
