@@ -528,8 +528,13 @@ $result = $connection->search([
 
 #### Searching with UTF-8
 
-If your session already uses UTF-8, omit the charset. Otherwise, you can
-request UTF-8 for the search when the server supports it.
+Once the server confirms [`UTF8=ACCEPT`](https://www.rfc-editor.org/rfc/rfc9755.html#section-3),
+omit the charset from `search()`. Passing one, even `UTF-8`, throws an
+`InvalidArgumentException` before the client sends `SEARCH` or `UID SEARCH`.
+
+[IMAP4rev2](https://www.rfc-editor.org/rfc/rfc9051.html#section-6.4.4) uses UTF-8
+by default and allows an explicit charset unless you've also enabled `UTF8=ACCEPT`.
+You can omit the charset in both cases.
 
 ```php
 use DirectoryTree\Imap\Connection\CommandArgumentFormatter;
@@ -566,6 +571,7 @@ Skip the fetch in that case, since IMAP requires at least one identifier.
 When you need the most recent arrivals first, ask the server to sort the
 matches before taking the first 25. This requires the
 [SORT extension](https://www.rfc-editor.org/rfc/rfc5256.html#section-3).
+`sort()` always sends a charset and defaults to `UTF-8`.
 
 ```php
 use DirectoryTree\Imap\Enums\ImapSortDirection;
