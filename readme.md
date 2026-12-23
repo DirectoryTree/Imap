@@ -249,6 +249,12 @@ By default, `Authentication` waits for the server's challenge. Calling
 is using IMAP4rev2. If support is unknown or unavailable, the client waits
 for the challenge without issuing a separate `CAPABILITY` command.
 
+For a custom SASL mechanism, extend `DirectoryTree\Imap\Authenticator` and
+return its name from `mechanism()`. Override `initial()` to supply an initial
+response or `respond()` to answer a decoded challenge. By default, the
+authenticator waits for a challenge and cancels the exchange if it receives one.
+You can also implement `DirectoryTree\Imap\AuthenticatorInterface` directly.
+
 ### Checking Server Capabilities
 
 IMAP servers support different extensions. For example, before offering to

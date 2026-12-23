@@ -2,10 +2,10 @@
 
 namespace DirectoryTree\Imap\Authentication;
 
-use DirectoryTree\Imap\AuthenticatorInterface;
+use DirectoryTree\Imap\Authenticator;
 use DirectoryTree\Imap\Enums\ImapAuthMechanism;
 
-class External implements AuthenticatorInterface
+class External extends Authenticator
 {
     /**
      * Create an EXTERNAL authenticator with an optional authorization identity.
@@ -28,13 +28,5 @@ class External implements AuthenticatorInterface
     public function initial(): string
     {
         return $this->user;
-    }
-
-    /**
-     * {@inheritDoc}
-     */
-    public function respond(string $challenge): ?string
-    {
-        return null;
     }
 }

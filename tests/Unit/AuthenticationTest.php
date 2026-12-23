@@ -4,6 +4,7 @@ use DirectoryTree\Imap\Authentication;
 use DirectoryTree\Imap\Authentication\External;
 use DirectoryTree\Imap\Authentication\Plain;
 use DirectoryTree\Imap\Authentication\XOAuth2;
+use DirectoryTree\Imap\Authenticator;
 use DirectoryTree\Imap\AuthenticatorInterface;
 use DirectoryTree\Imap\Connection\ImapConnection;
 use DirectoryTree\Imap\Connection\Loggers\FakeLogger;
@@ -295,6 +296,32 @@ test('authentication supports multiple decoded challenges for custom mechanisms'
     expect($authenticator->challenges)->toBe(['Username:', 'Password:']);
 });
 
+test('a deferred initial response leaves subsequent challenges to the caller', function () {
+    $connection = ImapConnection::fake([
+        '* OK [CAPABILITY IMAP4rev1 AUTH=X-CUSTOM] Ready',
+        '+',
+        '+ '.base64_encode('first'),
+        '+ '.base64_encode('second'),
+        'TAG1 OK Authenticated',
+    ]);
+    $connection->connect('imap.example.com', options: ['encryption' => 'tls']);
+
+    $exchange = $connection->authenticate('X-CUSTOM', 'initial');
+
+    expect($exchange->current())->toBe('first');
+    expect($exchange->key())->toBe(0);
+    expect($exchange->send('one'))->toBe('second');
+    expect($exchange->key())->toBe(1);
+
+    $exchange->send(new SensitiveParameterValue('two'));
+
+    expect($exchange->getReturn()->successful())->toBeTrue();
+    $connection->stream()->assertWritten("TAG1 AUTHENTICATE X-CUSTOM\r\n");
+    $connection->stream()->assertWritten(base64_encode('initial')."\r\n");
+    $connection->stream()->assertWritten(base64_encode('one')."\r\n");
+    $connection->stream()->assertWritten(base64_encode('two')."\r\n");
+});
+
 test('authentication encodes an empty initial response as equals', function () {
     $stream = new FakeStream;
     $stream->feed([
@@ -328,39 +355,30 @@ test('an empty initial response without SASL-IR is sent as an empty continuation
     $connection->stream()->assertWritten("\r\n");
 });
 
-test('authentication can be cancelled by the authenticator', function () {
+test('the base authenticator waits for a challenge and cancels it by default', function () {
     $stream = new FakeStream;
     $stream->feed([
-        '* OK Ready',
+        '* OK [CAPABILITY IMAP4rev1 AUTH=X-CUSTOM SASL-IR] Ready',
         '+ '.base64_encode('challenge'),
         'TAG1 BAD Authentication cancelled',
         'TAG2 OK NOOP completed',
     ]);
 
-    $authenticator = new class implements AuthenticatorInterface
+    $authenticator = new class extends Authenticator
     {
         public function mechanism(): string
         {
             return 'X-CUSTOM';
-        }
-
-        public function initial(): ?string
-        {
-            return null;
-        }
-
-        public function respond(string $challenge): ?string
-        {
-            return null;
         }
     };
 
     $connection = new ImapConnection($stream);
     $connection->connect('imap.example.com');
 
-    expect(fn () => (new Authentication($connection, $authenticator))->authenticate())
+    expect(fn () => (new Authentication($connection, $authenticator))->authenticate(initial: true))
         ->toThrow(ImapCommandException::class);
 
+    $stream->assertWritten("TAG1 AUTHENTICATE X-CUSTOM\r\n");
     $stream->assertWritten("*\r\n");
     expect($connection->noop()->successful())->toBeTrue();
 });
