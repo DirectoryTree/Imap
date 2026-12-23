@@ -3,6 +3,7 @@
 namespace DirectoryTree\Imap\Fetch;
 
 use DirectoryTree\Imap\Enums\ImapIdentifier;
+use DirectoryTree\Imap\RequiresEnablementInterface;
 use InvalidArgumentException;
 
 /**
@@ -13,7 +14,7 @@ use InvalidArgumentException;
  * @see https://datatracker.ietf.org/doc/html/rfc7162#section-3.1.4
  * @see https://datatracker.ietf.org/doc/html/rfc7162#section-3.2.6
  */
-class ChangedSince implements ModifierInterface
+class ChangedSince implements ModifierInterface, RequiresEnablementInterface
 {
     /**
      * Limit FETCH to changes since the given modification sequence.
@@ -28,11 +29,11 @@ class ChangedSince implements ModifierInterface
     }
 
     /**
-     * Determine whether to request the UIDs of messages removed since the last sync.
+     * {@inheritDoc}
      */
-    public function requestsVanishedUids(): bool
+    public function capability(): ?string
     {
-        return $this->vanished;
+        return $this->vanished ? 'QRESYNC' : null;
     }
 
     /**
@@ -40,10 +41,10 @@ class ChangedSince implements ModifierInterface
      */
     public function toImap(ImapIdentifier $identifier): string
     {
-        if ($this->requestsVanishedUids() && $identifier !== ImapIdentifier::Uid) {
+        if ($this->vanished && $identifier !== ImapIdentifier::Uid) {
             throw new InvalidArgumentException('The VANISHED modifier requires UID FETCH.');
         }
 
-        return 'CHANGEDSINCE '.$this->modSequence.($this->requestsVanishedUids() ? ' VANISHED' : '');
+        return 'CHANGEDSINCE '.$this->modSequence.($this->vanished ? ' VANISHED' : '');
     }
 }

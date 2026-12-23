@@ -29,6 +29,7 @@ use DirectoryTree\Imap\ExpungeResult;
 use DirectoryTree\Imap\Fetch\ChangedSince;
 use DirectoryTree\Imap\Fetch\ModifierInterface;
 use DirectoryTree\Imap\FetchResult;
+use DirectoryTree\Imap\RequiresEnablementInterface;
 use DirectoryTree\Imap\StoreResult;
 
 use function PHPUnit\Framework\fail;
@@ -2272,6 +2273,32 @@ test('fetch combines custom modifiers into one modifier list', function () {
     $stream->assertWritten('TAG2 UID FETCH 1:2 (FLAGS) (CHANGEDSINCE 42 X-CUSTOM)');
     expect($result->messages())->toBeEmpty();
     expect($result->vanishedUids()->all())->toBe([]);
+});
+
+test('a custom fetch modifier can require an enabled extension', function () {
+    $connection = ImapConnection::fake([
+        '* PREAUTH [CAPABILITY IMAP4rev1 ENABLE X-CUSTOM] Ready',
+        'TAG1 OK SELECT completed',
+    ]);
+    $connection->connect('imap.example.com');
+    $connection->select('INBOX');
+
+    $modifier = new class implements ModifierInterface, RequiresEnablementInterface
+    {
+        public function capability(): string
+        {
+            return 'X-CUSTOM';
+        }
+
+        public function toImap(ImapIdentifier $identifier): string
+        {
+            return 'X-CUSTOM';
+        }
+    };
+
+    expect(fn () => $connection->fetch(1, 'FLAGS', modifiers: $modifier))
+        ->toThrow(ImapCapabilityException::class, 'X-CUSTOM');
+    $connection->stream()->assertNotWritten('FETCH');
 });
 
 test('fetch throws when the server rejects a modifier', function () {
