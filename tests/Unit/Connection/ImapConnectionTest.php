@@ -2194,17 +2194,20 @@ test('fetch preserves raw responses while filtering unsolicited message data', f
     $stream->open();
     $stream->feed([
         '* PREAUTH Welcome to IMAP',
-        'TAG1 OK SELECT completed',
+        '* ENABLED QRESYNC',
+        'TAG1 OK ENABLE completed',
+        'TAG2 OK SELECT completed',
         '* 4 EXISTS',
         '* 2 FETCH (FLAGS (\\Seen))',
         '* 3 FETCH (UID 7 FLAGS () MODSEQ (43))',
         '* VANISHED (EARLIER) 1:2',
         '* VANISHED 2,4,99',
-        'TAG2 OK FETCH completed',
+        'TAG3 OK FETCH completed',
     ]);
 
     $connection = new ImapConnection($stream);
     $connection->connect('imap.example.com');
+    $connection->enable('QRESYNC');
     $connection->select('INBOX');
 
     $result = $connection->fetch([1, 2, 4, 7], 'FLAGS', modifiers: new ChangedSince(42, vanished: true));
@@ -2225,13 +2228,16 @@ test('fetch can return vanished uids without fetched messages', function () {
     $stream->open();
     $stream->feed([
         '* PREAUTH Welcome to IMAP',
-        'TAG1 OK SELECT completed',
+        '* ENABLED QRESYNC',
+        'TAG1 OK ENABLE completed',
+        'TAG2 OK SELECT completed',
         '* VANISHED (EARLIER) 1:2',
-        'TAG2 OK FETCH completed',
+        'TAG3 OK FETCH completed',
     ]);
 
     $connection = new ImapConnection($stream);
     $connection->connect('imap.example.com');
+    $connection->enable('QRESYNC');
     $connection->select('INBOX');
 
     $result = $connection->fetch([1, 2], 'FLAGS', modifiers: new ChangedSince(42, vanished: true));
@@ -2288,9 +2294,12 @@ test('fetch throws when the server rejects a modifier', function () {
 test('fetch intersects huge vanished ranges before expanding uids', function (string $set, array $expected) {
     $connection = ImapConnection::fake([
         '* PREAUTH Welcome',
-        'TAG1 OK SELECT completed', '* VANISHED (EARLIER) 1:4294967294', 'TAG2 OK FETCH completed',
+        '* ENABLED QRESYNC',
+        'TAG1 OK ENABLE completed',
+        'TAG2 OK SELECT completed', '* VANISHED (EARLIER) 1:4294967294', 'TAG3 OK FETCH completed',
     ]);
     $connection->connect('localhost');
+    $connection->enable('QRESYNC');
     $connection->select('INBOX');
 
     $result = $connection->fetch($set, 'FLAGS', modifiers: new ChangedSince(42, vanished: true));

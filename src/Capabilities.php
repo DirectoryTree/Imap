@@ -147,6 +147,18 @@ readonly class Capabilities
     }
 
     /**
+     * Ensure the server enabled the capability on this connection.
+     *
+     * @throws ImapCapabilityException
+     */
+    public function requireEnabled(string $capability): void
+    {
+        if (! $this->isEnabled($capability)) {
+            throw new ImapCapabilityException("The IMAP server has not enabled [$capability] on this connection.");
+        }
+    }
+
+    /**
      * Replace the advertised list without losing enabled extensions.
      */
     public function withAdvertised(string ...$capabilities): static

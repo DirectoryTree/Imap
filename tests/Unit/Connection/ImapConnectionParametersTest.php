@@ -279,14 +279,17 @@ test('quick resync accepts sequence match data without known uids', function () 
     $stream = new FakeStream;
     $stream->feed([
         '* PREAUTH Ready',
-        'TAG1 OK SELECT completed',
+        '* ENABLED QRESYNC',
+        'TAG1 OK ENABLE completed',
+        'TAG2 OK SELECT completed',
     ]);
 
     $connection = new ImapConnection($stream);
     $connection->connect('imap.example.com');
+    $connection->enable('QRESYNC');
     $connection->select('INBOX', new QuickResync(777, 42, [], [[1, 2], [5, 6]]));
 
-    $stream->assertWritten('TAG1 SELECT "INBOX" (QRESYNC (777 42 (1:2 5:6)))');
+    $stream->assertWritten('TAG2 SELECT "INBOX" (QRESYNC (777 42 (1:2 5:6)))');
 });
 
 test('search accepts an explicit charset separately from criteria', function (ImapIdentifier $identifier, string $command) {
@@ -537,14 +540,17 @@ test('quick resync includes paired sequence matches', function (array|int|string
     $stream = new FakeStream;
     $stream->feed([
         '* PREAUTH Ready',
-        'TAG1 OK SELECT completed',
+        '* ENABLED QRESYNC',
+        'TAG1 OK ENABLE completed',
+        'TAG2 OK SELECT completed',
     ]);
 
     $connection = new ImapConnection($stream);
     $connection->connect('imap.example.com');
+    $connection->enable('QRESYNC');
     $connection->select('INBOX', new QuickResync(777, 42, $knownUids, [[1, 2, 3], [5, 6, 9]]));
 
-    $stream->assertWritten('TAG1 SELECT "INBOX" (QRESYNC (777 42'.$expected.' (1:3 5:6,9)))');
+    $stream->assertWritten('TAG2 SELECT "INBOX" (QRESYNC (777 42'.$expected.' (1:3 5:6,9)))');
 })->with([
     [[5, 6, 9], ' 5:6,9'],
     ['5:6,9', ' 5:6,9'],

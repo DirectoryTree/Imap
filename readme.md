@@ -299,9 +299,11 @@ $connection->enable('QRESYNC');
 $enabled = $connection->capabilities()->isEnabled('QRESYNC');
 ```
 
-Read a fresh snapshot after `enable()` to see what the server accepted. Once
-the server answers `select()` or `examine()` with `OK` or `NO`, you'll need a
-new connection to enable additional extensions.
+Read a fresh snapshot after `enable()` to see what the server accepted.
+If your application requires `QRESYNC`, `requireEnabled('QRESYNC')` throws an
+`ImapCapabilityException` unless the server confirmed it on this connection.
+Once the server answers `select()` or `examine()` with `OK` or `NO`, you'll
+need a new connection to enable additional extensions.
 
 ### Disconnecting
 
@@ -1054,7 +1056,13 @@ if ($connection->capabilities()->isEnabled('QRESYNC')) {
 For example, if the server replies `* VANISHED (EARLIER) 57`, `$removed`
 contains `[57]`. You can remove that UID from your local copy. The example
 requests changes for three known UIDs, so [search for new messages](#searching-and-sorting-messages)
-separately. If the server didn't enable `QRESYNC`, use the approach above.
+separately.
+
+Both `select()` and `examine()` check for `* ENABLED QRESYNC` when you pass
+`QuickResync`. The same check applies to `fetch()` with `new ChangedSince(120, vanished: true)`.
+If the server hasn't confirmed `QRESYNC`, the connection throws an
+`ImapCapabilityException` before sending the command. You can still use
+`new ChangedSince(120)` with `CONDSTORE` and check for removals separately.
 
 ### Avoiding Conflicting Flag Changes
 

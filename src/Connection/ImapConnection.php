@@ -28,12 +28,14 @@ use DirectoryTree\Imap\Exceptions\ImapConnectionFailedException;
 use DirectoryTree\Imap\Exceptions\ImapConnectionTimedOutException;
 use DirectoryTree\Imap\Exceptions\ImapStreamException;
 use DirectoryTree\Imap\ExpungeResult;
+use DirectoryTree\Imap\Fetch\ChangedSince;
 use DirectoryTree\Imap\Fetch\ModifierInterface as FetchModifierInterface;
 use DirectoryTree\Imap\FetchedResponse;
 use DirectoryTree\Imap\FetchResult;
 use DirectoryTree\Imap\ImapSort;
 use DirectoryTree\Imap\SearchResult;
 use DirectoryTree\Imap\Selection\OptionInterface;
+use DirectoryTree\Imap\Selection\RequiresEnablementInterface;
 use DirectoryTree\Imap\SelectionResult;
 use DirectoryTree\Imap\Store\ModifierInterface as StoreModifierInterface;
 use DirectoryTree\Imap\StoreResult;
@@ -453,10 +455,17 @@ class ImapConnection implements ConnectionInterface
         $tokens = [CommandArgumentFormatter::literal($folder)];
 
         if ($options) {
-            $tokens[] = CommandArgumentFormatter::list(array_map(
-                fn (OptionInterface $option) => $option->toImap(),
-                $options,
-            ));
+            $parameters = [];
+
+            foreach ($options as $option) {
+                $parameters[] = $option->toImap();
+
+                if ($option instanceof RequiresEnablementInterface) {
+                    $this->session->capabilities()->requireEnabled($option->capability());
+                }
+            }
+
+            $tokens[] = CommandArgumentFormatter::list($parameters);
         }
 
         $result = $this->execute(new ImapCommand($command, $tokens));
@@ -991,10 +1000,17 @@ class ImapConnection implements ConnectionInterface
         ];
 
         if ($modifiers) {
-            $tokens[] = CommandArgumentFormatter::list(array_map(
-                fn (FetchModifierInterface $modifier) => $modifier->toImap($identifier),
-                $modifiers,
-            ));
+            $parameters = [];
+
+            foreach ($modifiers as $modifier) {
+                $parameters[] = $modifier->toImap($identifier);
+
+                if ($modifier instanceof ChangedSince && $modifier->requestsVanishedUids()) {
+                    $this->session->capabilities()->requireEnabled('QRESYNC');
+                }
+            }
+
+            $tokens[] = CommandArgumentFormatter::list($parameters);
         }
 
         $result = $this->execute(new ImapCommand($identifier->command(ImapCommandName::Fetch), $tokens));

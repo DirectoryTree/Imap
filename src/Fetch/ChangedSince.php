@@ -28,14 +28,22 @@ class ChangedSince implements ModifierInterface
     }
 
     /**
+     * Determine whether to request the UIDs of messages removed since the last sync.
+     */
+    public function requestsVanishedUids(): bool
+    {
+        return $this->vanished;
+    }
+
+    /**
      * {@inheritDoc}
      */
     public function toImap(ImapIdentifier $identifier): string
     {
-        if ($this->vanished && $identifier !== ImapIdentifier::Uid) {
+        if ($this->requestsVanishedUids() && $identifier !== ImapIdentifier::Uid) {
             throw new InvalidArgumentException('The VANISHED modifier requires UID FETCH.');
         }
 
-        return 'CHANGEDSINCE '.$this->modSequence.($this->vanished ? ' VANISHED' : '');
+        return 'CHANGEDSINCE '.$this->modSequence.($this->requestsVanishedUids() ? ' VANISHED' : '');
     }
 }
