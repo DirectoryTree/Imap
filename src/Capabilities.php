@@ -190,9 +190,7 @@ readonly class Capabilities
                 continue;
             }
 
-            $implied = $capability === 'UTF8=ACCEPT' && $this->isImplicitlySupported($capability);
-
-            if (! $implied && ! $this->isAdvertised($capability)) {
+            if (! $this->isAdvertised($capability) && ! $this->isEnablementImplied($capability)) {
                 throw new ImapCapabilityException(
                     "Unable to enable capability [$capability]. The IMAP server did not advertise it."
                 );
@@ -242,7 +240,6 @@ readonly class Capabilities
      * Determine if the IMAP version or another extension implies support.
      *
      * @see https://www.rfc-editor.org/rfc/rfc7162#section-3.2.2
-     * @see https://www.rfc-editor.org/rfc/rfc9755#section-7
      */
     protected function isImplicitlySupported(string $capability): bool
     {
@@ -253,8 +250,17 @@ readonly class Capabilities
         return match ($capability) {
             'CONDSTORE' => $this->isAdvertised('QRESYNC') || $this->isEnabled('QRESYNC'),
             'LITERAL-' => $this->isAdvertised('LITERAL+') || $this->isEnabled('LITERAL+'),
-            'UTF8=ACCEPT' => $this->isAdvertised('UTF8=ONLY'),
-            default => false,
+            default => $this->isEnablementImplied($capability),
         };
+    }
+
+    /**
+     * Determine whether another advertised capability allows us to request this one with ENABLE.
+     *
+     * @see https://www.rfc-editor.org/rfc/rfc9755#section-7
+     */
+    protected function isEnablementImplied(string $capability): bool
+    {
+        return $capability === 'UTF8=ACCEPT' && $this->isAdvertised('UTF8=ONLY');
     }
 }
