@@ -363,13 +363,7 @@ class ImapConnection implements ConnectionInterface
     {
         $this->assertConnected();
 
-        $requiresTls = in_array($mechanism, [
-            ImapAuthMechanism::External->value,
-            ImapAuthMechanism::Plain->value,
-            ImapAuthMechanism::XOAuth2->value,
-        ], true);
-
-        if ($requiresTls && ! $this->encrypted()) {
+        if (ImapAuthMechanism::tryFrom($mechanism)?->requiresTls() && ! $this->encrypted()) {
             throw new LogicException("$mechanism authentication requires a TLS connection.");
         }
 
@@ -390,13 +384,11 @@ class ImapConnection implements ConnectionInterface
                     break;
                 }
 
-                // Without SASL-IR, send the initial response on the first continuation.
-                if ($initial !== null) {
-                    $answer = $initial;
-                    $initial = null;
-                } else {
-                    $answer = yield base64_decode(trim(substr((string) $response, 1)));
-                }
+                $challenge = base64_decode(trim(substr((string) $response, 1)));
+
+                // Only yield challenges that still need an answer.
+                $answer = $initial ?? (yield $challenge);
+                $initial = null;
 
                 if (! $this->connected() || ! $this->session->isPending($command)) {
                     throw new ImapConnectionClosedException('The authentication exchange is no longer active.');
