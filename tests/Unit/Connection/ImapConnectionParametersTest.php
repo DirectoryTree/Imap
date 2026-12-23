@@ -23,6 +23,19 @@ test('authenticate rejects invalid SASL mechanisms before writing', function (st
     $stream->assertNotWritten('TAG1');
 })->with(['', 'plain', 'BAD MECHANISM', "XOAUTH2\r\nTAG2 LOGOUT", str_repeat('A', 21)]);
 
+test('enable rejects UIDONLY before writing any capabilities', function (array $capabilities) {
+    $connection = ImapConnection::fake(['* PREAUTH [CAPABILITY IMAP4rev1 ENABLE UIDONLY CONDSTORE] Ready']);
+    $connection->connect('imap.example.com');
+
+    expect(fn () => $connection->enable(...$capabilities))
+        ->toThrow(InvalidArgumentException::class, 'UIDONLY');
+
+    $connection->stream()->assertNotWritten('ENABLE');
+})->with([
+    [['UIDONLY']],
+    [['CONDSTORE', 'UidOnly']],
+]);
+
 test('enable rejects invalid capability names before writing', function (string $capability) {
     $stream = new FakeStream;
     $stream->feed('* OK Ready');

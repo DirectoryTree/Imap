@@ -445,6 +445,12 @@ class ImapConnection implements ConnectionInterface
             throw new InvalidArgumentException('At least one capability is required.');
         }
 
+        foreach ($capabilities as $capability) {
+            if (strcasecmp($capability, 'UIDONLY') === 0) {
+                throw new InvalidArgumentException('UIDONLY requires support for UIDFETCH responses.');
+            }
+        }
+
         return $this->execute(new ImapCommand(ImapCommandName::Enable, CommandArgumentFormatter::atoms($capabilities)))
             ->responses()
             ->untagged(ImapResponseType::Enabled);
