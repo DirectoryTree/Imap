@@ -172,7 +172,11 @@ test('oauth authentication requires TLS before sending a command', function (boo
     $connection->startTls();
 
     expect($authentication->authenticate(initial: $initial)->successful())->toBeTrue();
+    $credentials = base64_encode("user=foo\1auth=Bearer secret\1\1");
     $connection->stream()->assertWritten("TAG2 AUTHENTICATE XOAUTH2\r\n");
+    $connection->stream()->assertWritten($credentials."\r\n");
+    $connection->stream()->assertNotWritten($credentials);
+    $connection->stream()->assertNotWritten('CAPABILITY');
 })->with([false, true]);
 
 test('oauth authentication optionally includes an initial response and redacts credentials', function (bool $initialResponse) {
