@@ -43,22 +43,6 @@ class Assert
     }
 
     /**
-     * UTF8=ONLY tells clients to send ENABLE UTF8=ACCEPT.
-     *
-     * @param  array<string>  $capabilities
-     *
-     * @see https://www.rfc-editor.org/rfc/rfc9755#section-7
-     */
-    public static function isValidEnableList(array $capabilities): void
-    {
-        foreach ($capabilities as $capability) {
-            if (strcasecmp($capability, 'UTF8=ONLY') === 0) {
-                throw new InvalidArgumentException('UTF8=ONLY cannot be enabled. Use UTF8=ACCEPT to enable UTF-8.');
-            }
-        }
-    }
-
-    /**
      * Ensure an IMAP string contains no NUL bytes.
      */
     public static function hasNoNullBytes(#[SensitiveParameter] string $value): void

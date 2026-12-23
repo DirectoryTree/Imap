@@ -8,8 +8,6 @@ use DirectoryTree\Imap\Connection\Tokens\Token;
 use DirectoryTree\Imap\Enums\ImapResponseCode;
 use DirectoryTree\Imap\Enums\ImapResponseType;
 use DirectoryTree\Imap\Exceptions\ImapCapabilityException;
-use DirectoryTree\Imap\Support\Assert;
-use InvalidArgumentException;
 
 readonly class Capabilities
 {
@@ -182,12 +180,9 @@ readonly class Capabilities
      * @return list<string>
      *
      * @throws ImapCapabilityException
-     * @throws InvalidArgumentException
      */
     public function toEnable(string ...$capabilities): array
     {
-        Assert::isValidEnableList($capabilities);
-
         $requested = [];
 
         foreach (static::keyByName($capabilities) as $capability) {

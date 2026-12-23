@@ -90,13 +90,6 @@ test('UTF8=ONLY implies support for enabling UTF8=ACCEPT', function () {
     expect($capabilities->usesUtf8())->toBeFalse();
 });
 
-test('UTF8=ONLY cannot be requested as an ENABLE option', function () {
-    $capabilities = Capabilities::from('IMAP4rev1', 'ENABLE', 'UTF8=ONLY');
-
-    expect(fn () => $capabilities->toEnable('utf8=only'))
-        ->toThrow(InvalidArgumentException::class, 'UTF8=ACCEPT');
-});
-
 test('qresync implies condstore support without advertising or enabling it separately', function (array $advertised, array $enabled) {
     $capabilities = Capabilities::from(...$advertised)->withEnabled(...$enabled);
 
