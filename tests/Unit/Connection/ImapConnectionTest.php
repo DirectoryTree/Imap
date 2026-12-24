@@ -29,6 +29,7 @@ use DirectoryTree\Imap\ExpungeResult;
 use DirectoryTree\Imap\Fetch\ChangedSince;
 use DirectoryTree\Imap\Fetch\ModifierInterface;
 use DirectoryTree\Imap\FetchResult;
+use DirectoryTree\Imap\RequiresEnablementInterface;
 use DirectoryTree\Imap\StoreResult;
 
 use function PHPUnit\Framework\fail;
@@ -102,6 +103,30 @@ test('invalid literal arguments are never retained on the connection', function 
         ->toThrow(InvalidArgumentException::class);
 
     expect(var_export($connection, true))->not->toContain('sensitive-text');
+});
+
+test('only the server can set the \Recent flag', function () {
+    $connection = ImapConnection::fake([
+        '* PREAUTH Ready',
+        'TAG1 OK SELECT completed',
+        '* 1 FETCH (UID 7 FLAGS (\Recent Recent))',
+        'TAG2 OK STORE completed',
+    ]);
+    $connection->connect('localhost');
+    $connection->select();
+
+    expect(fn () => $connection->store(7, '\\Recent'))
+        ->toThrow(InvalidArgumentException::class);
+
+    expect(fn () => $connection->append('INBOX', 'Message', ['\\Seen', '\\rEcEnT']))
+        ->toThrow(InvalidArgumentException::class);
+
+    $connection->stream()->assertNotWritten('TAG2');
+
+    $result = $connection->store(7, 'Recent', silent: false);
+
+    $connection->stream()->assertWritten('TAG2 UID STORE 7 +FLAGS (Recent)');
+    expect($result->messages()->first()->flags())->toBe(['\\Recent', 'Recent']);
 });
 
 test('store accepts system flags and custom keywords', function () {
@@ -304,6 +329,23 @@ test('a failed write closes the connection without logging the incomplete comman
     $logger->assertNotSent('TAG1 NOOP');
 })->with([0, false]);
 
+test('a failed write preserves the stream error for an unredacted command', function () {
+    $stream = new class extends FakeStream
+    {
+        public function fwrite(string $data): int|false
+        {
+            throw new RuntimeException('Broken pipe');
+        }
+    };
+    $stream->feed('* OK Ready');
+
+    $connection = new ImapConnection($stream);
+    $connection->connect('localhost');
+
+    expect(fn () => $connection->noop())->toThrow(RuntimeException::class, 'Broken pipe');
+    expect($connection->connected())->toBeFalse();
+});
+
 test('connections keep protocol I/O internal', function (string $connection) {
     expect(array_intersect(get_class_methods($connection), ['send', 'read', 'write', 'stream']))->toBeEmpty();
 })->with([ConnectionInterface::class, ImapConnection::class]);
@@ -491,7 +533,7 @@ test('login failure', function () {
     $connection->connect('imap.example.com', options: ['encryption' => 'tls']);
 
     $connection->login('foo', 'bar');
-})->throws(ImapCommandException::class, 'IMAP command "TAG1 LOGIN [redacted] [redacted]" failed. Response: "TAG1 BAD Authentication failed"');
+})->throws(ImapCommandException::class, 'IMAP command "LOGIN" failed. Response: "TAG1 BAD Authentication failed"');
 
 test('login redacts credentials when the server rejects a literal', function () {
     $stream = new FakeStream;
@@ -505,7 +547,7 @@ test('login redacts credentials when the server rejects a literal', function () 
     $connection->connect('imap.example.com', options: ['encryption' => 'tls']);
 
     expect(fn () => $connection->login('username', 'café-password'))
-        ->toThrow(ImapCommandException::class, "TAG1 LOGIN [redacted] {14}\r\n[redacted]");
+        ->toThrow(ImapCommandException::class, 'IMAP command "LOGIN" failed. Response: "TAG1 NO Authentication unavailable"');
 
     $stream->assertNotWritten('café-password');
 });
@@ -694,7 +736,7 @@ test('authenticate success', function () {
     ]);
 
     $connection = new ImapConnection($stream);
-    $connection->connect('imap.example.com');
+    $connection->connect('imap.example.com', options: ['encryption' => 'tls']);
 
     (new Authentication($connection, new XOAuth2('foo', 'bar')))->authenticate();
 
@@ -712,10 +754,10 @@ test('authenticate failure', function () {
     ]);
 
     $connection = new ImapConnection($stream);
-    $connection->connect('imap.example.com');
+    $connection->connect('imap.example.com', options: ['encryption' => 'tls']);
 
     (new Authentication($connection, new XOAuth2('foo', 'bar')))->authenticate();
-})->throws(ImapCommandException::class, 'IMAP command "TAG1 AUTHENTICATE [redacted]" failed. Response: "TAG1 BAD Authentication failed"');
+})->throws(ImapCommandException::class, 'IMAP command "AUTHENTICATE" failed. Response: "TAG1 BAD Authentication failed"');
 
 test('external authentication sends the authorization identity after the continuation', function (string $user) {
     $stream = new FakeStream;
@@ -816,7 +858,7 @@ test('start tls failure', function () {
     $connection->connect('imap.example.com');
 
     $connection->startTls();
-})->throws(ImapCommandException::class, 'IMAP command "TAG1 STARTTLS" failed. Response: "TAG1 BAD TLS negotiation failed"');
+})->throws(ImapCommandException::class, 'IMAP command "STARTTLS" failed. Response: "TAG1 BAD TLS negotiation failed"');
 
 test('start tls cannot negotiate encryption after BYE even with a tagged OK', function () {
     $stream = new FakeStream;
@@ -1016,17 +1058,57 @@ test('status folder', function () {
     expect($response->is(ImapResponseType::Status))->toBeTrue();
 });
 
-test('status requires an untagged STATUS response even when the command succeeds', function () {
+test('status returns the requested mailbox while listeners receive both replies in order', function () {
+    $connection = ImapConnection::fake([
+        '* PREAUTH Ready',
+        '* STATUS Archive (MESSAGES 1 UIDNEXT 2 UNSEEN 1)',
+        '* STATUS Spare (MESSAGES 0)',
+        'TAG1 OK STATUS completed',
+    ]);
+    $connection->connect('imap.example.com');
+
+    $replies = [];
+    $connection->listen(function (ResponseReceived $event) use (&$replies) {
+        $replies[] = $event->response;
+    });
+
+    $response = $connection->status('Spare', ['MESSAGES']);
+
+    expect($response->toArray())->toBe(['*', 'STATUS', 'Spare', ['MESSAGES', '0']]);
+    expect((string) $replies[0])->toBe('* STATUS Archive (MESSAGES 1 UIDNEXT 2 UNSEEN 1)');
+    expect($replies[1])->toBe($response);
+    expect((string) $replies[2])->toBe('TAG1 OK STATUS completed');
+});
+
+test('status matches INBOX regardless of case when another mailbox follows it', function () {
+    $connection = ImapConnection::fake([
+        '* PREAUTH Ready',
+        '* STATUS "Inbox" (MESSAGES 2)',
+        '* STATUS Archive (MESSAGES 1)',
+        'TAG1 OK STATUS completed',
+    ]);
+    $connection->connect('imap.example.com');
+
+    $response = $connection->status('iNbOx', ['MESSAGES']);
+
+    expect($response->tokenAt(2)->value)->toBe('Inbox');
+});
+
+test('status requires a reply for the requested mailbox even when the command succeeds', function (string $reply) {
     $connection = ImapConnection::fake([
         '* PREAUTH Welcome to IMAP',
-        '* 3 EXISTS',
+        $reply,
         'TAG1 OK STATUS completed',
     ]);
 
     $connection->connect('imap.example.com');
 
-    expect(fn (): UntaggedResponse => $connection->status())->toThrow(ImapResponseException::class);
-});
+    expect(fn () => $connection->status('Archive', ['MESSAGES']))->toThrow(ImapResponseException::class);
+})->with([
+    'no status' => '* 3 EXISTS',
+    'another mailbox' => '* STATUS Spare (MESSAGES 0)',
+    'different case' => '* STATUS archive (MESSAGES 1)',
+]);
 
 test('create folder', function () {
     $stream = new FakeStream;
@@ -1352,7 +1434,7 @@ test('append sends literal data after receiving a continuation response', functi
     $stream->assertWritten($message);
 });
 
-test('append does not send literal data when the server rejects the command', function () {
+test('append withholds and redacts the message when the server rejects the command', function () {
     $stream = new FakeStream;
     $stream->open();
 
@@ -1367,10 +1449,73 @@ test('append does not send literal data when the server rejects the command', fu
     $message = "Subject: probe\r\n\r\nbody";
 
     expect(fn () => $connection->append('Missing', $message))
-        ->toThrow(ImapCommandException::class);
+        ->toThrow(function (ImapCommandException $exception) use ($message) {
+            expect($exception->getMessage())->not->toContain($message);
+            expect($exception->getMessage())->toBe('IMAP command "APPEND" failed. Response: "TAG1 NO [TRYCREATE] No such mailbox"');
+            expect((string) $exception->command())->toBe('TAG1 APPEND');
+            expect($exception->command()->tokens())->toBeEmpty();
+        });
 
     $stream->assertWritten('TAG1 APPEND "Missing" {22}');
     $stream->assertNotWritten($message);
+    expect(var_export($connection, true))->not->toContain('Subject: probe');
+});
+
+test('a failed append write keeps the message out of the stream exception', function () {
+    $stream = new class extends FakeStream
+    {
+        public function fwrite(string $data): int|false
+        {
+            if (str_contains($data, 'Private message')) {
+                throw new RuntimeException("Failed to write $data");
+            }
+
+            return parent::fwrite($data);
+        }
+    };
+    $stream->feed(['* PREAUTH Ready', '+ Ready']);
+
+    $connection = new ImapConnection($stream);
+    $connection->connect('imap.example.com');
+
+    $ignoreArgs = ini_set('zend.exception_ignore_args', '0');
+
+    try {
+        expect(fn () => $connection->append('INBOX', 'Private message'))
+            ->toThrow(function (ImapStreamException $exception) {
+                $arguments = array_column($exception->getTrace(), 'args');
+
+                expect($exception->getMessage())->not->toContain('Private message');
+                expect($exception->getPrevious())->toBeNull();
+                expect(var_export($arguments, true))->not->toContain('Private message');
+            });
+    } finally {
+        ini_set('zend.exception_ignore_args', $ignoreArgs);
+    }
+
+    expect($connection->connected())->toBeFalse();
+});
+
+test('append hides the message in exception traces after uploading it', function () {
+    $connection = ImapConnection::fake(['* PREAUTH Ready', '+ Ready', 'TAG1 NO [OVERQUOTA] Mailbox full']);
+    $connection->connect('imap.example.com');
+
+    $ignoreArgs = ini_set('zend.exception_ignore_args', '0');
+
+    try {
+        expect(fn () => $connection->append('INBOX', 'Private message'))
+            ->toThrow(function (ImapCommandException $exception) {
+                $arguments = array_column($exception->getTrace(), 'args', 'function');
+
+                expect($arguments['append'][1])->toBeInstanceOf(SensitiveParameterValue::class);
+                expect($exception->getMessage())->not->toContain('Private message');
+                expect((string) $exception->command())->not->toContain('Private message');
+            });
+    } finally {
+        ini_set('zend.exception_ignore_args', $ignoreArgs);
+    }
+
+    $connection->stream()->assertWritten("Private message\r\n");
 });
 
 test('search sends supported non-synchronizing literals without waiting for a continuation', function (string $capabilities, int $size) {
@@ -1581,7 +1726,7 @@ test('uid fetch with uid', function () {
     expect($responses->messages()[0]->uid())->toBe(123);
 });
 
-test('uid fetch with message number', function () {
+test('fetch retrieves a UID by sequence number', function () {
     $stream = new FakeStream;
     $stream->open();
 
@@ -1596,7 +1741,7 @@ test('uid fetch with message number', function () {
     $connection->connect('imap.example.com');
     $connection->select('INBOX');
 
-    $responses = $connection->fetch(1, 'UID', identifier: ImapIdentifier::MessageNumber);
+    $responses = $connection->fetch(1, 'UID', identifier: ImapIdentifier::SequenceNumber);
 
     $stream->assertWritten('TAG2 FETCH 1 (UID)');
 
@@ -2023,7 +2168,7 @@ test('fetch supports changed since with uid ranges', function () {
     expect($result->vanishedUids()->all())->toBe([]);
 });
 
-test('fetch supports changed since with message numbers and a zero checkpoint', function () {
+test('fetch supports changed since with sequence numbers and a zero checkpoint', function () {
     $stream = new FakeStream;
     $stream->open();
     $stream->feed([
@@ -2037,7 +2182,7 @@ test('fetch supports changed since with message numbers and a zero checkpoint', 
     $connection->connect('imap.example.com');
     $connection->select('INBOX');
 
-    $result = $connection->fetch([1, 2], 'FLAGS', identifier: ImapIdentifier::MessageNumber, modifiers: new ChangedSince(0));
+    $result = $connection->fetch([1, 2], 'FLAGS', identifier: ImapIdentifier::SequenceNumber, modifiers: new ChangedSince(0));
 
     $stream->assertWritten('TAG2 FETCH 1:2 (FLAGS) (CHANGEDSINCE 0)');
     expect($result->messages())->toHaveCount(1);
@@ -2050,17 +2195,20 @@ test('fetch preserves raw responses while filtering unsolicited message data', f
     $stream->open();
     $stream->feed([
         '* PREAUTH Welcome to IMAP',
-        'TAG1 OK SELECT completed',
+        '* ENABLED QRESYNC',
+        'TAG1 OK ENABLE completed',
+        'TAG2 OK SELECT completed',
         '* 4 EXISTS',
         '* 2 FETCH (FLAGS (\\Seen))',
         '* 3 FETCH (UID 7 FLAGS () MODSEQ (43))',
         '* VANISHED (EARLIER) 1:2',
         '* VANISHED 2,4,99',
-        'TAG2 OK FETCH completed',
+        'TAG3 OK FETCH completed',
     ]);
 
     $connection = new ImapConnection($stream);
     $connection->connect('imap.example.com');
+    $connection->enable('QRESYNC');
     $connection->select('INBOX');
 
     $result = $connection->fetch([1, 2, 4, 7], 'FLAGS', modifiers: new ChangedSince(42, vanished: true));
@@ -2081,13 +2229,16 @@ test('fetch can return vanished uids without fetched messages', function () {
     $stream->open();
     $stream->feed([
         '* PREAUTH Welcome to IMAP',
-        'TAG1 OK SELECT completed',
+        '* ENABLED QRESYNC',
+        'TAG1 OK ENABLE completed',
+        'TAG2 OK SELECT completed',
         '* VANISHED (EARLIER) 1:2',
-        'TAG2 OK FETCH completed',
+        'TAG3 OK FETCH completed',
     ]);
 
     $connection = new ImapConnection($stream);
     $connection->connect('imap.example.com');
+    $connection->enable('QRESYNC');
     $connection->select('INBOX');
 
     $result = $connection->fetch([1, 2], 'FLAGS', modifiers: new ChangedSince(42, vanished: true));
@@ -2124,6 +2275,32 @@ test('fetch combines custom modifiers into one modifier list', function () {
     expect($result->vanishedUids()->all())->toBe([]);
 });
 
+test('a custom fetch modifier can require an enabled extension', function () {
+    $connection = ImapConnection::fake([
+        '* PREAUTH [CAPABILITY IMAP4rev1 ENABLE X-CUSTOM] Ready',
+        'TAG1 OK SELECT completed',
+    ]);
+    $connection->connect('imap.example.com');
+    $connection->select('INBOX');
+
+    $modifier = new class implements ModifierInterface, RequiresEnablementInterface
+    {
+        public function capability(): string
+        {
+            return 'X-CUSTOM';
+        }
+
+        public function toImap(ImapIdentifier $identifier): string
+        {
+            return 'X-CUSTOM';
+        }
+    };
+
+    expect(fn () => $connection->fetch(1, 'FLAGS', modifiers: $modifier))
+        ->toThrow(ImapCapabilityException::class, 'X-CUSTOM');
+    $connection->stream()->assertNotWritten('FETCH');
+});
+
 test('fetch throws when the server rejects a modifier', function () {
     $stream = new FakeStream;
     $stream->open();
@@ -2144,9 +2321,12 @@ test('fetch throws when the server rejects a modifier', function () {
 test('fetch intersects huge vanished ranges before expanding uids', function (string $set, array $expected) {
     $connection = ImapConnection::fake([
         '* PREAUTH Welcome',
-        'TAG1 OK SELECT completed', '* VANISHED (EARLIER) 1:4294967294', 'TAG2 OK FETCH completed',
+        '* ENABLED QRESYNC',
+        'TAG1 OK ENABLE completed',
+        'TAG2 OK SELECT completed', '* VANISHED (EARLIER) 1:4294967294', 'TAG3 OK FETCH completed',
     ]);
     $connection->connect('localhost');
+    $connection->enable('QRESYNC');
     $connection->select('INBOX');
 
     $result = $connection->fetch($set, 'FLAGS', modifiers: new ChangedSince(42, vanished: true));
@@ -2177,7 +2357,7 @@ test('login literal rejection does not expose credentials in exceptions', functi
         expect($exception->getMessage())->not->toContain($password);
         expect((string) $exception->command())->not->toContain($username);
         expect((string) $exception->command())->not->toContain($password);
-        expect($exception->getMessage())->toContain('[redacted]');
+        expect($exception->getMessage())->toContain('IMAP command "LOGIN" failed');
     } finally {
         $connection->disconnect();
     }

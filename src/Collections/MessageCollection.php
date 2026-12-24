@@ -14,6 +14,6 @@ class MessageCollection extends Collection
      */
     public function find(int $uid): ?FetchedMessageData
     {
-        return $this->first(fn (FetchedMessageData $message): bool => $message->get('UID') === $uid);
+        return $this->first(fn (FetchedMessageData $message): bool => $message->uid() === $uid);
     }
 }

@@ -45,26 +45,25 @@ class ImapParser
         }
 
         return match ($tag->value) {
-            '+' => new ContinuationResponse($this->parseResponseTokens($tokens, ImapParseContext::ContinuationResponse)),
-            '*' => new UntaggedResponse($this->parseResponseTokens($tokens, ImapParseContext::UntaggedResponse)),
-            default => new TaggedResponse($this->parseResponseTokens($tokens, ImapParseContext::TaggedResponse)),
+            '+' => new ContinuationResponse($this->parseResponseTokens($tag, ImapParseContext::ContinuationResponse)),
+            '*' => new UntaggedResponse($this->parseResponseTokens($tag, ImapParseContext::UntaggedResponse)),
+            default => new TaggedResponse($this->parseResponseTokens($tag, ImapParseContext::TaggedResponse)),
         };
     }
 
     /**
      * Read one response through its line ending without reading ahead.
      *
-     * @param  Generator<int, Token>  $tokens
      * @return list<Token|Data>
      */
-    protected function parseResponseTokens(Generator $tokens, ImapParseContext $context): array
+    protected function parseResponseTokens(Atom|Number $tag, ImapParseContext $context): array
     {
-        $response = [$tokens->current()];
+        $response = [$tag];
 
         if ($context === ImapParseContext::ContinuationResponse) {
             $tokens = $this->tokenizer->responseText();
         } else {
-            $tokens->next();
+            $tokens = $this->tokenizer->responseData();
 
             if ($this->isStatus($tokens->current())) {
                 $response[] = $tokens->current();
@@ -89,12 +88,16 @@ class ImapParser
      *
      * @param  Generator<int, Token>  $tokens
      */
-    protected function parseElement(Generator $tokens): Data|Token
+    protected function parseElement(Generator $tokens, ?ImapParseContext $parent = null): Data|Token
     {
         $token = $tokens->current();
 
         if ($token instanceof ListOpen) {
-            $tokens->next();
+            if ($parent === ImapParseContext::FetchSection) {
+                $tokens = $this->tokenizer->responseData();
+            } else {
+                $tokens->next();
+            }
 
             return new ListData($this->parseUntil($tokens, ListClose::class, ImapParseContext::List));
         }
@@ -102,7 +105,11 @@ class ImapParser
         if ($token instanceof ResponseCodeOpen) {
             $tokens->next();
 
-            return new ResponseCodeData($this->parseUntil($tokens, ResponseCodeClose::class, ImapParseContext::ResponseCode));
+            $context = $parent === ImapParseContext::FetchAttributes
+                ? ImapParseContext::FetchSection
+                : ImapParseContext::ResponseCode;
+
+            return new ResponseCodeData($this->parseUntil($tokens, ResponseCodeClose::class, $context));
         }
 
         return $token;
@@ -124,13 +131,15 @@ class ImapParser
             }
 
             if ($token instanceof ListOpen && $this->isFetchList($context, $elements)) {
-                $tokens->next();
-
-                $elements[] = new ListData($this->parseUntil($tokens, ListClose::class, ImapParseContext::FetchAttributes));
+                $elements[] = new ListData($this->parseUntil(
+                    $this->tokenizer->tokens(),
+                    ListClose::class,
+                    ImapParseContext::FetchAttributes,
+                ));
             } elseif ($token instanceof ListOpen && $this->isFlagList($context, $elements)) {
                 $elements[] = new ListData($this->tokenizer->readFlags());
             } elseif (! $token instanceof Crlf) {
-                $elements[] = $this->parseElement($tokens);
+                $elements[] = $this->parseElement($tokens, $context);
             }
 
             $tokens->next();
@@ -150,7 +159,7 @@ class ImapParser
             && count($elements) === 3
             && $elements[1] instanceof Number
             && $elements[2] instanceof Atom
-            && strcasecmp($elements[2]->value, ImapResponseType::Fetch->value) === 0;
+            && in_array(strtoupper($elements[2]->value), ImapResponseType::FETCHES, true);
     }
 
     /**
@@ -160,7 +169,11 @@ class ImapParser
      */
     protected function isFlagList(ImapParseContext $context, array $elements): bool
     {
-        $previous = $elements[array_key_last($elements)] ?? null;
+        if (! $elements) {
+            return false;
+        }
+
+        $previous = $elements[array_key_last($elements)];
 
         if (! $previous instanceof Atom || strcasecmp($previous->value, ImapResponseType::Flags->value) !== 0) {
             return false;

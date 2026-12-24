@@ -42,12 +42,13 @@ test('store supports adding removing and replacing flags', function (?string $mo
     'replace silently' => [null, true, 'FLAGS.SILENT'],
 ]);
 
-test('non silent store retains fetched messages and raw responses', function () {
+test('non silent store combines split message attributes and retains raw responses', function () {
     $stream = new FakeStream;
     $stream->feed([
         '* PREAUTH Welcome to IMAP',
         'TAG1 OK SELECT completed',
         '* 1 FETCH (UID 7 FLAGS (\\Seen))',
+        '* 1 FETCH (UID 7 MODSEQ (44))',
         'TAG2 OK STORE completed',
     ]);
 
@@ -61,7 +62,8 @@ test('non silent store retains fetched messages and raw responses', function () 
     expect($result->messages())->toHaveCount(1);
     expect($result->messages()[0]->uid())->toBe(7);
     expect($result->messages()[0]->flags())->toBe(['\\Seen']);
-    expect($result->responses())->toHaveCount(2);
+    expect($result->messages()[0]->modSequence())->toBe(44);
+    expect($result->responses())->toHaveCount(3);
     expect($result->modified()->all())->toBe([]);
 });
 
@@ -84,7 +86,7 @@ test('silent store retains returned modification sequences', function () {
     expect($result->messages()[0]->modSequence())->toBe(44);
 });
 
-test('conditional store returns conflicting message numbers', function (string $status) {
+test('conditional store returns conflicting sequence numbers', function (string $status) {
     $stream = new FakeStream;
     $stream->feed([
         '* PREAUTH Welcome to IMAP',
@@ -99,7 +101,7 @@ test('conditional store returns conflicting message numbers', function (string $
 
     $result = $connection->store(
         '1:3', '\\Seen', mode: null, silent: false,
-        identifier: ImapIdentifier::MessageNumber,
+        identifier: ImapIdentifier::SequenceNumber,
         modifiers: new UnchangedSince(43),
     );
 
@@ -183,6 +185,7 @@ test('search supports both identifier types without changing search criteria', f
     $stream->feed([
         '* PREAUTH Welcome to IMAP',
         'TAG1 OK SELECT completed',
+        '* ESEARCH (TAG "other") UID ALL 99',
         '* SEARCH 2 3',
         'TAG2 OK SEARCH completed',
     ]);
@@ -199,17 +202,19 @@ test('search supports both identifier types without changing search criteria', f
         ->and((string) $result->response())->toBe('* SEARCH 2 3');
 })->with([
     [ImapIdentifier::Uid, 'UID SEARCH'],
-    [ImapIdentifier::MessageNumber, 'SEARCH'],
+    [ImapIdentifier::SequenceNumber, 'SEARCH'],
 ]);
 
 test('search returns the ESEARCH response for its command tag and identifier type', function (ImapIdentifier $identifier, string $expected, array $ids) {
     $connection = ImapConnection::fake([
         '* PREAUTH Welcome',
         'TAG1 OK SELECT completed',
+        '* SEARCH 99',
         '* ESEARCH UID ALL 99',
         '* ESEARCH (TAG "tag2") UID ALL 88',
         '* ESEARCH (TAG "TAG2") ALL 1:3',
         '* ESEARCH (TAG "TAG2") UID ALL 7:9',
+        '* SEARCH 77',
         'TAG2 OK SEARCH completed',
     ]);
     $connection->connect('localhost');
@@ -223,7 +228,7 @@ test('search returns the ESEARCH response for its command tag and identifier typ
     $connection->disconnect();
 })->with([
     [ImapIdentifier::Uid, '* ESEARCH (TAG "TAG2") UID ALL 7:9', [7, 8, 9]],
-    [ImapIdentifier::MessageNumber, '* ESEARCH (TAG "TAG2") ALL 1:3', [1, 2, 3]],
+    [ImapIdentifier::SequenceNumber, '* ESEARCH (TAG "TAG2") ALL 1:3', [1, 2, 3]],
 ]);
 
 test('search saves results for a subsequent fetch without receiving identifiers', function () {
@@ -271,7 +276,7 @@ test('search sends return options before the charset and preserves literal crite
     $result = $connection->search(
         ['SUBJECT', CommandArgumentFormatter::literal('café')],
         'UTF-8',
-        ImapIdentifier::MessageNumber,
+        ImapIdentifier::SequenceNumber,
         ['SAVE', 'MIN', 'MAX', 'COUNT', 'ALL'],
     );
 
@@ -313,6 +318,7 @@ test('search requires a matching response unless only saving results', function 
         'TAG1 OK SELECT completed',
         '* ESEARCH (TAG "other") UID COUNT 1',
         '* ESEARCH (TAG "TAG2") COUNT 1',
+        ...($return ? ['* SEARCH 99'] : []),
         'TAG2 OK SEARCH completed',
     ]);
     $connection->connect('localhost');
@@ -394,7 +400,7 @@ test('sort supports both identifier types', function (ImapIdentifier $identifier
         ->and((string) $result->response())->toBe('* SORT 3 2');
 })->with([
     [ImapIdentifier::Uid, 'UID SORT'],
-    [ImapIdentifier::MessageNumber, 'SORT'],
+    [ImapIdentifier::SequenceNumber, 'SORT'],
 ]);
 
 test('search results keep the modification sequence separate from identifiers', function (string $command) {
@@ -441,9 +447,9 @@ test('copy and move support both identifier types', function (string $method, Im
     expect($result->response()->successful())->toBeTrue();
 })->with([
     ['copy', ImapIdentifier::Uid, 'UID COPY'],
-    ['copy', ImapIdentifier::MessageNumber, 'COPY'],
+    ['copy', ImapIdentifier::SequenceNumber, 'COPY'],
     ['move', ImapIdentifier::Uid, 'UID MOVE'],
-    ['move', ImapIdentifier::MessageNumber, 'MOVE'],
+    ['move', ImapIdentifier::SequenceNumber, 'MOVE'],
 ]);
 
 test('get quota sends the matching command', function () {

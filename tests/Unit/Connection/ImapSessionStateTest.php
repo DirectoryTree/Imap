@@ -67,7 +67,7 @@ test('message commands require a selected mailbox before any capability lookup',
     $connection->connect('imap.example.com');
 
     expect(fn () => $connection->search(['TEXT', ['{4+}', 'test']]))->toThrow(LogicException::class, 'UID SEARCH');
-    expect(fn () => $connection->fetch(1, 'FLAGS', ImapIdentifier::MessageNumber))->toThrow(LogicException::class, 'FETCH');
+    expect(fn () => $connection->fetch(1, 'FLAGS', ImapIdentifier::SequenceNumber))->toThrow(LogicException::class, 'FETCH');
     expect(fn () => $connection->close())->toThrow(LogicException::class, 'CLOSE');
     $connection->stream()->assertNotWritten('TAG');
 });

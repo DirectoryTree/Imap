@@ -5,6 +5,7 @@ namespace DirectoryTree\Imap\Connection;
 use DirectoryTree\Imap\Connection\Responses\Response;
 use DirectoryTree\Imap\Connection\Responses\TaggedResponse;
 use DirectoryTree\Imap\Enums\ImapCommandName;
+use DirectoryTree\Imap\Enums\ImapRedaction;
 use DirectoryTree\Imap\Support\Assert;
 use InvalidArgumentException;
 use SensitiveParameter;
@@ -25,14 +26,9 @@ class TaggedCommand implements Stringable
     protected array $tokens;
 
     /**
-     * Whether the command's arguments must be redacted.
+     * The redaction policy for this command and its continuations.
      */
-    protected bool $sensitive;
-
-    /**
-     * Redacted commands retain the original literal markers for display.
-     */
-    protected bool $redacted = false;
+    public readonly ImapRedaction $redaction;
 
     /**
      * The compiled command lines.
@@ -54,7 +50,7 @@ class TaggedCommand implements Stringable
         }
 
         $this->tokens = $command->tokens();
-        $this->sensitive = $command->isSensitive();
+        $this->redaction = $command->redaction();
     }
 
     /**
@@ -79,14 +75,6 @@ class TaggedCommand implements Stringable
     public function type(): ?ImapCommandName
     {
         return ImapCommandName::tryFrom($this->name);
-    }
-
-    /**
-     * Determine whether the command's arguments must be redacted.
-     */
-    public function isSensitive(): bool
-    {
-        return $this->sensitive;
     }
 
     /**
@@ -135,10 +123,7 @@ class TaggedCommand implements Stringable
 
             $size = $this->parseLiteralSize($marker);
 
-            if (! $this->redacted) {
-                Assert::hasValidLiteralSize($literal, $size);
-            }
-
+            Assert::hasValidLiteralSize($literal, $size);
             Assert::hasNoNullBytes($literal);
 
             $synchronizing = ! str_contains($marker, '+');
@@ -192,21 +177,17 @@ class TaggedCommand implements Stringable
     }
 
     /**
-     * Redact sensitive arguments while preserving the original literal markers.
+     * Get the tagged command without its arguments or compiled lines.
      */
     public function redacted(): static
     {
-        if (! $this->sensitive || $this->redacted) {
+        if ($this->tokens === []) {
             return $this;
         }
 
         $command = clone $this;
+        $command->tokens = [];
         $command->compiled = null;
-        $command->redacted = true;
-        $command->tokens = array_map(
-            fn ($token) => is_array($token) ? [$token[0], '[redacted]'] : '[redacted]',
-            $this->tokens,
-        );
 
         return $command;
     }

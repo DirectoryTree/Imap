@@ -8,7 +8,7 @@ use Iterator;
 use IteratorAggregate;
 
 /**
- * A repeatable stream of message numbers or UIDs.
+ * A repeatable stream of sequence numbers or UIDs.
  *
  * @implements IteratorAggregate<int, int>
  */

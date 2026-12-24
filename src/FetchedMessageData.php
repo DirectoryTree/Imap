@@ -9,22 +9,24 @@ use DirectoryTree\Imap\Connection\Responses\UntaggedResponse;
 use DirectoryTree\Imap\Connection\Tokens\EmailAddress;
 use DirectoryTree\Imap\Connection\Tokens\Nil;
 use DirectoryTree\Imap\Connection\Tokens\Token;
+use DirectoryTree\Imap\Enums\ImapResponseType;
 use DirectoryTree\Imap\Exceptions\RuntimeException;
-use LogicException;
+use DirectoryTree\Imap\Support\FetchItemKey;
 
 class FetchedMessageData
 {
     /**
-     * Normalize the fetched attributes and record the message sequence number.
+     * Normalize the fetched attributes and record the leading sequence number or UID.
      */
     public function __construct(
         protected array $attributes = [],
         protected ?int $sequenceNumber = null,
+        protected ?int $uid = null,
     ) {
         $normalized = [];
 
         foreach ($attributes as $key => $value) {
-            $key = $this->normalizeKey($key);
+            $key = FetchItemKey::normalize($key);
 
             $normalized[$key] = $this->castAttribute($key, $value);
         }
@@ -33,7 +35,9 @@ class FetchedMessageData
     }
 
     /**
-     * Create message data from an IMAP FETCH response.
+     * Create message data from a FETCH or UIDFETCH response.
+     *
+     * @see https://www.rfc-editor.org/rfc/rfc9586#section-3.3
      */
     public static function fromResponse(UntaggedResponse $response): static
     {
@@ -41,18 +45,23 @@ class FetchedMessageData
 
         if (! $data instanceof ListData) {
             throw new RuntimeException(sprintf(
-                'Expected instance of %s at index 3 in FETCH response, got %s',
+                'Expected instance of %s at index 3 in %s response, got %s',
                 ListData::class,
+                $response->name(),
                 get_debug_type($data)
             ));
         }
 
-        $tokens = $data->tokens();
+        $message = $response->is(ImapResponseType::UidFetch)
+            ? new static(uid: $response->number())
+            : new static(sequenceNumber: $response->number());
 
-        $attributes = [];
+        $tokens = $data->tokens();
 
         for ($index = 0; $index < count($tokens);) {
             $key = strtoupper($tokens[$index++]->value);
+
+            $section = null;
 
             // Section specifiers and partial offsets belong to the attribute
             // name, not its value. Keep them so multiple sections can coexist.
@@ -60,21 +69,24 @@ class FetchedMessageData
                 in_array($key, ['BODY', 'BINARY', 'BINARY.SIZE'])
                 && ($tokens[$index] ?? null) instanceof ResponseCodeData
             ) {
-                $key .= strtoupper((string) $tokens[$index++]);
+                $section = $tokens[$index++];
+
+                $key = FetchItemKey::fromSection($key, $section);
 
                 if (($tokens[$index] ?? null) instanceof EmailAddress) {
                     $key .= (string) $tokens[$index++];
                 }
             }
 
-            $attributes[$key] ??= $tokens[$index];
-            $index++;
+            $value = $tokens[$index++];
+
+            // Differently ordered header lists share a key, so keep the latest value, including NIL.
+            if (! array_key_exists($key, $message->attributes) || FetchItemKey::isHeaderFieldList($section)) {
+                $message->attributes[$key] = $message->castAttribute($key, $value);
+            }
         }
 
-        return new static(
-            $attributes,
-            sequenceNumber: $response->number(),
-        );
+        return $message;
     }
 
     /**
@@ -82,7 +94,7 @@ class FetchedMessageData
      */
     public function has(FetchItemInterface|string $key): bool
     {
-        return array_key_exists($this->normalizeKey($key), $this->attributes);
+        return array_key_exists(FetchItemKey::normalize($key), $this->attributes);
     }
 
     /**
@@ -90,7 +102,7 @@ class FetchedMessageData
      */
     public function get(FetchItemInterface|string $key, mixed $default = null): mixed
     {
-        $key = $this->normalizeKey($key);
+        $key = FetchItemKey::normalize($key);
 
         return array_key_exists($key, $this->attributes)
             ? $this->value($this->attributes[$key])
@@ -98,11 +110,11 @@ class FetchedMessageData
     }
 
     /**
-     * Keep only the requested attributes and the message sequence number.
+     * Keep the requested attributes and the leading sequence number or UID.
      */
     public function only(FetchItemInterface|string ...$keys): static
     {
-        $keys = array_map($this->normalizeKey(...), $keys);
+        $keys = array_map(FetchItemKey::normalize(...), $keys);
 
         $copy = clone $this;
         $copy->attributes = array_intersect_key($this->attributes, array_flip($keys));
@@ -118,8 +130,9 @@ class FetchedMessageData
         $data = is_array($attributes) ? new static($attributes) : $attributes;
 
         $merged = clone $this;
-        $merged->attributes = array_replace($this->attributes, $data->attributes);
+        $merged->uid = $data->uid ?? $this->uid;
         $merged->sequenceNumber = $data->sequenceNumber ?? $this->sequenceNumber;
+        $merged->attributes = array_replace($this->attributes, $data->attributes);
 
         return $merged;
     }
@@ -133,13 +146,11 @@ class FetchedMessageData
     }
 
     /**
-     * Get the message UID.
-     *
-     * @throws LogicException When the UID was not fetched.
+     * Get the leading UID from UIDFETCH or the UID attribute from FETCH.
      */
-    public function uid(): int
+    public function uid(): ?int
     {
-        return $this->get('UID') ?? throw new LogicException('The message UID was not fetched.');
+        return $this->uid ?? $this->get('UID');
     }
 
     /**
@@ -202,30 +213,11 @@ class FetchedMessageData
     }
 
     /**
-     * Get all returned attributes as PHP values.
+     * Get the returned attributes as PHP values indexed by normalized keys.
      */
     public function toArray(): array
     {
         return array_map($this->value(...), $this->attributes);
-    }
-
-    /**
-     * Resolve the response key for a fetch item or attribute name.
-     */
-    protected function normalizeKey(FetchItemInterface|string $key): string
-    {
-        $key = strtoupper($key instanceof FetchItemInterface ? $key->key() : $key);
-
-        // Responses omit PEEK and the requested length, keeping only the offset.
-        if (str_contains($key, '.PEEK[')) {
-            $key = preg_replace('/^(BODY|BINARY)\.PEEK\[/', '$1[', $key);
-        }
-
-        if (str_starts_with($key, 'BODY[') || str_starts_with($key, 'BINARY[')) {
-            return preg_replace('/<(\d+)\.\d+>$/', '<$1>', $key);
-        }
-
-        return $key;
     }
 
     /**

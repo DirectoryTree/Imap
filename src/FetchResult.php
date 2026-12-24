@@ -7,7 +7,6 @@ use DirectoryTree\Imap\Collections\MessageCollection;
 use DirectoryTree\Imap\Collections\ResponseCollection;
 use DirectoryTree\Imap\Collections\VanishedCollection;
 use DirectoryTree\Imap\Enums\ImapIdentifier;
-use DirectoryTree\Imap\Enums\ImapResponseType;
 
 class FetchResult
 {
@@ -31,7 +30,7 @@ class FetchResult
         array $items,
         ImapIdentifier $identifier,
     ): static {
-        $fetches = static::groupByMessage($responses, $identifier)
+        $fetches = FetchedResponse::groupByMessage($responses, $identifier)
             ->forMessageSet($set, $identifier)
             ->withItems($items);
 
@@ -90,57 +89,5 @@ class FetchResult
     public function responses(): ResponseCollection
     {
         return $this->responses;
-    }
-
-    /**
-     * Merge FETCH responses for the same message by UID or sequence number.
-     *
-     * @see https://www.rfc-editor.org/rfc/rfc7162#section-3.2.10
-     */
-    protected static function groupByMessage(ResponseCollection $responses, ImapIdentifier $identifier): FetchedResponseCollection
-    {
-        $fetches = [];
-        $keysBySequence = [];
-
-        $updates = $responses->untagged(
-            ImapResponseType::Fetch,
-            ImapResponseType::Expunge,
-            ImapResponseType::Vanished,
-        );
-
-        foreach ($updates as $response) {
-            if (! $response->is(ImapResponseType::Fetch)) {
-                // Only live removals can shift the remaining message sequence numbers.
-                if ($response->is(ImapResponseType::Expunge) || ! Vanished::fromResponse($response)->earlier()) {
-                    $keysBySequence = [];
-                }
-
-                continue;
-            }
-
-            $data = FetchedMessageData::fromResponse($response);
-
-            $sequence = $data->sequenceNumber();
-
-            if ($identifier === ImapIdentifier::MessageNumber) {
-                $keysBySequence[$sequence] ??= count($fetches);
-            } elseif ($data->has('UID')) {
-                $keysBySequence[$sequence] = $data->uid();
-            }
-
-            if (! isset($keysBySequence[$sequence])) {
-                continue;
-            }
-
-            $key = $keysBySequence[$sequence];
-
-            if (isset($fetches[$key])) {
-                $data = $fetches[$key]->data()->merge($data);
-            }
-
-            $fetches[$key] = new FetchedResponse($response, $data);
-        }
-
-        return new FetchedResponseCollection($fetches);
     }
 }

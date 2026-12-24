@@ -3,6 +3,7 @@
 use DirectoryTree\Imap\Connection\ImapConnection;
 use DirectoryTree\Imap\Connection\Streams\FakeStream;
 use DirectoryTree\Imap\Enums\ImapResponseType;
+use DirectoryTree\Imap\Exceptions\ImapCapabilityException;
 use DirectoryTree\Imap\Fetch\ChangedSince;
 use DirectoryTree\Imap\Selection\CondStore;
 use DirectoryTree\Imap\Selection\QuickResync;
@@ -73,24 +74,65 @@ test('select does not assume mod sequences are supported without a response code
     expect($result->supportsModSequences())->toBeFalse();
 });
 
+test('quick resync requires enablement before opening a mailbox', function (string $method) {
+    $connection = ImapConnection::fake([
+        '* PREAUTH [CAPABILITY IMAP4rev1 ENABLE QRESYNC] Ready',
+        '* ENABLED QRESYNC',
+        'TAG1 OK ENABLE completed',
+        'TAG2 OK Mailbox opened',
+    ]);
+    $connection->connect('imap.example.com');
+
+    $option = new QuickResync(777, 42);
+
+    expect(fn () => $connection->{$method}('INBOX', $option))->toThrow(ImapCapabilityException::class, 'QRESYNC');
+    $connection->stream()->assertNotWritten('TAG');
+
+    $connection->enable('QRESYNC');
+    $connection->{$method}('INBOX', $option);
+
+    $connection->stream()->assertWritten('TAG2 '.strtoupper($method).' "INBOX" (QRESYNC (777 42))');
+})->with(['select', 'examine']);
+
+test('quick resync must be enabled again after reconnecting', function () {
+    $connection = ImapConnection::fake([
+        '* PREAUTH Ready',
+        '* ENABLED QRESYNC',
+        'TAG1 OK ENABLE completed',
+    ]);
+    $connection->connect('imap.example.com');
+    $connection->enable('QRESYNC');
+    $connection->disconnect();
+
+    $connection->stream()->feed('* PREAUTH Ready');
+    $connection->connect('imap.example.com');
+
+    expect(fn () => $connection->select('INBOX', new QuickResync(777, 42)))
+        ->toThrow(ImapCapabilityException::class, 'QRESYNC');
+    $connection->stream()->assertNotWritten('TAG2');
+});
+
 test('quick resync selection includes the saved checkpoint', function () {
     $stream = new FakeStream;
     $stream->open();
     $stream->feed([
         '* PREAUTH Welcome to IMAP',
+        '* ENABLED QRESYNC',
+        'TAG1 OK ENABLE completed',
         '* 1 FETCH (UID 3 FLAGS (\\Seen) MODSEQ (43))',
         '* VANISHED (EARLIER) 2',
-        'TAG1 OK SELECT completed',
+        'TAG2 OK SELECT completed',
     ]);
 
     $connection = new ImapConnection($stream);
     $connection->connect('imap.example.com');
+    $connection->enable('QRESYNC');
     $result = $connection->select(
         'INBOX',
         new QuickResync(777, 42, [1, 2, 3, 7]),
     );
 
-    $stream->assertWritten('TAG1 SELECT "INBOX" (QRESYNC (777 42 1:3,7))');
+    $stream->assertWritten('TAG2 SELECT "INBOX" (QRESYNC (777 42 1:3,7))');
     expect($result->changes()->messages()[0]->uid())->toBe(3);
     expect($result->changes()->vanishedUids()->all())->toBe([2]);
 });
@@ -170,24 +212,48 @@ test('enable sends one or more capabilities', function () {
     expect($responses->count())->toBe(1);
 });
 
+test('fetch can request changes without vanished uids when the server only enables condstore', function () {
+    $connection = ImapConnection::fake([
+        '* PREAUTH [CAPABILITY IMAP4rev1 ENABLE CONDSTORE QRESYNC] Ready',
+        '* ENABLED CONDSTORE',
+        'TAG1 OK ENABLE completed',
+        'TAG2 OK SELECT completed',
+        'TAG3 OK FETCH completed',
+    ]);
+    $connection->connect('imap.example.com');
+    $connection->enable('CONDSTORE', 'QRESYNC');
+    $connection->select('INBOX');
+
+    expect(fn () => $connection->fetch(1, 'FLAGS', modifiers: new ChangedSince(42, vanished: true)))
+        ->toThrow(ImapCapabilityException::class, 'QRESYNC');
+    $connection->stream()->assertNotWritten('FETCH');
+
+    $connection->fetch(1, 'FLAGS', modifiers: new ChangedSince(42));
+
+    $connection->stream()->assertWritten('TAG3 UID FETCH 1 (FLAGS) (CHANGEDSINCE 42)');
+});
+
 test('fetch changes returns changed and vanished messages', function () {
     $stream = new FakeStream;
     $stream->open();
     $stream->feed([
         '* PREAUTH Welcome to IMAP',
-        'TAG1 OK SELECT completed',
+        '* ENABLED QRESYNC',
+        'TAG1 OK ENABLE completed',
+        'TAG2 OK SELECT completed',
         '* 2 FETCH (UID 7 FLAGS (\\Seen) MODSEQ (43))',
         '* VANISHED (EARLIER) 3:4,6',
-        'TAG2 OK FETCH completed',
+        'TAG3 OK FETCH completed',
     ]);
 
     $connection = new ImapConnection($stream);
     $connection->connect('imap.example.com');
+    $connection->enable('QRESYNC');
     $connection->select('INBOX');
 
     $changes = $connection->fetch([1, 2, 3, 4, 6, 7], 'FLAGS', modifiers: new ChangedSince(42, vanished: true));
 
-    $stream->assertWritten('TAG2 UID FETCH 1:4,6:7 (FLAGS) (CHANGEDSINCE 42 VANISHED)');
+    $stream->assertWritten('TAG3 UID FETCH 1:4,6:7 (FLAGS) (CHANGEDSINCE 42 VANISHED)');
     expect($changes->messages())->toHaveCount(1);
     expect($changes->messages()[0]->uid())->toBe(7);
     expect($changes->messages()[0]->flags())->toBe(['\\Seen']);
@@ -271,11 +337,14 @@ test('the maximum rfc7162 checkpoint round trips without losing precision', func
 test('large vanished ranges can be consumed without expanding the entire response', function () {
     $connection = ImapConnection::fake([
         '* PREAUTH Welcome',
-        'TAG1 OK SELECT completed',
+        '* ENABLED QRESYNC',
+        'TAG1 OK ENABLE completed',
+        'TAG2 OK SELECT completed',
         '* VANISHED (EARLIER) 1:4294967295',
-        'TAG2 OK FETCH completed',
+        'TAG3 OK FETCH completed',
     ]);
     $connection->connect('imap.example.com');
+    $connection->enable('QRESYNC');
     $connection->select('INBOX');
 
     $result = $connection->fetch('1:*', 'FLAGS', modifiers: new ChangedSince(1, true));

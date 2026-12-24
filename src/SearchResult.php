@@ -39,19 +39,19 @@ class SearchResult
             return new static(null, $responses);
         }
 
-        $response = $responses->untagged(ImapResponseType::Search, ImapResponseType::ESearch)->firstOrFail(
-            function (UntaggedResponse $response) use ($tag, $identifier, $return): bool {
-                if ($response->is(ImapResponseType::Search)) {
-                    return ! $return;
-                }
+        $extended = $responses->untagged(ImapResponseType::ESearch);
 
-                $correlator = $response->tokenAt(2);
+        $matches = static function (UntaggedResponse $response) use ($tag, $identifier): bool {
+            $correlator = $response->tokenAt(2);
 
-                return $correlator instanceof ListData
-                    && ($correlator->toKeyValuePairs()['tag'] ?? null) === $tag
-                    && static::getIdentifierType($response) === $identifier;
-            }
-        );
+            return $correlator instanceof ListData
+                && ($correlator->toKeyValuePairs()['tag'] ?? null) === $tag
+                && static::getIdentifierType($response) === $identifier;
+        };
+
+        $response = $return
+            ? $extended->firstOrFail($matches)
+            : $extended->first($matches) ?? $responses->untagged(ImapResponseType::Search)->firstOrFail();
 
         return new static($response, $responses);
     }
@@ -65,7 +65,7 @@ class SearchResult
     }
 
     /**
-     * Get the lowest matching UID or message number, if returned.
+     * Get the lowest matching UID or sequence number, if returned.
      */
     public function min(): ?int
     {
@@ -73,7 +73,7 @@ class SearchResult
     }
 
     /**
-     * Get the highest matching UID or message number, if returned.
+     * Get the highest matching UID or sequence number, if returned.
      */
     public function max(): ?int
     {
@@ -89,7 +89,7 @@ class SearchResult
     }
 
     /**
-     * Get UIDs or message numbers in the order returned by the server.
+     * Get UIDs or sequence numbers in the order returned by the server.
      */
     public function identifiers(): Identifiers
     {
@@ -149,6 +149,6 @@ class SearchResult
     {
         return strtoupper((string) $response->tokenAt(3)) === 'UID'
             ? ImapIdentifier::Uid
-            : ImapIdentifier::MessageNumber;
+            : ImapIdentifier::SequenceNumber;
     }
 }

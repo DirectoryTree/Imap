@@ -58,6 +58,33 @@ test('fetch matches requested items across interleaved replies for different mes
         ->and($messages[1]->modSequence())->toBe(8);
 });
 
+test('fetch keeps lazy previews returned as text, an empty string or NIL', function (string $preview) {
+    $connection = ImapConnection::fake([
+        '* PREAUTH Ready',
+        'TAG1 OK SELECT completed',
+        '* 1 FETCH (UID 1 FLAGS (\Recent) PREVIEW NIL)',
+        '* 2 FETCH (UID 2 FLAGS () PREVIEW "Hello")',
+        '* 3 FETCH (UID 3 FLAGS () PREVIEW "")',
+        '* 4 FETCH (UID 4 FLAGS (\Seen))',
+        'TAG2 OK Fetched',
+    ]);
+    $connection->connect('imap.example.com');
+    $connection->select('INBOX');
+
+    $messages = $connection->fetch('1:4', ['FLAGS', $preview])->messages();
+
+    $connection->stream()->assertWritten("TAG2 UID FETCH 1:4 (FLAGS {$preview})");
+
+    expect($messages)->toHaveCount(3)
+        ->and($messages->find(1)->flags())->toBe(['\Recent'])
+        ->and($messages->find(1)->has('PREVIEW'))->toBeTrue()
+        ->and($messages->find(1)->get('PREVIEW', 'missing'))->toBeNull()
+        ->and($messages->find(2)->get('PREVIEW'))->toBe('Hello')
+        ->and($messages->find(2)->get($preview))->toBe('Hello')
+        ->and($messages->find(3)->get('PREVIEW'))->toBe('')
+        ->and($messages->find(4))->toBeNull();
+})->with(['PREVIEW (LAZY)', 'preview (lazy x-custom)']);
+
 test('uid fetch stops matching by sequence number after a removal', function (string $removal) {
     $connection = ImapConnection::fake([
         '* PREAUTH Ready',
@@ -80,13 +107,16 @@ test('uid fetch stops matching by sequence number after a removal', function (st
 test('historical removals leave current fetch sequence numbers intact', function () {
     $connection = ImapConnection::fake([
         '* PREAUTH Ready',
-        'TAG1 OK SELECT completed',
+        '* ENABLED QRESYNC',
+        'TAG1 OK ENABLE completed',
+        'TAG2 OK SELECT completed',
         '* 2 FETCH (UID 7 FLAGS (\Seen))',
         '* VANISHED (EARLIER) 3:4',
         '* 2 FETCH (MODSEQ (6))',
-        'TAG2 OK Fetched',
+        'TAG3 OK Fetched',
     ]);
     $connection->connect('imap.example.com');
+    $connection->enable('QRESYNC');
     $connection->select('INBOX');
 
     $result = $connection->fetch([3, 7], 'FLAGS', modifiers: new ChangedSince(4, vanished: true));
@@ -118,7 +148,7 @@ test('uid fetch follows an explicit uid when its sequence number changes', funct
         ->and($messages->find(9)->modSequence())->toBe(8);
 });
 
-test('message number fetch combines split attributes without requiring a uid', function () {
+test('fetch by sequence number combines split attributes without requiring a UID', function () {
     $connection = ImapConnection::fake([
         '* PREAUTH Ready',
         'TAG1 OK SELECT completed',
@@ -129,7 +159,7 @@ test('message number fetch combines split attributes without requiring a uid', f
     $connection->connect('imap.example.com');
     $connection->select('INBOX');
 
-    $messages = $connection->fetch(2, ['FLAGS', 'MODSEQ'], ImapIdentifier::MessageNumber)->messages();
+    $messages = $connection->fetch(2, ['FLAGS', 'MODSEQ'], ImapIdentifier::SequenceNumber)->messages();
 
     expect($messages)->toHaveCount(1)
         ->and($messages[0]->sequenceNumber())->toBe(2)

@@ -3,6 +3,7 @@
 namespace DirectoryTree\Imap\Fetch;
 
 use DirectoryTree\Imap\Enums\ImapIdentifier;
+use DirectoryTree\Imap\RequiresEnablementInterface;
 use InvalidArgumentException;
 
 /**
@@ -13,7 +14,7 @@ use InvalidArgumentException;
  * @see https://datatracker.ietf.org/doc/html/rfc7162#section-3.1.4
  * @see https://datatracker.ietf.org/doc/html/rfc7162#section-3.2.6
  */
-class ChangedSince implements ModifierInterface
+class ChangedSince implements ModifierInterface, RequiresEnablementInterface
 {
     /**
      * Limit FETCH to changes since the given modification sequence.
@@ -25,6 +26,14 @@ class ChangedSince implements ModifierInterface
         if ($modSequence < 0) {
             throw new InvalidArgumentException('Invalid IMAP modification sequence.');
         }
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    public function capability(): ?string
+    {
+        return $this->vanished ? 'QRESYNC' : null;
     }
 
     /**

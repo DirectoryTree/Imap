@@ -612,6 +612,29 @@ test('reconnecting without a capability code discards the previous server list',
     expect($connection->capabilities()->advertised())->toBe(['IMAP4REV1', 'STARTTLS']);
 });
 
+test('a UTF8=ONLY server must confirm UTF8=ACCEPT before the session uses UTF-8', function () {
+    $connection = ImapConnection::fake([
+        '* PREAUTH [CAPABILITY IMAP4rev1 ENABLE UTF8=ONLY] Ready',
+        '* ENABLED',
+        'TAG1 OK ENABLE completed',
+        '* ENABLED UTF8=ACCEPT',
+        'TAG2 OK ENABLE completed',
+    ]);
+    $connection->connect('imap.example.com');
+
+    $connection->enable(...$connection->capabilities()->toEnable('UTF8=ACCEPT'));
+
+    $connection->stream()->assertWritten("TAG1 ENABLE UTF8=ACCEPT\r\n");
+    expect($connection->capabilities()->usesUtf8())->toBeFalse();
+
+    $connection->enable(...$connection->capabilities()->toEnable('UTF8=ACCEPT'));
+
+    $connection->stream()->assertWritten("TAG2 ENABLE UTF8=ACCEPT\r\n");
+    expect($connection->capabilities()->usesUtf8())->toBeTrue();
+    expect($connection->capabilities()->isAdvertised('UTF8=ACCEPT'))->toBeFalse();
+    expect($connection->capabilities()->toEnable('UTF8=ACCEPT'))->toBe([]);
+});
+
 test('listeners see enabled extensions as soon as the server confirms them', function () {
     $connection = ImapConnection::fake([
         '* PREAUTH [CAPABILITY IMAP4rev1 ENABLE UTF8=ACCEPT QRESYNC] Ready',

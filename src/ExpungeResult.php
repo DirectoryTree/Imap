@@ -46,7 +46,7 @@ class ExpungeResult
     }
 
     /**
-     * Get the vanished UID groups reported by QRESYNC.
+     * Get the vanished UID groups reported by QRESYNC or UIDONLY.
      */
     public function vanished(): VanishedCollection
     {

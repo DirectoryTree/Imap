@@ -5,10 +5,10 @@ namespace DirectoryTree\Imap\Connection\Tokens;
 class QuotedString extends Token
 {
     /**
-     * Enclose the token value in double quotes.
+     * Escape quotes and backslashes when rendering the decoded token.
      */
     public function __toString(): string
     {
-        return '"'.$this->value.'"';
+        return '"'.addcslashes($this->value, '"\\').'"';
     }
 }

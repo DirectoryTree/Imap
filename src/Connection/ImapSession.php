@@ -13,6 +13,9 @@ use DirectoryTree\Imap\Enums\ImapResponseCode;
 use DirectoryTree\Imap\Enums\ImapResponseType;
 use DirectoryTree\Imap\Enums\ImapSessionState;
 use DirectoryTree\Imap\Exceptions\ImapResponseException;
+use DirectoryTree\Imap\RequiresEnablementInterface;
+use DirectoryTree\Imap\UsesSequenceNumbersInterface;
+use InvalidArgumentException;
 use LogicException;
 use SensitiveParameter;
 
@@ -90,6 +93,25 @@ class ImapSession
     }
 
     /**
+     * Ensure the command and its parameters are compatible with the enabled extensions.
+     */
+    public function assertCapabilities(#[SensitiveParameter] object ...$parameters): void
+    {
+        foreach ($parameters as $parameter) {
+            if ($parameter instanceof RequiresEnablementInterface
+                && ($capability = $parameter->capability()) !== null) {
+                $this->capabilities->require($capability, enabled: true);
+            }
+
+            if ($parameter instanceof UsesSequenceNumbersInterface
+                && $this->capabilities->isEnabled('UIDONLY')
+                && $parameter->usesSequenceNumbers()) {
+                throw new InvalidArgumentException('Message sequence numbers cannot be used after enabling UIDONLY.');
+            }
+        }
+    }
+
+    /**
      * Apply a successful refresh and return the last raw CAPABILITY response.
      */
     public function applyCapabilityRefresh(): UntaggedResponse
@@ -123,6 +145,8 @@ class ImapSession
         if (! $command->isAllowedIn($this->state)) {
             throw new LogicException("Cannot issue {$command->name()} in the {$this->state->value} state.");
         }
+
+        $this->assertCapabilities($command);
     }
 
     /**

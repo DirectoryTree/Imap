@@ -143,7 +143,7 @@ test('fetch expands macros into valid data item lists', function (array|string $
     $connection = new ImapConnection($stream);
     $connection->connect('imap.example.com');
     $connection->select('INBOX');
-    $result = $connection->fetch('1:*', $request, identifier: ImapIdentifier::MessageNumber);
+    $result = $connection->fetch('1:*', $request, identifier: ImapIdentifier::SequenceNumber);
 
     $stream->assertWritten("TAG2 FETCH 1:* ($items)");
     expect($result->messages())->toHaveCount(1);
@@ -155,7 +155,30 @@ test('fetch expands macros into valid data item lists', function (array|string $
     [['macro' => 'FAST', 'identifier' => 'UID'], 'FLAGS INTERNALDATE RFC822.SIZE UID', ' UID 42'],
 ]);
 
-test('sequence fetch accepts both request and response keys for peek and partial requests', function (string $request, string $attribute) {
+test('UID fetch combines equivalent header sections across replies', function () {
+    $connection = ImapConnection::fake([
+        '* PREAUTH Ready',
+        'TAG1 OK SELECT completed',
+        '* 1 FETCH (UID 7 BODY[HEADER.FIELDS ("Subject" From)] "first")',
+        '* 1 FETCH (BODY[HEADER.FIELDS (FROM SUBJECT)] "second")',
+        'TAG2 OK FETCH completed',
+    ]);
+    $connection->connect('imap.example.com');
+    $connection->select();
+
+    $item = 'BODY.PEEK[HEADER.FIELDS (SUBJECT FROM)]';
+    $result = $connection->fetch(7, $item);
+
+    expect($result->messages())->toHaveCount(1)
+        ->and($result->messages()->first()->get($item))->toBe('second')
+        ->and($result->messages()->first()->only($item)->toArray())->toBe([
+            'BODY[HEADER.FIELDS (FROM SUBJECT)]' => 'second',
+        ])
+        ->and($result->responses()->fetches())->toHaveCount(2)
+        ->and((string) $result->responses()->fetches()->first())->toContain('[HEADER.FIELDS ("Subject" From)]');
+});
+
+test('sequence fetch accepts request and response keys and returns normalized attributes', function (string $request, string $attribute, ?string $normalized = null) {
     $stream = new FakeStream;
     $stream->feed([
         '* PREAUTH Ready',
@@ -169,18 +192,20 @@ test('sequence fetch accepts both request and response keys for peek and partial
     $connection = new ImapConnection($stream);
     $connection->connect('imap.example.com');
     $connection->select('INBOX');
-    $result = $connection->fetch(1, $request, identifier: ImapIdentifier::MessageNumber);
+    $result = $connection->fetch(1, $request, identifier: ImapIdentifier::SequenceNumber);
 
     $stream->assertWritten("TAG2 FETCH 1 ($request)");
 
     $messages = $result->messages();
     expect($messages)->toHaveCount(1);
     $message = $messages[0];
+    $normalized ??= $attribute;
 
     expect($message->has($request))->toBeTrue();
     expect($message->get($request))->toBe('hello');
     expect($message->get($attribute))->toBe('hello');
-    expect($message->toArray())->toBe([$attribute => 'hello']);
+    expect($message->toArray())->toBe([$normalized => 'hello']);
+    expect($message->get($normalized))->toBe('hello');
 })->with([
     ['BODY.PEEK[]', 'BODY[]'],
     ['BODY.PEEK[TEXT]', 'BODY[TEXT]'],
@@ -188,7 +213,13 @@ test('sequence fetch accepts both request and response keys for peek and partial
     ['BODY.PEEK[TEXT]<0.5>', 'BODY[TEXT]<0>'],
     ['BODY[1]<10.5>', 'BODY[1]<10>'],
     ['BINARY.PEEK[1]<10.5>', 'BINARY[1]<10>'],
-    ['BODY.PEEK[HEADER.FIELDS (SUBJECT FROM)]', 'BODY[HEADER.FIELDS (SUBJECT FROM)]'],
+    ['BODY.PEEK[HEADER.FIELDS (SUBJECT FROM)]', 'BODY[HEADER.FIELDS (SUBJECT FROM)]', 'BODY[HEADER.FIELDS (FROM SUBJECT)]'],
+    ['BODY.PEEK[HEADER.FIELDS (Subject From)]', 'BODY[HEADER.FIELDS ("SUBJECT" FROM)]', 'BODY[HEADER.FIELDS (FROM SUBJECT)]'],
+    ['BODY.PEEK[HEADER.FIELDS (FROM "\"Subject\"")]', 'BODY[HEADER.FIELDS ("\"SUBJECT\"" FROM)]'],
+    ['BODY.PEEK[HEADER.FIELDS ("X-\\\\\\\\Trace" From)]', 'BODY[HEADER.FIELDS (FROM "X-\\\\\\\\TRACE")]'],
+    ['BODY.PEEK[HEADER.FIELDS (SUBJECT FROM)]', 'BODY[HEADER.FIELDS (FROM SUBJECT)]'],
+    ['BODY.PEEK[HEADER.FIELDS (SUBJECT FROM)]', "BODY[HEADER.FIELDS ({4}\r\nFROM SUBJECT)]", 'BODY[HEADER.FIELDS (FROM SUBJECT)]'],
+    ['BODY.PEEK[1.2.HEADER.FIELDS.NOT ("To" Cc)]<10.5>', 'BODY[1.2.HEADER.FIELDS.NOT (CC TO)]<10>'],
 ]);
 
 test('message operations accept raw sequence sets', function (string $method, array $arguments, string $command) {
@@ -269,10 +300,10 @@ test('quick resync rejects invalid sequence match data before selecting', functi
     'additional set' => [[[1, 2], [5, 6], [9, 10]]],
     'associative pair' => [['messages' => [1, 2], 'uids' => [5, 6]]],
     'unequal cardinality' => [[[1, 2, 3], [5, 6]]],
-    'descending message numbers' => [[[3, 2, 1], [5, 6, 9]]],
+    'descending sequence numbers' => [[[3, 2, 1], [5, 6, 9]]],
     'descending uids' => [[[1, 2, 3], [9, 6, 5]]],
-    'duplicate message numbers' => [['1:3,3:4', '5:9']],
-    'wildcard message numbers' => [['1:*', '5:9']],
+    'duplicate sequence numbers' => [['1:3,3:4', '5:9']],
+    'wildcard sequence numbers' => [['1:*', '5:9']],
     'wildcard uids' => [['1:3', '5:*']],
 ]);
 
@@ -280,14 +311,17 @@ test('quick resync accepts sequence match data without known uids', function () 
     $stream = new FakeStream;
     $stream->feed([
         '* PREAUTH Ready',
-        'TAG1 OK SELECT completed',
+        '* ENABLED QRESYNC',
+        'TAG1 OK ENABLE completed',
+        'TAG2 OK SELECT completed',
     ]);
 
     $connection = new ImapConnection($stream);
     $connection->connect('imap.example.com');
+    $connection->enable('QRESYNC');
     $connection->select('INBOX', new QuickResync(777, 42, [], [[1, 2], [5, 6]]));
 
-    $stream->assertWritten('TAG1 SELECT "INBOX" (QRESYNC (777 42 (1:2 5:6)))');
+    $stream->assertWritten('TAG2 SELECT "INBOX" (QRESYNC (777 42 (1:2 5:6)))');
 });
 
 test('search accepts an explicit charset separately from criteria', function (ImapIdentifier $identifier, string $command) {
@@ -307,8 +341,52 @@ test('search accepts an explicit charset separately from criteria', function (Im
     $stream->assertWritten('TAG2 '.$command.' CHARSET UTF-8 SUBJECT "été"');
 })->with([
     [ImapIdentifier::Uid, 'UID SEARCH'],
-    [ImapIdentifier::MessageNumber, 'SEARCH'],
+    [ImapIdentifier::SequenceNumber, 'SEARCH'],
 ]);
+
+test('search rejects a charset after UTF8=ACCEPT is enabled', function (ImapIdentifier $identifier, string $command) {
+    $connection = ImapConnection::fake([
+        '* PREAUTH Ready',
+        '* ENABLED UTF8=ACCEPT',
+        'TAG1 OK ENABLE completed',
+        'TAG2 OK SELECT completed',
+        '* SEARCH 7',
+        'TAG3 OK SEARCH completed',
+    ]);
+    $connection->connect('imap.example.com');
+    $connection->enable('UTF8=ACCEPT');
+    $connection->select('INBOX');
+
+    expect(fn () => $connection->search(['ALL'], charset: 'UTF-8', identifier: $identifier))
+        ->toThrow(InvalidArgumentException::class, 'UTF8=ACCEPT');
+    $connection->stream()->assertNotWritten('TAG3');
+
+    $result = $connection->search(['ALL'], identifier: $identifier);
+
+    $connection->stream()->assertWritten("TAG3 $command ALL\r\n");
+    expect($result->identifiers()->all())->toBe([7]);
+})->with([
+    [ImapIdentifier::Uid, 'UID SEARCH'],
+    [ImapIdentifier::SequenceNumber, 'SEARCH'],
+]);
+
+test('search accepts a charset when UTF8=ACCEPT is advertised without confirmation', function () {
+    $connection = ImapConnection::fake([
+        '* PREAUTH [CAPABILITY IMAP4rev1 ENABLE UTF8=ACCEPT] Ready',
+        '* ENABLED',
+        'TAG1 OK ENABLE completed',
+        'TAG2 OK SELECT completed',
+        '* SEARCH',
+        'TAG3 OK SEARCH completed',
+    ]);
+    $connection->connect('imap.example.com');
+    $connection->enable('UTF8=ACCEPT');
+    $connection->select('INBOX');
+
+    $connection->search(['ALL'], charset: 'UTF-8');
+
+    $connection->stream()->assertWritten("TAG3 UID SEARCH CHARSET UTF-8 ALL\r\n");
+});
 
 test('search rejects control characters in the charset before writing', function () {
     $stream = new FakeStream;
@@ -321,6 +399,24 @@ test('search rejects control characters in the charset before writing', function
         ->toThrow(InvalidArgumentException::class);
 
     $stream->assertNotWritten('TAG1');
+});
+
+test('sort keeps its required charset after enabling UTF8=ACCEPT', function () {
+    $connection = ImapConnection::fake([
+        '* PREAUTH Ready',
+        '* ENABLED UTF8=ACCEPT',
+        'TAG1 OK ENABLE completed',
+        'TAG2 OK SELECT completed',
+        '* SORT',
+        'TAG3 OK SORT completed',
+    ]);
+    $connection->connect('imap.example.com');
+    $connection->enable('UTF8=ACCEPT');
+    $connection->select('INBOX');
+
+    $connection->sort(new ImapSort(new ImapSortCriterion(ImapSortKey::Arrival)), ['ALL']);
+
+    $connection->stream()->assertWritten("TAG3 UID SORT (ARRIVAL) UTF-8 ALL\r\n");
 });
 
 test('sort accepts an explicit charset separately from criteria', function (ImapIdentifier $identifier, string $command) {
@@ -340,7 +436,7 @@ test('sort accepts an explicit charset separately from criteria', function (Imap
     $stream->assertWritten('TAG2 '.$command.' (ARRIVAL) US-ASCII ALL');
 })->with([
     [ImapIdentifier::Uid, 'UID SORT'],
-    [ImapIdentifier::MessageNumber, 'SORT'],
+    [ImapIdentifier::SequenceNumber, 'SORT'],
 ]);
 
 test('sort quotes charsets that are not atoms and rejects control characters', function () {
@@ -577,7 +673,7 @@ test('fetch rejects an empty item list before writing', function () {
     $stream->assertNotWritten('TAG1');
 });
 
-test('fetch rejects vanished with message number identifiers before writing', function () {
+test('fetch rejects vanished with sequence numbers before writing', function () {
     $stream = new FakeStream;
     $stream->feed('* OK Ready');
 
@@ -587,7 +683,7 @@ test('fetch rejects vanished with message number identifiers before writing', fu
     expect(fn () => $connection->fetch(
         1,
         'FLAGS',
-        ImapIdentifier::MessageNumber,
+        ImapIdentifier::SequenceNumber,
         new ChangedSince(42, vanished: true),
     ))->toThrow(InvalidArgumentException::class);
 
@@ -614,14 +710,17 @@ test('quick resync includes paired sequence matches', function (array|int|string
     $stream = new FakeStream;
     $stream->feed([
         '* PREAUTH Ready',
-        'TAG1 OK SELECT completed',
+        '* ENABLED QRESYNC',
+        'TAG1 OK ENABLE completed',
+        'TAG2 OK SELECT completed',
     ]);
 
     $connection = new ImapConnection($stream);
     $connection->connect('imap.example.com');
+    $connection->enable('QRESYNC');
     $connection->select('INBOX', new QuickResync(777, 42, $knownUids, [[1, 2, 3], [5, 6, 9]]));
 
-    $stream->assertWritten('TAG1 SELECT "INBOX" (QRESYNC (777 42'.$expected.' (1:3 5:6,9)))');
+    $stream->assertWritten('TAG2 SELECT "INBOX" (QRESYNC (777 42'.$expected.' (1:3 5:6,9)))');
 })->with([
     [[5, 6, 9], ' 5:6,9'],
     ['5:6,9', ' 5:6,9'],

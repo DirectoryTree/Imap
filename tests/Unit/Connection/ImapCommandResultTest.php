@@ -1,5 +1,6 @@
 <?php
 
+use DirectoryTree\Imap\Connection\FakeConnection;
 use DirectoryTree\Imap\Connection\ImapCommand;
 use DirectoryTree\Imap\Connection\ImapCommandResult;
 use DirectoryTree\Imap\Connection\Responses\TaggedResponse;
@@ -7,6 +8,28 @@ use DirectoryTree\Imap\Connection\Responses\UntaggedResponse;
 use DirectoryTree\Imap\Connection\TaggedCommand;
 use DirectoryTree\Imap\Connection\Tokens\Atom;
 use DirectoryTree\Imap\Enums\ImapCommandName;
+
+test('the connection sends command arguments but omits them from the result', function () {
+    $connection = new class(['* PREAUTH Ready', 'TAG1 OK SELECT completed']) extends FakeConnection
+    {
+        public function result(): ImapCommandResult
+        {
+            return $this->session->result();
+        }
+    };
+    $connection->connect('imap.example.com');
+    $connection->select('Archive');
+
+    $connection->stream()->assertWritten('TAG1 SELECT "Archive"');
+
+    $command = $connection->result()->command();
+
+    expect($command->tag())->toBe('TAG1');
+    expect($command->name())->toBe('SELECT');
+    expect($command->type())->toBe(ImapCommandName::Select);
+    expect($command->tokens())->toBeEmpty();
+    expect((string) $command)->toBe('TAG1 SELECT');
+});
 
 test('a pending command matches its name or the exact command instance', function () {
     $command = new TaggedCommand('TAG1', new ImapCommand(ImapCommandName::Enable, ['QRESYNC']));

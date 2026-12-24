@@ -10,4 +10,5 @@ enum ImapParseContext: string
     case List = 'list in response';
     case ResponseCode = 'bracket group in response';
     case FetchAttributes = 'FETCH attributes';
+    case FetchSection = 'FETCH section';
 }
