@@ -962,6 +962,10 @@ With [UIDONLY](#using-uidonly), listen for `VANISHED` instead. A single reply
 can report several removals. Use `Vanished::fromResponse($response)->uids()`
 to iterate over the affected UIDs.
 
+When `QRESYNC` is enabled, `VANISHED (EARLIER)` reports historical removals.
+Remove those UIDs from your local cache without decrementing the current
+mailbox count.
+
 Listeners run in registration order as the connection reads each reply,
 including during IDLE. They see replies to your own commands too. If you
 process a `FETCH` or `UIDFETCH` in a listener, take care to avoid processing
