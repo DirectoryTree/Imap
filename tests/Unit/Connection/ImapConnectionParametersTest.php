@@ -312,6 +312,50 @@ test('search accepts an explicit charset separately from criteria', function (Im
     [ImapIdentifier::MessageNumber, 'SEARCH'],
 ]);
 
+test('search rejects a charset after UTF8=ACCEPT is enabled', function (ImapIdentifier $identifier, string $command) {
+    $connection = ImapConnection::fake([
+        '* PREAUTH Ready',
+        '* ENABLED UTF8=ACCEPT',
+        'TAG1 OK ENABLE completed',
+        'TAG2 OK SELECT completed',
+        '* SEARCH 7',
+        'TAG3 OK SEARCH completed',
+    ]);
+    $connection->connect('imap.example.com');
+    $connection->enable('UTF8=ACCEPT');
+    $connection->select('INBOX');
+
+    expect(fn () => $connection->search(['ALL'], charset: 'UTF-8', identifier: $identifier))
+        ->toThrow(InvalidArgumentException::class, 'UTF8=ACCEPT');
+    $connection->stream()->assertNotWritten('TAG3');
+
+    $result = $connection->search(['ALL'], identifier: $identifier);
+
+    $connection->stream()->assertWritten("TAG3 $command ALL\r\n");
+    expect($result->identifiers()->all())->toBe([7]);
+})->with([
+    [ImapIdentifier::Uid, 'UID SEARCH'],
+    [ImapIdentifier::MessageNumber, 'SEARCH'],
+]);
+
+test('search accepts a charset when UTF8=ACCEPT is advertised without confirmation', function () {
+    $connection = ImapConnection::fake([
+        '* PREAUTH [CAPABILITY IMAP4rev1 ENABLE UTF8=ACCEPT] Ready',
+        '* ENABLED',
+        'TAG1 OK ENABLE completed',
+        'TAG2 OK SELECT completed',
+        '* SEARCH',
+        'TAG3 OK SEARCH completed',
+    ]);
+    $connection->connect('imap.example.com');
+    $connection->enable('UTF8=ACCEPT');
+    $connection->select('INBOX');
+
+    $connection->search(['ALL'], charset: 'UTF-8');
+
+    $connection->stream()->assertWritten("TAG3 UID SEARCH CHARSET UTF-8 ALL\r\n");
+});
+
 test('search rejects control characters in the charset before writing', function () {
     $stream = new FakeStream;
     $stream->feed('* OK Ready');
@@ -323,6 +367,24 @@ test('search rejects control characters in the charset before writing', function
         ->toThrow(InvalidArgumentException::class);
 
     $stream->assertNotWritten('TAG1');
+});
+
+test('sort keeps its required charset after enabling UTF8=ACCEPT', function () {
+    $connection = ImapConnection::fake([
+        '* PREAUTH Ready',
+        '* ENABLED UTF8=ACCEPT',
+        'TAG1 OK ENABLE completed',
+        'TAG2 OK SELECT completed',
+        '* SORT',
+        'TAG3 OK SORT completed',
+    ]);
+    $connection->connect('imap.example.com');
+    $connection->enable('UTF8=ACCEPT');
+    $connection->select('INBOX');
+
+    $connection->sort(new ImapSort(new ImapSortCriterion(ImapSortKey::Arrival)), ['ALL']);
+
+    $connection->stream()->assertWritten("TAG3 UID SORT (ARRIVAL) UTF-8 ALL\r\n");
 });
 
 test('sort accepts an explicit charset separately from criteria', function (ImapIdentifier $identifier, string $command) {

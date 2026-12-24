@@ -757,6 +757,10 @@ class ImapConnection implements ConnectionInterface
         }
 
         if ($charset !== null) {
+            if ($this->session->capabilities()->isEnabled('UTF8=ACCEPT')) {
+                throw new InvalidArgumentException('Omit the SEARCH charset after enabling UTF8=ACCEPT.');
+            }
+
             $tokens[] = 'CHARSET';
             $tokens[] = CommandArgumentFormatter::charset($charset);
         }

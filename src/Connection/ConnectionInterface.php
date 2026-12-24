@@ -138,12 +138,13 @@ interface ConnectionInterface
     /**
      * Search the selected mailbox and return matching UIDs by default.
      *
-     * Omit the charset after enabling UTF8=ACCEPT.
+     * Omit the charset once the server confirms UTF8=ACCEPT.
      *
      * @param  array<string|array{string, string}|ImapCommandArgument>  $criteria
      * @param  list<string>  $return  Search return options (MIN, MAX, COUNT, ALL, SAVE).
      *
      * @see https://datatracker.ietf.org/doc/html/rfc9051#name-search-command
+     * @see https://www.rfc-editor.org/rfc/rfc9755#section-3
      * @see https://www.rfc-editor.org/rfc/rfc9051#section-7.3.4
      */
     public function search(array $criteria, ?string $charset = null, ImapIdentifier $identifier = ImapIdentifier::Uid, array $return = []): SearchResult;
