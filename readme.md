@@ -30,7 +30,6 @@
 - [Synchronizing Changes](#synchronizing-changes)
 - [Sending Custom Commands](#sending-custom-commands)
 - [Testing and Debugging](#testing-and-debugging)
-- [Upgrading from 1.x](#upgrading-from-1x)
 
 ## Introduction
 
@@ -47,11 +46,9 @@ You'll need a 64-bit installation of PHP 8.2 or later with the `ctype` and `mbst
 extensions. You can install the package via Composer.
 
 ```bash
-composer require directorytree/imap
+composer require "directorytree/imap:^2.0"
 ```
 
-The [unread messages example](#retrieving-unread-messages) works with both
-1.x and 2.x. The rest of this README covers the 2.x API on this branch.
 If you're working from a checkout, run `composer install` in the repository root.
 
 ## Retrieving Unread Messages
@@ -71,10 +68,12 @@ require __DIR__.'/vendor/autoload.php';
 
 $connection = new ImapConnection(new ImapStream);
 
-$connection->connect(getenv('IMAP_HOST'), options: ['encryption' => 'tls']);
+$greeting = $connection->connect(getenv('IMAP_HOST'), options: ['encryption' => 'tls']);
 
 try {
-    $connection->login(getenv('IMAP_USERNAME'), getenv('IMAP_PASSWORD'));
+    if ($greeting->isOk()) {
+        $connection->login(getenv('IMAP_USERNAME'), getenv('IMAP_PASSWORD'));
+    }
 
     $connection->examine('INBOX');
 
@@ -1416,136 +1415,5 @@ with a path your application can write to.
 > replies are logged as received. Review logs before sharing them.
 
 For custom commands, you can [redact sensitive arguments](#redacting-arguments).
-
-[Back to index](#index)
-
-## Upgrading from 1.x
-
-### Handling Server Greetings
-
-`connect()` now returns the server's greeting. If you implement
-[ConnectionInterface](src/Connection/ConnectionInterface.php), change the
-return type from `void` to `DirectoryTree\Imap\Connection\Responses\UntaggedResponse`.
-
-An `OK` greeting requires authentication. A `PREAUTH` greeting means you
-can skip it. To support both, check the greeting before logging in.
-
-```php
-$greeting = $connection->connect('imap.example.com', options: ['encryption' => 'tls']);
-
-if ($greeting->isOk()) {
-    $connection->login(getenv('IMAP_USERNAME'), getenv('IMAP_PASSWORD'));
-}
-```
-
-`login()` requires TLS and checks for `LOGINDISABLED`. If your provider has
-disabled `LOGIN`, use one of the [authentication methods](#connecting-and-authenticating)
-it advertises.
-
-The connection now checks the order of commands. Calling `fetch()` before
-opening a mailbox, for example, throws a `LogicException`. Call `enable()`
-after authentication and before the first `select()` or `examine()`.
-
-### Sending Commands and Reading Replies
-
-`send()`, `write()`, and `read()` are now protected. Use the connection's
-command methods for built-in commands, [custom()](#sending-custom-commands) for extensions,
-and [listen()](#listening-for-responses) to observe incoming replies.
-
-If you previously split status text into tokens, use `$response->text()` to
-read the entire message. `$response->code()` returns the optional bracketed
-response code separately.
-
-If you address messages by their position in a mailbox, replace
-`ImapIdentifier::MessageNumber` with `ImapIdentifier::SequenceNumber`.
-
-On a `FetchedResponse`, replace `$fetch->sequenceNumber()` with
-`$fetch->identifier(ImapIdentifier::SequenceNumber)`. To read the UID, use
-`$fetch->identifier(ImapIdentifier::Uid)`. Both calls return `null` when
-the requested identifier is missing. For example, [UIDONLY](#using-uidonly)
-replies omit the sequence number.
-
-`FetchedMessageData::uid()` now returns `null` when the UID is missing.
-If you previously caught a `LogicException` here, check for `null` instead.
-
-If you supply your own stream, keep a reference to the instance you pass
-to `ImapConnection`. Only the [fake connection](#faking-a-connection)
-exposes `stream()`. In implementations of `StreamInterface`, rename
-`setSocketSetCrypto()` to `setCrypto()`. The signature is otherwise unchanged.
-
-### Checking Capabilities
-
-The connection now keeps track of advertised and enabled capabilities.
-Call `$connection->capabilities()` to get the current snapshot.
-
-| 1.x | 2.x |
-| --- | --- |
-| `all()` or `items()` | `advertised()` returns a list of names |
-| `has($name)` | `isAdvertised($name)` |
-| `supports($name)` | `isSupported($name)` |
-| `enabled($name)` | `isEnabled($name)` |
-
-`enabled()` without arguments returns all enabled names. The individual
-`Capability` class has been removed. If you create snapshots yourself, pass
-the names directly to `Capabilities::from()`.
-
-```php
-use DirectoryTree\Imap\Capabilities;
-
-$capabilities = Capabilities::from('IMAP4rev1', 'ENABLE', 'QRESYNC')
-    ->withEnabled('QRESYNC', 'CONDSTORE');
-```
-
-`withAdvertised()` replaces the advertised names and `withEnabled()` adds
-enabled names. `withoutAdvertised()` preserves enabled extensions and marks
-the advertised list as unknown. If a response omits its capability list,
-`Capabilities::fromResponse($response)->isKnown()` returns `false`.
-
-### Building and Inspecting Commands
-
-If you construct commands directly, pass an `ImapCommandName` and the command
-arguments to `ImapCommand`. The connection assigns the tag when sending the
-command. To format a command yourself, wrap it in a `TaggedCommand`.
-
-```php
-use DirectoryTree\Imap\Connection\ImapCommand;
-use DirectoryTree\Imap\Connection\TaggedCommand;
-use DirectoryTree\Imap\Enums\ImapCommandName;
-
-$command = new ImapCommand(ImapCommandName::UidFetch, ['1:*', '(FLAGS)']);
-$tagged = new TaggedCommand('A001', $command);
-
-echo $tagged; // A001 UID FETCH 1:* (FLAGS)
-```
-
-`ImapCommandException::command()` and `ImapCommandResult::command()` now
-return a `TaggedCommand`. Replace `$e->command()->command()` with
-`$e->command()->name()`. Use `type()` for the corresponding `ImapCommandName`
-case, or `null` for a custom command. The connection keeps the tag, name, and
-type but omits arguments from results and exceptions. Calling `tokens()` on
-the returned command gives you an empty array.
-
-`ImapIdentifier::command()` now accepts and returns an `ImapCommandName`.
-If you extend `ImapConnection`, the protected `execute()` method accepts
-a `CommandInterface` and returns an `ImapCommandResult`. Use `response()`
-for the tagged completion, `responses()` for all replies in order, and
-`isPending(ImapCommandName::Enable)` to check for a pending command.
-
-### Renamed Types
-
-Update your imports and type hints. All names below are relative to
-`DirectoryTree\Imap`.
-
-| Previous name | v2 name |
-| --- | --- |
-| `Connection\CommandArgument` | `Connection\CommandArgumentFormatter` |
-| `Connection\CommandPart` | `Connection\ImapCommandPart` |
-| `Connection\Result` | `Connection\ImapCommandResult` |
-| `Enums\SortDirection` | `Enums\ImapSortDirection` |
-| `Selection\Result` | `SelectionResult` |
-| `SortCriterion` | `ImapSortCriterion` |
-
-If you used an earlier development build of 2.x, `Enums\ParseContext` was
-also renamed to `Enums\ImapParseContext`.
 
 [Back to index](#index)
