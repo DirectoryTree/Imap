@@ -121,9 +121,9 @@ class FetchedMessageData
         $data = is_array($attributes) ? new static($attributes) : $attributes;
 
         $merged = clone $this;
-        $merged->attributes = array_replace($this->attributes, $data->attributes);
-        $merged->sequenceNumber = $data->sequenceNumber ?? $this->sequenceNumber;
         $merged->uid = $data->uid ?? $this->uid;
+        $merged->sequenceNumber = $data->sequenceNumber ?? $this->sequenceNumber;
+        $merged->attributes = array_replace($this->attributes, $data->attributes);
 
         return $merged;
     }
