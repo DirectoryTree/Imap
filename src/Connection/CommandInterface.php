@@ -2,6 +2,7 @@
 
 namespace DirectoryTree\Imap\Connection;
 
+use DirectoryTree\Imap\Enums\ImapRedaction;
 use DirectoryTree\Imap\Enums\ImapSessionState;
 
 interface CommandInterface
@@ -24,7 +25,7 @@ interface CommandInterface
     public function isAllowedIn(ImapSessionState $state): bool;
 
     /**
-     * Determine whether the command's arguments must be redacted.
+     * Get the command's redaction policy.
      */
-    public function isSensitive(): bool;
+    public function redaction(): ImapRedaction;
 }

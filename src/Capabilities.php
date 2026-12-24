@@ -135,13 +135,17 @@ readonly class Capabilities
     }
 
     /**
-     * Ensure the server supports the required capability.
+     * Require server support or explicit enablement on this connection.
      *
      * @throws ImapCapabilityException
      */
-    public function require(string $capability): void
+    public function require(string $capability, bool $enabled = false): void
     {
-        if (! $this->isSupported($capability)) {
+        if ($enabled && ! $this->isEnabled($capability)) {
+            throw new ImapCapabilityException("The IMAP server has not enabled [$capability] on this connection.");
+        }
+
+        if (! $enabled && ! $this->isSupported($capability)) {
             throw new ImapCapabilityException("The IMAP server does not support the [$capability] capability.");
         }
     }
@@ -186,7 +190,7 @@ readonly class Capabilities
                 continue;
             }
 
-            if (! $this->isAdvertised($capability)) {
+            if (! $this->isAdvertised($capability) && ! $this->isEnablementImplied($capability)) {
                 throw new ImapCapabilityException(
                     "Unable to enable capability [$capability]. The IMAP server did not advertise it."
                 );
@@ -212,7 +216,7 @@ readonly class Capabilities
     /**
      * Determine if the current session uses UTF-8.
      *
-     * @see https://www.rfc-editor.org/rfc/rfc6855#section-3
+     * @see https://www.rfc-editor.org/rfc/rfc9755#section-3
      */
     public function usesUtf8(): bool
     {
@@ -246,7 +250,17 @@ readonly class Capabilities
         return match ($capability) {
             'CONDSTORE' => $this->isAdvertised('QRESYNC') || $this->isEnabled('QRESYNC'),
             'LITERAL-' => $this->isAdvertised('LITERAL+') || $this->isEnabled('LITERAL+'),
-            default => false,
+            default => $this->isEnablementImplied($capability),
         };
+    }
+
+    /**
+     * Determine whether another advertised capability allows us to request this one with ENABLE.
+     *
+     * @see https://www.rfc-editor.org/rfc/rfc9755#section-7
+     */
+    protected function isEnablementImplied(string $capability): bool
+    {
+        return $capability === 'UTF8=ACCEPT' && $this->isAdvertised('UTF8=ONLY');
     }
 }

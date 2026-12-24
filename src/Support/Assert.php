@@ -73,10 +73,14 @@ class Assert
     }
 
     /**
-     * Ensure a flag contains a valid IMAP atom.
+     * Ensure the client can send the flag in STORE and APPEND commands.
      */
     public static function isValidFlag(string $flag): void
     {
+        if (strcasecmp($flag, '\\Recent') === 0) {
+            throw new InvalidArgumentException('Only the server can set the \\Recent flag.');
+        }
+
         $atom = str_starts_with($flag, '\\') ? substr($flag, 1) : $flag;
 
         if (! static::isAtom($atom)) {

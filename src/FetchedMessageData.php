@@ -8,35 +8,26 @@ use DirectoryTree\Imap\Connection\Responses\Data\ResponseCodeData;
 use DirectoryTree\Imap\Connection\Responses\UntaggedResponse;
 use DirectoryTree\Imap\Connection\Tokens\EmailAddress;
 use DirectoryTree\Imap\Connection\Tokens\Nil;
+use DirectoryTree\Imap\Connection\Tokens\QuotedString;
 use DirectoryTree\Imap\Connection\Tokens\Token;
+use DirectoryTree\Imap\Enums\ImapResponseType;
 use DirectoryTree\Imap\Exceptions\RuntimeException;
-use LogicException;
+use DirectoryTree\Imap\Support\Assert;
 
 class FetchedMessageData
 {
     /**
-     * The original response keys for header sections, indexed by field set.
-     *
-     * @var array<string, string>
-     */
-    protected array $headerKeys = [];
-
-    /**
-     * Normalize the fetched attributes and record the message sequence number.
+     * Normalize the fetched attributes and record the leading sequence number or UID.
      */
     public function __construct(
         protected array $attributes = [],
         protected ?int $sequenceNumber = null,
+        protected ?int $uid = null,
     ) {
         $normalized = [];
 
         foreach ($attributes as $key => $value) {
-            $key = $this->responseKey($key);
-
-            if ($header = $this->headerKey($key)) {
-                $this->headerKeys[$header] ??= $key;
-                $key = $header;
-            }
+            $key = $this->normalizeKey($key);
 
             $normalized[$key] = $this->castAttribute($key, $value);
         }
@@ -45,7 +36,9 @@ class FetchedMessageData
     }
 
     /**
-     * Create message data from an IMAP FETCH response.
+     * Create message data from a FETCH or UIDFETCH response.
+     *
+     * @see https://www.rfc-editor.org/rfc/rfc9586#section-3.3
      */
     public static function fromResponse(UntaggedResponse $response): static
     {
@@ -53,8 +46,9 @@ class FetchedMessageData
 
         if (! $data instanceof ListData) {
             throw new RuntimeException(sprintf(
-                'Expected instance of %s at index 3 in FETCH response, got %s',
+                'Expected instance of %s at index 3 in %s response, got %s',
                 ListData::class,
+                $response->name(),
                 get_debug_type($data)
             ));
         }
@@ -83,10 +77,9 @@ class FetchedMessageData
             $index++;
         }
 
-        return new static(
-            $attributes,
-            sequenceNumber: $response->number(),
-        );
+        return $response->is(ImapResponseType::UidFetch)
+            ? new static($attributes, uid: $response->number())
+            : new static($attributes, sequenceNumber: $response->number());
     }
 
     /**
@@ -110,7 +103,7 @@ class FetchedMessageData
     }
 
     /**
-     * Keep only the requested attributes and the message sequence number.
+     * Keep the requested attributes and the leading sequence number or UID.
      */
     public function only(FetchItemInterface|string ...$keys): static
     {
@@ -118,7 +111,6 @@ class FetchedMessageData
 
         $copy = clone $this;
         $copy->attributes = array_intersect_key($this->attributes, array_flip($keys));
-        $copy->headerKeys = array_intersect_key($this->headerKeys, $copy->attributes);
 
         return $copy;
     }
@@ -131,9 +123,9 @@ class FetchedMessageData
         $data = is_array($attributes) ? new static($attributes) : $attributes;
 
         $merged = clone $this;
-        $merged->attributes = array_replace($this->attributes, $data->attributes);
-        $merged->headerKeys += $data->headerKeys;
+        $merged->uid = $data->uid ?? $this->uid;
         $merged->sequenceNumber = $data->sequenceNumber ?? $this->sequenceNumber;
+        $merged->attributes = array_replace($this->attributes, $data->attributes);
 
         return $merged;
     }
@@ -147,13 +139,11 @@ class FetchedMessageData
     }
 
     /**
-     * Get the message UID.
-     *
-     * @throws LogicException When the UID was not fetched.
+     * Get the leading UID from UIDFETCH or the UID attribute from FETCH.
      */
-    public function uid(): int
+    public function uid(): ?int
     {
-        return $this->get('UID') ?? throw new LogicException('The message UID was not fetched.');
+        return $this->uid ?? $this->get('UID');
     }
 
     /**
@@ -216,17 +206,11 @@ class FetchedMessageData
     }
 
     /**
-     * Get all returned attributes as PHP values.
+     * Get the returned attributes as PHP values indexed by normalized keys.
      */
     public function toArray(): array
     {
-        $attributes = [];
-
-        foreach ($this->attributes as $key => $value) {
-            $attributes[$this->headerKeys[$key] ?? $key] = $this->value($value);
-        }
-
-        return $attributes;
+        return array_map($this->value(...), $this->attributes);
     }
 
     /**
@@ -234,38 +218,11 @@ class FetchedMessageData
      */
     protected function normalizeKey(FetchItemInterface|string $key): string
     {
-        $key = $this->responseKey($key);
-
-        return $this->headerKey($key) ?? $key;
-    }
-
-    /**
-     * Get a consistent key for a BODY section regardless of header quoting or order.
-     */
-    protected function headerKey(string $key): ?string
-    {
-        if (! str_contains($key, 'HEADER.FIELDS')
-            || ! preg_match('/\A(BODY\[(?:\d+\.)*HEADER\.FIELDS(?:\.NOT)?) \((.+)\)\](<\d+>)?\z/s', $key, $matches)) {
-            return null;
-        }
-
-        $fields = array_map(static fn (string $field): string => match (true) {
-            str_starts_with($field, '"') => strtr(substr($field, 1, -1), ['\\"' => '"', '\\\\' => '\\']),
-            str_contains($field, "\r\n") => explode("\r\n", $field, 2)[1],
-            default => $field,
-        }, explode(' ', $matches[2]));
-
-        sort($fields, SORT_STRING);
-
-        return $matches[1].' ('.implode(' ', array_unique($fields)).')]'.($matches[3] ?? '');
-    }
-
-    /**
-     * Normalize a requested fetch item to its response form.
-     */
-    protected function responseKey(FetchItemInterface|string $key): string
-    {
         $key = strtoupper($key instanceof FetchItemInterface ? $key->key() : $key);
+
+        if (str_starts_with($key, 'PREVIEW (') && str_ends_with($key, ')')) {
+            return 'PREVIEW';
+        }
 
         // Responses omit PEEK and the requested length, keeping only the offset.
         if (str_contains($key, '.PEEK[')) {
@@ -273,10 +230,36 @@ class FetchedMessageData
         }
 
         if (str_starts_with($key, 'BODY[') || str_starts_with($key, 'BINARY[')) {
-            return preg_replace('/<(\d+)\.\d+>$/', '<$1>', $key);
+            $key = preg_replace('/<(\d+)\.\d+>$/', '<$1>', $key);
         }
 
-        return $key;
+        return str_contains($key, 'HEADER.FIELDS') ? $this->normalizeHeaderFields($key) : $key;
+    }
+
+    /**
+     * Get a consistent key for a BODY section regardless of header quoting or order.
+     */
+    protected function normalizeHeaderFields(string $key): string
+    {
+        if (! preg_match('/\A(BODY\[(?:\d+\.)*HEADER\.FIELDS(?:\.NOT)?) \((.+)\)\](<\d+>)?\z/s', $key, $matches)) {
+            return $key;
+        }
+
+        $fields = [];
+
+        foreach (explode(' ', $matches[2]) as $field) {
+            $name = match (true) {
+                str_starts_with($field, '"') => strtr(substr($field, 1, -1), ['\\"' => '"', '\\\\' => '\\']),
+                str_contains($field, "\r\n") => explode("\r\n", $field, 2)[1],
+                default => $field,
+            };
+
+            $fields[$name] = Assert::isAtom($name) ? $name : new QuotedString($name);
+        }
+
+        ksort($fields, SORT_STRING);
+
+        return $matches[1].' ('.implode(' ', $fields).')]'.($matches[3] ?? '');
     }
 
     /**

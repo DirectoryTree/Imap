@@ -4,6 +4,7 @@ namespace DirectoryTree\Imap\Collections;
 
 use DirectoryTree\Imap\Enums\ImapIdentifier;
 use DirectoryTree\Imap\FetchedResponse;
+use DirectoryTree\Imap\FetchItemInterface;
 use DirectoryTree\Imap\Support\MessageSetMatcher;
 
 /**
@@ -19,15 +20,9 @@ class FetchedResponseCollection extends Collection
         $matcher = new MessageSetMatcher($set);
 
         return $this->filter(function (FetchedResponse $fetch) use ($matcher, $identifier): bool {
-            if ($identifier === ImapIdentifier::Uid && ! $fetch->data()->has('UID')) {
-                return false;
-            }
+            $number = $fetch->identifier($identifier);
 
-            $number = $identifier === ImapIdentifier::Uid
-                ? $fetch->data()->uid()
-                : $fetch->sequenceNumber();
-
-            return $matcher->contains($number);
+            return $number !== null && $matcher->contains($number);
         });
     }
 
@@ -37,8 +32,17 @@ class FetchedResponseCollection extends Collection
     public function withItems(array $items): static
     {
         return $this->filter(function (FetchedResponse $fetch) use ($items): bool {
+            $data = $fetch->data();
+
             foreach ($items as $item) {
-                if (! $fetch->data()->has($item)) {
+                $key = $item instanceof FetchItemInterface ? $item->key() : $item;
+
+                // UIDFETCH can supply the requested UID before the attribute list.
+                if (strcasecmp($key, 'UID') === 0 && $data->uid() !== null) {
+                    continue;
+                }
+
+                if (! $data->has($key)) {
                     return false;
                 }
             }

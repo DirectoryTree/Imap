@@ -7,15 +7,17 @@ use DirectoryTree\Imap\Connection\ImapConnection;
 use DirectoryTree\Imap\Connection\Loggers\FakeLogger;
 use DirectoryTree\Imap\Connection\Streams\FakeStream;
 use DirectoryTree\Imap\Enums\ImapCommandName;
+use DirectoryTree\Imap\Enums\ImapRedaction;
 use DirectoryTree\Imap\Enums\ImapSessionState;
 use DirectoryTree\Imap\Exceptions\ImapCommandException;
+use DirectoryTree\Imap\UsesSequenceNumbersInterface;
 
 class CustomCommand implements CommandInterface
 {
     public function __construct(
         protected string $name,
         protected array $tokens = [],
-        protected bool $sensitive = false,
+        protected ImapRedaction $redaction = ImapRedaction::None,
     ) {}
 
     public function name(): string
@@ -33,9 +35,9 @@ class CustomCommand implements CommandInterface
         return $state !== ImapSessionState::NotAuthenticated;
     }
 
-    public function isSensitive(): bool
+    public function redaction(): ImapRedaction
     {
-        return $this->sensitive;
+        return $this->redaction;
     }
 }
 
@@ -59,6 +61,29 @@ test('custom returns the ordered responses through the matching tagged completio
         ['*', '4', 'EXISTS'],
         ['TAG1', 'OK', 'GETACL completed'],
     ]);
+});
+
+test('custom commands can declare when they use message sequence numbers', function () {
+    $connection = ImapConnection::fake([
+        '* PREAUTH Ready',
+        '* ENABLED UIDONLY',
+        'TAG1 OK Enabled',
+        'TAG2 OK Selected',
+    ]);
+    $connection->connect('imap.example.com');
+    $connection->enable('UIDONLY');
+    $connection->select();
+
+    $command = new class('THREAD', ['REFERENCES', 'UTF-8', 'ALL']) extends CustomCommand implements UsesSequenceNumbersInterface
+    {
+        public function usesSequenceNumbers(): bool
+        {
+            return true;
+        }
+    };
+
+    expect(fn () => $connection->custom($command))->toThrow(InvalidArgumentException::class, 'UIDONLY');
+    $connection->stream()->assertNotWritten('TAG3');
 });
 
 test('custom rejects built-in commands before writing to the stream', function () {
@@ -108,7 +133,7 @@ test('custom command names must be a single unreserved atom', function (string $
 test('rejected sensitive custom command tokens are hidden in stack traces', function (string|array $token) {
     $connection = ImapConnection::fake(['* PREAUTH Ready']);
     $connection->connect('imap.example.com');
-    $command = new CustomCommand('X-TOKEN', [$token], sensitive: true);
+    $command = new CustomCommand('X-TOKEN', [$token], redaction: ImapRedaction::Always);
 
     $ignoreArgs = ini_set('zend.exception_ignore_args', '0');
 
@@ -127,6 +152,24 @@ test('rejected sensitive custom command tokens are hidden in stack traces', func
     'literal marker' => [['secret', 'value']],
 ]);
 
+test('a rejected custom command omits arguments from the exception and keeps them in the protocol log', function () {
+    $stream = new FakeStream;
+    $stream->feed(['* PREAUTH Ready', 'TAG1 NO Command rejected']);
+    $logger = new FakeLogger;
+    $connection = new ImapConnection($stream, $logger);
+    $connection->connect('imap.example.com');
+
+    $command = new CustomCommand('X-NOTE', ['"draft"'], redaction: ImapRedaction::Exceptions);
+
+    expect(fn () => $connection->custom($command))->toThrow(function (ImapCommandException $e) {
+        expect((string) $e->command())->toBe('TAG1 X-NOTE');
+        expect($e->getMessage())->not->toContain('draft');
+    });
+
+    $stream->assertWritten('TAG1 X-NOTE "draft"');
+    $logger->assertSent('TAG1 X-NOTE "draft"');
+});
+
 test('a sensitive custom command keeps literal framing and redacts its arguments after sending', function () {
     $stream = new FakeStream;
     $stream->feed(['* PREAUTH Ready', '+ Send literal', 'TAG1 NO Command rejected']);
@@ -134,12 +177,12 @@ test('a sensitive custom command keeps literal framing and redacts its arguments
     $connection = new ImapConnection($stream, $logger);
     $connection->connect('imap.example.com');
 
-    $command = new CustomCommand('X-TOKEN', [['{6}', 'secret']], sensitive: true);
+    $command = new CustomCommand('X-TOKEN', [['{6}', 'secret']], redaction: ImapRedaction::Always);
 
     expect(fn () => $connection->custom($command))->toThrow(function (ImapCommandException $e) {
-        expect((string) $e->command())->toBe("TAG1 X-TOKEN {6}\r\n[redacted]");
+        expect((string) $e->command())->toBe('TAG1 X-TOKEN');
         expect($e->command()->type())->toBeNull();
-        expect($e->command()->tokens())->toBe([['{6}', '[redacted]']]);
+        expect($e->command()->tokens())->toBeEmpty();
         expect($e->getMessage())->not->toContain('secret');
     });
 

@@ -26,7 +26,13 @@ enum ImapResponseType: string
     case Search = 'SEARCH';
     case Sort = 'SORT';
     case Status = 'STATUS';
+    case UidFetch = 'UIDFETCH';
     case Vanished = 'VANISHED';
+
+    /**
+     * The response names that introduce a list of message attributes.
+     */
+    public const FETCHES = [self::Fetch->value, self::UidFetch->value];
 
     /**
      * Get the uppercase response name, including names introduced by extensions.

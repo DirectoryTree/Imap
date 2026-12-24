@@ -24,23 +24,18 @@ class Authentication
     {
         $response = $this->authenticator->initial();
 
-        $sent = $initial && $response !== null;
-
         $exchange = $this->connection->authenticate(
             $this->authenticator->mechanism(),
-            $sent ? $response : null,
+            $initial ? $response : null,
         );
 
-        while ($exchange->valid()) {
-            $challenge = $exchange->current();
+        if (! $initial && $response !== null && $exchange->valid()) {
+            $exchange->send(new SensitiveParameterValue($response));
+        }
 
+        while ($exchange->valid()) {
             try {
-                if (! $sent && $response !== null) {
-                    $answer = $response;
-                    $sent = true;
-                } else {
-                    $answer = $this->authenticator->respond($challenge);
-                }
+                $answer = $this->authenticator->respond($exchange->current());
             } catch (Throwable $e) {
                 $this->connection->disconnect();
 

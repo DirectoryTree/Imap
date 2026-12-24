@@ -45,9 +45,38 @@ test('only keeps the requested attributes and sequence number without changing t
 
     expect($updates->toArray())->toBe(['FLAGS' => [], 'MODSEQ' => [6]])
         ->and($updates->sequenceNumber())->toBe(2)
+        ->and($updates->uid())->toBeNull()
         ->and($data->only('body.peek[text]<0.3>')->toArray())->toBe(['BODY[TEXT]<0>' => 'abc'])
         ->and($data->only()->toArray())->toBe([])
         ->and($data->uid())->toBe(7);
+});
+
+test('only keeps the leading UID independently of the fetched attributes', function () {
+    $stream = new FakeStream;
+    $stream->open();
+    $stream->feed('* 42 UIDFETCH (FLAGS (\Seen) BODY[TEXT] "hello")');
+
+    $response = (new ImapParser(new ImapTokenizer($stream)))->next();
+    $data = FetchedMessageData::fromResponse($response);
+    $flags = $data->only('FLAGS');
+
+    expect($data->uid())->toBe(42)
+        ->and($data->has('UID'))->toBeFalse()
+        ->and($data->get('UID'))->toBeNull()
+        ->and($flags->uid())->toBe(42)
+        ->and($flags->sequenceNumber())->toBeNull()
+        ->and($flags->toArray())->toBe(['FLAGS' => ['\Seen']]);
+});
+
+test('merging partial updates carries the leading UID forward', function () {
+    $original = new FetchedMessageData(['FLAGS' => ['\Seen']]);
+    $changes = new FetchedMessageData(['MODSEQ' => [43]], uid: 42);
+
+    $merged = $original->merge($changes)->merge(['FLAGS' => []]);
+
+    expect($original->uid())->toBeNull()
+        ->and($merged->uid())->toBe(42)
+        ->and($merged->toArray())->toBe(['FLAGS' => [], 'MODSEQ' => [43]]);
 });
 
 test('only preserves the original body structure tokens', function () {
@@ -83,6 +112,10 @@ test('header field lookups preserve the section, field set and partial offset', 
     $key = 'BODY.PEEK[1.HEADER.FIELDS (FROM SUBJECT)]<0.20>';
 
     expect($data->only($key)->get($key))->toBe('headers')
+        ->and($data->toArray())->toBe([
+            'BODY[1.HEADER.FIELDS (FROM SUBJECT)]<0>' => 'headers',
+            'BODY[1.HEADER.FIELDS.NOT (FROM SUBJECT)]<0>' => 'other headers',
+        ])
         ->and($data->get('BODY[1.HEADER.FIELDS.NOT (FROM SUBJECT)]<0>'))->toBe('other headers')
         ->and($data->has('BODY[1.HEADER.FIELDS (FROM)]<0>'))->toBeFalse()
         ->and($data->has('BODY[2.HEADER.FIELDS (FROM SUBJECT)]<0>'))->toBeFalse()
@@ -92,14 +125,14 @@ test('header field lookups preserve the section, field set and partial offset', 
 test('equivalent header lists identify one attribute even when the last value is NIL', function () {
     $data = new FetchedMessageData([
         'BODY[HEADER.FIELDS (Subject From)]' => 'first',
-        'BODY[HEADER.FIELDS ("From" Subject)]' => null,
+        'BODY[HEADER.FIELDS ("From" Subject FROM)]' => null,
     ]);
 
     $key = 'BODY.PEEK[HEADER.FIELDS (FROM SUBJECT)]';
 
     expect($data->has($key))->toBeTrue()
         ->and($data->get($key, 'missing'))->toBeNull()
-        ->and($data->only($key)->toArray())->toBe(['BODY[HEADER.FIELDS (SUBJECT FROM)]' => null]);
+        ->and($data->only($key)->toArray())->toBe(['BODY[HEADER.FIELDS (FROM SUBJECT)]' => null]);
 });
 
 test('merging fetch requests keeps one response key per section and offset', function () {

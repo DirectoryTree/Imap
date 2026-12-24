@@ -23,11 +23,9 @@ class ImapCommandException extends Exception
      */
     public static function make(#[SensitiveParameter] TaggedCommand $command, Response $response): static
     {
-        $command = $command->redacted();
+        $exception = new static(sprintf('IMAP command "%s" failed. Response: "%s"', $command->name(), $response));
 
-        $exception = new static(sprintf('IMAP command "%s" failed. Response: "%s"', $command, $response));
-
-        $exception->command = $command;
+        $exception->command = $command->redacted();
         $exception->response = $response;
 
         return $exception;

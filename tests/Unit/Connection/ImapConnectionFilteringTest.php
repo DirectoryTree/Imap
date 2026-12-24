@@ -90,7 +90,7 @@ test('fetch and store exclude updates outside the requested message set', functi
     'ascending range' => ['5:7'],
     'descending range' => ['7:5'],
     'mixed ranges' => ['1,5:7,9'],
-])->with(['fetch', 'store'])->with([ImapIdentifier::Uid, ImapIdentifier::MessageNumber]);
+])->with(['fetch', 'store'])->with([ImapIdentifier::Uid, ImapIdentifier::SequenceNumber]);
 
 test('sequence addressed results do not require a uid', function (string $command) {
     $stream = new FakeStream;
@@ -107,8 +107,8 @@ test('sequence addressed results do not require a uid', function (string $comman
     $connection->select('INBOX');
 
     $result = $command === 'fetch'
-        ? $connection->fetch(7, 'FLAGS', identifier: ImapIdentifier::MessageNumber)
-        : $connection->store(7, '\\Seen', identifier: ImapIdentifier::MessageNumber);
+        ? $connection->fetch(7, 'FLAGS', identifier: ImapIdentifier::SequenceNumber)
+        : $connection->store(7, '\\Seen', identifier: ImapIdentifier::SequenceNumber);
 
     expect($result->messages())->toHaveCount(1);
     expect($result->messages()[0]->sequenceNumber())->toBe(7);
@@ -162,7 +162,7 @@ test('fetch and store filter overlapping message ranges', function (string $comm
         : $connection->store('10:5,1:7,20:18', '\\Seen', silent: false, identifier: $identifier);
 
     expect(array_map(fn (FetchedMessageData $message): int => $message->uid(), $result->messages()->all()))->toBe([4, 7, 10, 19]);
-})->with(['fetch', 'store'])->with([ImapIdentifier::Uid, ImapIdentifier::MessageNumber]);
+})->with(['fetch', 'store'])->with([ImapIdentifier::Uid, ImapIdentifier::SequenceNumber]);
 
 test('server resolved sets do not discard potentially requested messages', function (string $set, string $command) {
     $stream = new FakeStream;

@@ -73,10 +73,11 @@ interface ConnectionInterface
     public function logout(): void;
 
     /**
-     * Authenticate using a SASL mechanism, yielding each decoded challenge.
+     * Authenticate using a SASL mechanism, yielding decoded challenges.
      *
+     * An initial response is sent with the command when SASL-IR is supported.
+     * Otherwise, it answers the first continuation.
      * Send replies through Generator::send() or send null to cancel the exchange.
-     * Providing an initial response requires SASL-IR support.
      *
      * @return Generator<int, string, string|SensitiveParameterValue|null, TaggedResponse>
      *
@@ -137,12 +138,13 @@ interface ConnectionInterface
     /**
      * Search the selected mailbox and return matching UIDs by default.
      *
-     * Omit the charset after enabling UTF8=ACCEPT.
+     * Omit the charset once the server confirms UTF8=ACCEPT.
      *
      * @param  array<string|array{string, string}|ImapCommandArgument>  $criteria
      * @param  list<string>  $return  Search return options (MIN, MAX, COUNT, ALL, SAVE).
      *
      * @see https://datatracker.ietf.org/doc/html/rfc9051#name-search-command
+     * @see https://www.rfc-editor.org/rfc/rfc9755#section-3
      * @see https://www.rfc-editor.org/rfc/rfc9051#section-7.3.4
      */
     public function search(array $criteria, ?string $charset = null, ImapIdentifier $identifier = ImapIdentifier::Uid, array $return = []): SearchResult;
@@ -268,7 +270,7 @@ interface ConnectionInterface
      *
      * @see https://datatracker.ietf.org/doc/html/rfc9051#name-append-command
      */
-    public function append(string $folder, string $message, ?array $flags = null, ?DateTimeInterface $date = null): AppendResult;
+    public function append(string $folder, #[SensitiveParameter] string $message, ?array $flags = null, ?DateTimeInterface $date = null): AppendResult;
 
     /**
      * Copy messages from the selected mailbox to the destination mailbox.

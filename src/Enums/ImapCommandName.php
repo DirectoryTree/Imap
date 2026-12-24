@@ -101,10 +101,27 @@ enum ImapCommandName: string
     }
 
     /**
-     * Determine whether the command carries credentials.
+     * Determine whether the command addresses messages by sequence number.
+     *
+     * @see https://www.rfc-editor.org/rfc/rfc9586#section-3.2
      */
-    public function isSensitive(): bool
+    public function usesSequenceNumbers(): bool
     {
-        return $this === self::Login || $this === self::Authenticate;
+        return match ($this) {
+            self::Copy, self::Fetch, self::Move, self::Search, self::Sort, self::Store => true,
+            default => false,
+        };
+    }
+
+    /**
+     * Get the command's redaction policy.
+     */
+    public function redaction(): ImapRedaction
+    {
+        return match ($this) {
+            self::Login, self::Authenticate => ImapRedaction::Always,
+            self::Append => ImapRedaction::Exceptions,
+            default => ImapRedaction::None,
+        };
     }
 }

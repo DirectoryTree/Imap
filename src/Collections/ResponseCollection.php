@@ -71,13 +71,13 @@ class ResponseCollection extends Collection
     }
 
     /**
-     * Filter the collection to only untagged FETCH responses.
+     * Filter the collection to untagged FETCH and UIDFETCH responses.
      *
      * @return self<array-key, UntaggedResponse>
      */
     public function fetches(): self
     {
-        return $this->untagged(ImapResponseType::Fetch);
+        return $this->untagged(...ImapResponseType::FETCHES);
     }
 
     /**

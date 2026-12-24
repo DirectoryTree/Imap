@@ -14,9 +14,11 @@ use DirectoryTree\Imap\Connection\Responses\Response;
 use DirectoryTree\Imap\Connection\Responses\TaggedResponse;
 use DirectoryTree\Imap\Connection\Responses\UntaggedResponse;
 use DirectoryTree\Imap\Connection\Streams\StreamInterface;
+use DirectoryTree\Imap\Connection\Tokens\Token;
 use DirectoryTree\Imap\Enums\ImapAuthMechanism;
 use DirectoryTree\Imap\Enums\ImapCommandName;
 use DirectoryTree\Imap\Enums\ImapIdentifier;
+use DirectoryTree\Imap\Enums\ImapRedaction;
 use DirectoryTree\Imap\Enums\ImapResponseType;
 use DirectoryTree\Imap\Exceptions\Exception as ImapException;
 use DirectoryTree\Imap\Exceptions\ImapCapabilityException;
@@ -41,7 +43,6 @@ use Generator;
 use InvalidArgumentException;
 use LogicException;
 use SensitiveParameter;
-use SensitiveParameterValue;
 use Throwable;
 
 class ImapConnection implements ConnectionInterface
@@ -361,42 +362,23 @@ class ImapConnection implements ConnectionInterface
     {
         $this->assertConnected();
 
-        $requiresTls = in_array($mechanism, [
-            ImapAuthMechanism::External->value,
-            ImapAuthMechanism::Plain->value,
-        ], true);
-
-        if ($requiresTls && ! $this->encrypted()) {
+        if (ImapAuthMechanism::tryFrom($mechanism) && ! $this->encrypted()) {
             throw new LogicException("$mechanism authentication requires a TLS connection.");
         }
 
-        $tokens = [CommandArgumentFormatter::mechanism($mechanism)];
+        $exchange = new SaslExchange($mechanism, $initial);
 
-        if ($initial !== null) {
-            $tokens[] = $initial === '' ? '=' : base64_encode($initial);
-        }
-
-        $command = $this->send(new ImapCommand(ImapCommandName::Authenticate, $tokens));
+        $command = $this->send($exchange->command($this->session->capabilities()));
 
         try {
-            while (true) {
-                $response = $this->awaitResponse($command, continuation: true);
-
-                if ($response instanceof TaggedResponse) {
-                    break;
-                }
-
-                $answer = yield base64_decode(trim(substr((string) $response, 1)));
+            while (($response = $this->awaitResponse($command, continuation: true)) instanceof ContinuationResponse) {
+                $answer = yield from $exchange->respond($response);
 
                 if (! $this->connected() || ! $this->session->isPending($command)) {
                     throw new ImapConnectionClosedException('The authentication exchange is no longer active.');
                 }
 
-                if ($answer instanceof SensitiveParameterValue) {
-                    $answer = $answer->getValue();
-                }
-
-                $this->write($answer === null ? '*' : base64_encode($answer), sensitive: true);
+                $this->write($answer, $command->redaction);
             }
         } finally {
             $this->disconnectIfPending($command);
@@ -475,6 +457,8 @@ class ImapConnection implements ConnectionInterface
                 fn (OptionInterface $option) => $option->toImap(),
                 $options,
             ));
+
+            $this->session->assertCapabilities(...$options);
         }
 
         $result = $this->execute(new ImapCommand($command, $tokens));
@@ -520,7 +504,19 @@ class ImapConnection implements ConnectionInterface
             CommandArgumentFormatter::list(CommandArgumentFormatter::atoms($items)),
         ]));
 
-        return $result->responses()->untagged(ImapResponseType::Status)->firstOrFail();
+        return $result->responses()
+            ->untagged(ImapResponseType::Status)
+            ->firstOrFail(function (UntaggedResponse $response) use ($folder): bool {
+                $mailbox = $response->tokenAt(2);
+
+                if (! $mailbox instanceof Token) {
+                    return false;
+                }
+
+                return strcasecmp($folder, 'INBOX') === 0
+                    ? strcasecmp($mailbox->value, $folder) === 0
+                    : $mailbox->is($folder);
+            });
     }
 
     /**
@@ -653,7 +649,7 @@ class ImapConnection implements ConnectionInterface
     /**
      * {@inheritDoc}
      */
-    public function append(string $folder, string $message, ?array $flags = null, ?DateTimeInterface $date = null): AppendResult
+    public function append(string $folder, #[SensitiveParameter] string $message, ?array $flags = null, ?DateTimeInterface $date = null): AppendResult
     {
         $tokens = [];
 
@@ -719,6 +715,8 @@ class ImapConnection implements ConnectionInterface
                 fn (StoreModifierInterface $modifier) => $modifier->toImap(),
                 $modifiers,
             ));
+
+            $this->session->assertCapabilities(...$modifiers);
         }
 
         $tokens[] = $mode.'FLAGS'.($silent ? '.SILENT' : '');
@@ -733,7 +731,8 @@ class ImapConnection implements ConnectionInterface
         $response = $result->response();
         $responses = $result->responses();
 
-        $fetches = FetchedResponse::collect($responses)->forMessageSet($tokens[0], $identifier);
+        $fetches = FetchedResponse::groupByMessage($responses, $identifier)
+            ->forMessageSet($tokens[0], $identifier);
 
         $store = StoreResult::fromResponses($responses, $response, $fetches);
 
@@ -761,6 +760,10 @@ class ImapConnection implements ConnectionInterface
         }
 
         if ($charset !== null) {
+            if ($this->session->capabilities()->isEnabled('UTF8=ACCEPT')) {
+                throw new InvalidArgumentException('Omit the SEARCH charset after enabling UTF8=ACCEPT.');
+            }
+
             $tokens[] = 'CHARSET';
             $tokens[] = CommandArgumentFormatter::charset($charset);
         }
@@ -877,7 +880,7 @@ class ImapConnection implements ConnectionInterface
     }
 
     /**
-     * Send a command and return its tagged copy with sensitive arguments redacted.
+     * Send a command and return its tagged copy without arguments.
      */
     protected function send(#[SensitiveParameter] CommandInterface $command): TaggedCommand
     {
@@ -922,7 +925,7 @@ class ImapConnection implements ConnectionInterface
                     $this->session->capabilities()->require($line->capability);
                 }
 
-                $this->write($line->value, sensitive: $tagged->isSensitive());
+                $this->write($line->value, $tagged->redaction);
 
                 if ($line->synchronizing) {
                     $this->assertContinuationResponse($tagged);
@@ -948,9 +951,9 @@ class ImapConnection implements ConnectionInterface
     }
 
     /**
-     * Write a complete protocol line, redacting sensitive data from the log.
+     * Write a complete protocol line and log it once the write succeeds.
      */
-    protected function write(#[SensitiveParameter] string $data, bool $sensitive = false): void
+    protected function write(#[SensitiveParameter] string $data, ImapRedaction $redaction): void
     {
         $line = $data."\r\n";
         $offset = 0;
@@ -962,24 +965,22 @@ class ImapConnection implements ConnectionInterface
             try {
                 $written = $this->stream->fwrite($chunk);
             } catch (Throwable $e) {
-                if (! $sensitive) {
+                if ($redaction->isSafeToRethrow()) {
                     throw $e;
                 }
 
-                // The original exception trace may contain the credentials passed to fwrite().
+                // The original exception and its trace can contain the data passed to fwrite().
                 $written = false;
             }
 
             if ($written === false || $written === 0) {
-                $this->disconnect();
-
                 throw new ImapStreamException('Failed to write data to stream');
             }
 
             $offset += $written;
         }
 
-        $this->logger?->sent($sensitive ? '[redacted]' : $data);
+        $this->logger?->sent($redaction->toLog($data));
     }
 
     /**
@@ -1003,6 +1004,8 @@ class ImapConnection implements ConnectionInterface
                 fn (FetchModifierInterface $modifier) => $modifier->toImap($identifier),
                 $modifiers,
             ));
+
+            $this->session->assertCapabilities(...$modifiers);
         }
 
         $result = $this->execute(new ImapCommand($identifier->command(ImapCommandName::Fetch), $tokens));
@@ -1043,7 +1046,7 @@ class ImapConnection implements ConnectionInterface
             connection: $this,
             stream: $this->stream,
             read: $this->read(...),
-            done: fn () => $this->write('DONE'),
+            done: fn () => $this->write('DONE', $command->redaction),
         );
     }
 

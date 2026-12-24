@@ -25,9 +25,11 @@ use Generator;
 class ImapTokenizer
 {
     /**
-     * Response token delimiters. Only readLiteral() treats "}" as a delimiter.
+     * Delimiters shared by response data and FETCH attributes.
      */
-    protected const DELIMITERS = ' ()[]{<>';
+    protected const DATA_DELIMITERS = ' (){';
+
+    protected const STRUCTURED_DELIMITERS = self::DATA_DELIMITERS.'[]<>';
 
     /**
      * Control characters (0x00–0x1F) and DEL (0x7F).
@@ -35,9 +37,7 @@ class ImapTokenizer
     protected const CONTROL_CHARACTERS = "\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0A\x0B\x0C\x0D\x0E\x0F"
         ."\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1A\x1B\x1C\x1D\x1E\x1F\x7F";
 
-    protected const ATOM_DELIMITERS = self::DELIMITERS.self::CONTROL_CHARACTERS;
-
-    protected const FLAG_DELIMITERS = ' ()]{'.self::CONTROL_CHARACTERS;
+    protected const FLAG_DELIMITERS = self::DATA_DELIMITERS.']'.self::CONTROL_CHARACTERS;
 
     /**
      * The current position in the buffer.
@@ -64,6 +64,18 @@ class ImapTokenizer
     public function tokens(): Generator
     {
         while ($token = $this->nextToken()) {
+            yield $token;
+        }
+    }
+
+    /**
+     * Read response values with square and angle brackets preserved in names.
+     *
+     * @return Generator<int, Token>
+     */
+    public function responseData(): Generator
+    {
+        while ($token = $this->readToken(allowBrackets: true)) {
             yield $token;
         }
     }
@@ -176,9 +188,17 @@ class ImapTokenizer
     }
 
     /**
-     * Returns the next token from the stream.
+     * Read the next token, including bracket groups and partial offsets.
      */
     public function nextToken(): ?Token
+    {
+        return $this->readToken(allowBrackets: false);
+    }
+
+    /**
+     * Read a token using the delimiters for the current response.
+     */
+    protected function readToken(bool $allowBrackets): ?Token
     {
         $this->skipWhitespace();
 
@@ -191,74 +211,21 @@ class ImapTokenizer
             return null;
         }
 
-        // Check for line feed.
         if ($char === "\n") {
-            // With a valid IMAP response, we should never reach this point,
-            // but in case we receive a malformed response, we will reset
-            // the buffer and return null to prevent an infinite loop.
+            // Discard a stray line feed so the next read can make progress.
             $this->resetBuffer();
 
             return null;
         }
 
-        // Check for carriage return. (\r\n)
         if ($char === "\r") {
-            $this->advance(); // Consume CR
+            $this->advance();
 
-            $this->fillBuffer(1);
-
-            if ($this->peek() !== "\n") {
+            if (! $this->consume("\n")) {
                 throw new ImapParserException('Expected LF after CR');
             }
 
-            $this->advance(); // Consume LF (\n)
-
             return new Crlf("\r\n");
-        }
-
-        // Check for parameter list opening.
-        if ($char === '(') {
-            $this->advance();
-
-            return new ListOpen('(');
-        }
-
-        // Check for a parameter list closing.
-        if ($char === ')') {
-            $this->advance();
-
-            return new ListClose(')');
-        }
-
-        // Check for a response group open.
-        if ($char === '[') {
-            $this->advance();
-
-            return new ResponseCodeOpen('[');
-        }
-
-        // Check for response group close.
-        if ($char === ']') {
-            $this->advance();
-
-            return new ResponseCodeClose(']');
-        }
-
-        // Check for angle bracket open (email addresses).
-        if ($char === '<') {
-            $this->advance();
-
-            return $this->readEmailAddress();
-        }
-
-        // Check for quoted string.
-        if ($char === '"') {
-            return $this->readQuotedString();
-        }
-
-        // Check for literal block open.
-        if ($char === '{') {
-            return $this->readLiteral();
         }
 
         // BINARY fetch responses use the same literal framing with a "~" prefix.
@@ -272,8 +239,17 @@ class ImapTokenizer
             }
         }
 
-        // Otherwise, parse a number or atom.
-        return $this->readNumberOrAtom();
+        return match (true) {
+            $char === '(' => new ListOpen($this->take(1)),
+            $char === ')' => new ListClose($this->take(1)),
+            $char === '"' => $this->readQuotedString(),
+            $char === '{' => $this->readLiteral(),
+            $allowBrackets => $this->readNumberOrAtom(static::DATA_DELIMITERS),
+            $char === '[' => new ResponseCodeOpen($this->take(1)),
+            $char === ']' => new ResponseCodeClose($this->take(1)),
+            $char === '<' => $this->readEmailAddress(),
+            default => $this->readNumberOrAtom(static::STRUCTURED_DELIMITERS),
+        };
     }
 
     /**
@@ -613,36 +589,16 @@ class ImapTokenizer
     }
 
     /**
-     * Reads a number or atom token.
+     * Read a number, NIL or an atom using the delimiters for this response.
      */
-    protected function readNumberOrAtom(): Token
+    protected function readNumberOrAtom(string $delimiters): Token
     {
-        $length = 0;
+        $value = $this->readAtomValue($delimiters.static::CONTROL_CHARACTERS);
+        $next = $this->peek();
 
-        // Look ahead without consuming digits until we can classify the token.
-        do {
-            $this->fillBuffer($length + 1);
-
-            $digits = strspn($this->buffer, '0123456789', $this->position + $length);
-
-            $length += $digits;
-        } while ($digits > 0 && ! isset($this->buffer[$this->position + $length]));
-
-        $next = $this->buffer[$this->position + $length] ?? null;
-
-        if ($length === 0 || ($next !== null && ! $this->isDelimiter($next))) {
-            return $this->readAtom();
+        if (ctype_digit($value) && ($next === null || str_contains($delimiters, $next))) {
+            return new Number($value);
         }
-
-        return new Number($this->take($length));
-    }
-
-    /**
-     * Read an atom, interpreting NIL in ordinary response data.
-     */
-    protected function readAtom(): Atom
-    {
-        $value = $this->readAtomValue(static::ATOM_DELIMITERS);
 
         return strcasecmp($value, 'NIL') === 0 ? new Nil($value) : new Atom($value);
     }
@@ -674,8 +630,10 @@ class ImapTokenizer
     /**
      * Read an email address enclosed in angle brackets.
      */
-    protected function readEmailAddress(): ?EmailAddress
+    protected function readEmailAddress(): EmailAddress
     {
+        $this->advance();
+
         $value = $this->readUntil('>');
 
         if ($this->peek() === null) {
@@ -750,13 +708,5 @@ class ImapTokenizer
     {
         $this->buffer = '';
         $this->position = 0;
-    }
-
-    /**
-     * Determine if the given character is a delimiter for tokenizing responses.
-     */
-    protected function isDelimiter(string $char): bool
-    {
-        return str_contains(static::DELIMITERS, $char);
     }
 }
