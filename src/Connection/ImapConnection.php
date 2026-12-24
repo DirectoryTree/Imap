@@ -612,7 +612,9 @@ class ImapConnection implements ConnectionInterface
         $tokens = [];
 
         if ($selection) {
-            $tokens[] = CommandArgumentFormatter::list(CommandArgumentFormatter::atoms($selection));
+            $selection = CommandArgumentFormatter::atoms($selection);
+
+            $tokens[] = CommandArgumentFormatter::list($selection);
         }
 
         $tokens[] = CommandArgumentFormatter::literal($reference);
@@ -624,8 +626,10 @@ class ImapConnection implements ConnectionInterface
         }
 
         if ($return) {
+            $return = CommandArgumentFormatter::atoms($return);
+
             $tokens[] = 'RETURN';
-            $tokens[] = CommandArgumentFormatter::list(CommandArgumentFormatter::atoms($return));
+            $tokens[] = CommandArgumentFormatter::list($return);
         }
 
         $command = new ImapCommand(ImapCommandName::List, $tokens);

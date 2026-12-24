@@ -540,6 +540,24 @@ test('list rejects unsupported options before writing', function (string $advert
     'status' => ['IMAP4rev1 LIST-EXTENDED', ['return' => ['STATUS', ['MESSAGES']]], 'LIST-STATUS'],
 ]);
 
+test('list checks the capability for a stringable option before writing', function (string $argument) {
+    $connection = ImapConnection::fake(['* PREAUTH [CAPABILITY IMAP4rev2] Ready', 'TAG1 OK LIST completed']);
+    $connection->connect('imap.example.com');
+
+    $option = new class implements Stringable
+    {
+        public function __toString(): string
+        {
+            return 'SPECIAL-USE';
+        }
+    };
+
+    expect(fn () => $connection->list(...[$argument => [$option]]))
+        ->toThrow(ImapCapabilityException::class, 'SPECIAL-USE');
+
+    $connection->stream()->assertNotWritten('TAG');
+})->with(['selection', 'return']);
+
 test('list requires a base selection option for RECURSIVEMATCH', function (array $selection) {
     $connection = ImapConnection::fake(['* PREAUTH Ready']);
     $connection->connect('imap.example.com');
