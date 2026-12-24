@@ -7,8 +7,10 @@ use DirectoryTree\Imap\Connection\Responses\Data\ResponseCodeData;
 use DirectoryTree\Imap\Connection\Responses\UntaggedResponse;
 use DirectoryTree\Imap\Connection\Streams\FakeStream;
 use DirectoryTree\Imap\Connection\Tokens\Atom;
+use DirectoryTree\Imap\Connection\Tokens\EmailAddress;
 use DirectoryTree\Imap\Connection\Tokens\Literal;
 use DirectoryTree\Imap\Connection\Tokens\Number;
+use DirectoryTree\Imap\Connection\Tokens\QuotedString;
 use DirectoryTree\Imap\FetchedMessageData;
 use DirectoryTree\Imap\FetchItemInterface;
 
@@ -122,6 +124,32 @@ test('header field lookups preserve the section, field set and partial offset', 
         ->and($data->has('BODY[1.HEADER.FIELDS (FROM SUBJECT)]<5>'))->toBeFalse();
 });
 
+test('fetch uses decoded header names without rendering the field list', function () {
+    $fields = new class([new QuotedString('Subject'), new Literal('From'), new Atom('FROM')]) extends ListData
+    {
+        public function __toString(): string
+        {
+            throw new RuntimeException('Header fields have already been parsed.');
+        }
+    };
+
+    $message = FetchedMessageData::fromResponse(new UntaggedResponse([
+        new Atom('*'), new Number('7'), new Atom('UIDFETCH'),
+        new ListData([
+            new Atom('BODY'), new ResponseCodeData([new Atom('1.HEADER.FIELDS.NOT'), $fields]),
+            new EmailAddress('10'), new Literal('headers'),
+            new Atom('RFC822.SIZE'), new Number('42'),
+        ]),
+    ]));
+
+    expect($message->uid())->toBe(7)
+        ->and($message->get('BODY.PEEK[1.HEADER.FIELDS.NOT (From Subject)]<10.20>'))->toBe('headers')
+        ->and($message->toArray())->toBe([
+            'BODY[1.HEADER.FIELDS.NOT (FROM SUBJECT)]<10>' => 'headers',
+            'RFC822.SIZE' => 42,
+        ]);
+});
+
 test('equivalent header lists identify one attribute even when the last value is NIL', function () {
     $data = new FetchedMessageData([
         'BODY[HEADER.FIELDS (Subject From)]' => 'first',
@@ -133,6 +161,30 @@ test('equivalent header lists identify one attribute even when the last value is
     expect($data->has($key))->toBeTrue()
         ->and($data->get($key, 'missing'))->toBeNull()
         ->and($data->only($key)->toArray())->toBe(['BODY[HEADER.FIELDS (FROM SUBJECT)]' => null]);
+});
+
+test('equivalent header lists in a single reply keep the last value', function (string $fields) {
+    $stream = new FakeStream;
+    $stream->open();
+    $stream->feed('* 1 FETCH (BODY[HEADER.FIELDS (Subject From)] "first" BODY[HEADER.FIELDS ('.$fields.')] NIL)');
+
+    $response = (new ImapParser(new ImapTokenizer($stream)))->next();
+
+    expect(FetchedMessageData::fromResponse($response)->toArray())->toBe([
+        'BODY[HEADER.FIELDS (FROM SUBJECT)]' => null,
+    ]);
+})->with(['"From" Subject', 'Subject From']);
+
+test('repeated extension sections still keep the first value', function () {
+    $stream = new FakeStream;
+    $stream->open();
+    $stream->feed('* 1 FETCH (BODY[X-EXTENSION (B A)] NIL BODY[X-EXTENSION (B A)] "second")');
+
+    $response = (new ImapParser(new ImapTokenizer($stream)))->next();
+
+    expect(FetchedMessageData::fromResponse($response)->toArray())->toBe([
+        'BODY[X-EXTENSION (B A)]' => null,
+    ]);
 });
 
 test('merging fetch requests keeps one response key per section and offset', function () {
