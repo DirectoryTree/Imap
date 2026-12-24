@@ -148,7 +148,7 @@ test('uid fetch follows an explicit uid when its sequence number changes', funct
         ->and($messages->find(9)->modSequence())->toBe(8);
 });
 
-test('message number fetch combines split attributes without requiring a uid', function () {
+test('fetch by sequence number combines split attributes without requiring a UID', function () {
     $connection = ImapConnection::fake([
         '* PREAUTH Ready',
         'TAG1 OK SELECT completed',
@@ -159,7 +159,7 @@ test('message number fetch combines split attributes without requiring a uid', f
     $connection->connect('imap.example.com');
     $connection->select('INBOX');
 
-    $messages = $connection->fetch(2, ['FLAGS', 'MODSEQ'], ImapIdentifier::MessageNumber)->messages();
+    $messages = $connection->fetch(2, ['FLAGS', 'MODSEQ'], ImapIdentifier::SequenceNumber)->messages();
 
     expect($messages)->toHaveCount(1)
         ->and($messages[0]->sequenceNumber())->toBe(2)

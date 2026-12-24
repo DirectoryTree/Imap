@@ -93,7 +93,7 @@ class FetchResult
     }
 
     /**
-     * Merge FETCH responses for the same message by UID or sequence number.
+     * Merge FETCH and UIDFETCH responses for the same message.
      *
      * @see https://www.rfc-editor.org/rfc/rfc7162#section-3.2.10
      */
@@ -103,13 +103,13 @@ class FetchResult
         $keysBySequence = [];
 
         $updates = $responses->untagged(
-            ImapResponseType::Fetch,
             ImapResponseType::Expunge,
             ImapResponseType::Vanished,
+            ...ImapResponseType::FETCHES,
         );
 
         foreach ($updates as $response) {
-            if (! $response->is(ImapResponseType::Fetch)) {
+            if (! in_array($response->name(), ImapResponseType::FETCHES, true)) {
                 // Only live removals can shift the remaining message sequence numbers.
                 if ($response->is(ImapResponseType::Expunge) || ! Vanished::fromResponse($response)->earlier()) {
                     $keysBySequence = [];
@@ -119,20 +119,24 @@ class FetchResult
             }
 
             $data = FetchedMessageData::fromResponse($response);
-
             $sequence = $data->sequenceNumber();
 
-            if ($identifier === ImapIdentifier::MessageNumber) {
-                $keysBySequence[$sequence] ??= count($fetches);
-            } elseif ($data->has('UID')) {
-                $keysBySequence[$sequence] = $data->uid();
-            }
-
-            if (! isset($keysBySequence[$sequence])) {
+            if ($sequence === null && $identifier === ImapIdentifier::SequenceNumber) {
                 continue;
             }
 
-            $key = $keysBySequence[$sequence];
+            $key = match ($identifier) {
+                ImapIdentifier::Uid => $data->uid() ?? $keysBySequence[$sequence] ?? null,
+                ImapIdentifier::SequenceNumber => $keysBySequence[$sequence] ?? count($fetches),
+            };
+
+            if ($key === null) {
+                continue;
+            }
+
+            if ($sequence !== null) {
+                $keysBySequence[$sequence] = $key;
+            }
 
             if (isset($fetches[$key])) {
                 $data = $fetches[$key]->data()->merge($data);

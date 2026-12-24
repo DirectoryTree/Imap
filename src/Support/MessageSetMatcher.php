@@ -5,12 +5,12 @@ namespace DirectoryTree\Imap\Support;
 class MessageSetMatcher
 {
     /**
-     * The individual message numbers in the set.
+     * The individual identifiers in the set.
      */
     protected array $numbers = [];
 
     /**
-     * The ranges of message numbers in the set.
+     * The ranges of identifiers in the set.
      */
     protected array $ranges = [];
 
@@ -48,7 +48,7 @@ class MessageSetMatcher
     }
 
     /**
-     * Determine whether the set may contain the given message number or UID.
+     * Determine whether the set may contain the given sequence number or UID.
      */
     public function contains(int $number): bool
     {

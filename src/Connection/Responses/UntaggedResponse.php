@@ -35,7 +35,7 @@ class UntaggedResponse extends Response
     }
 
     /**
-     * Get the message count or sequence number, if present.
+     * Get the leading message count, sequence number or UID, if present.
      */
     public function number(): ?int
     {

@@ -4,14 +4,15 @@ namespace DirectoryTree\Imap\Selection;
 
 use DirectoryTree\Imap\Connection\CommandArgumentFormatter;
 use DirectoryTree\Imap\Support\SequenceSet;
+use DirectoryTree\Imap\UsesSequenceNumbersInterface;
 use InvalidArgumentException;
 
-class QuickResync implements OptionInterface, RequiresEnablementInterface
+class QuickResync implements OptionInterface, RequiresEnablementInterface, UsesSequenceNumbersInterface
 {
     /**
      * Create a QRESYNC option from the last known mailbox state.
      *
-     * Sequence matches pair ascending message numbers with their corresponding UIDs.
+     * Sequence match data pairs ascending message sequence numbers with their UIDs.
      *
      * @param  array{0: array|int|string, 1: array|int|string}|null  $sequenceMatch
      */
@@ -39,6 +40,16 @@ class QuickResync implements OptionInterface, RequiresEnablementInterface
     }
 
     /**
+     * Determine whether the checkpoint includes message sequence numbers.
+     *
+     * @see https://www.rfc-editor.org/rfc/rfc9586#section-3.7
+     */
+    public function usesSequenceNumbers(): bool
+    {
+        return $this->sequenceMatch !== null;
+    }
+
+    /**
      * {@inheritDoc}
      */
     public function toImap(): string
@@ -49,7 +60,7 @@ class QuickResync implements OptionInterface, RequiresEnablementInterface
             $parameters[] = $this->sequenceSet($this->knownUids);
         }
 
-        if (! is_null($this->sequenceMatch)) {
+        if ($this->usesSequenceNumbers()) {
             $parameters[] = CommandArgumentFormatter::list($this->sequenceMatch());
         }
 
@@ -57,7 +68,7 @@ class QuickResync implements OptionInterface, RequiresEnablementInterface
     }
 
     /**
-     * Format a set of message numbers or UIDs for QRESYNC.
+     * Format a set of sequence numbers or UIDs for QRESYNC.
      */
     protected function sequenceSet(array|int|string $set): string
     {
@@ -71,7 +82,7 @@ class QuickResync implements OptionInterface, RequiresEnablementInterface
     }
 
     /**
-     * Validate and format the paired sets of message numbers and UIDs.
+     * Validate and format the paired sets of sequence numbers and UIDs.
      */
     protected function sequenceMatch(): array
     {

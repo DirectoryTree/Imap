@@ -50,7 +50,7 @@ class StoreResult
     }
 
     /**
-     * Get the UIDs or message numbers rejected because they changed after the checkpoint.
+     * Get the UIDs or sequence numbers rejected because they changed after the checkpoint.
      */
     public function modified(): Identifiers
     {

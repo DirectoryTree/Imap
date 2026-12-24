@@ -1726,7 +1726,7 @@ test('uid fetch with uid', function () {
     expect($responses->messages()[0]->uid())->toBe(123);
 });
 
-test('uid fetch with message number', function () {
+test('fetch retrieves a UID by sequence number', function () {
     $stream = new FakeStream;
     $stream->open();
 
@@ -1741,7 +1741,7 @@ test('uid fetch with message number', function () {
     $connection->connect('imap.example.com');
     $connection->select('INBOX');
 
-    $responses = $connection->fetch(1, 'UID', identifier: ImapIdentifier::MessageNumber);
+    $responses = $connection->fetch(1, 'UID', identifier: ImapIdentifier::SequenceNumber);
 
     $stream->assertWritten('TAG2 FETCH 1 (UID)');
 
@@ -2168,7 +2168,7 @@ test('fetch supports changed since with uid ranges', function () {
     expect($result->vanishedUids()->all())->toBe([]);
 });
 
-test('fetch supports changed since with message numbers and a zero checkpoint', function () {
+test('fetch supports changed since with sequence numbers and a zero checkpoint', function () {
     $stream = new FakeStream;
     $stream->open();
     $stream->feed([
@@ -2182,7 +2182,7 @@ test('fetch supports changed since with message numbers and a zero checkpoint', 
     $connection->connect('imap.example.com');
     $connection->select('INBOX');
 
-    $result = $connection->fetch([1, 2], 'FLAGS', identifier: ImapIdentifier::MessageNumber, modifiers: new ChangedSince(0));
+    $result = $connection->fetch([1, 2], 'FLAGS', identifier: ImapIdentifier::SequenceNumber, modifiers: new ChangedSince(0));
 
     $stream->assertWritten('TAG2 FETCH 1:2 (FLAGS) (CHANGEDSINCE 0)');
     expect($result->messages())->toHaveCount(1);

@@ -173,7 +173,8 @@ class SelectionResult
             ImapResponseType::Recent,
             ImapResponseType::Expunge,
             ImapResponseType::Flags,
-            ImapResponseType::Fetch,
+            ImapResponseType::Vanished,
+            ...ImapResponseType::FETCHES,
         );
     }
 

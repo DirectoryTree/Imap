@@ -142,7 +142,7 @@ test('fetch expands macros into valid data item lists', function (array|string $
     $connection = new ImapConnection($stream);
     $connection->connect('imap.example.com');
     $connection->select('INBOX');
-    $result = $connection->fetch('1:*', $request, identifier: ImapIdentifier::MessageNumber);
+    $result = $connection->fetch('1:*', $request, identifier: ImapIdentifier::SequenceNumber);
 
     $stream->assertWritten("TAG2 FETCH 1:* ($items)");
     expect($result->messages())->toHaveCount(1);
@@ -168,7 +168,7 @@ test('sequence fetch accepts both request and response keys for peek and partial
     $connection = new ImapConnection($stream);
     $connection->connect('imap.example.com');
     $connection->select('INBOX');
-    $result = $connection->fetch(1, $request, identifier: ImapIdentifier::MessageNumber);
+    $result = $connection->fetch(1, $request, identifier: ImapIdentifier::SequenceNumber);
 
     $stream->assertWritten("TAG2 FETCH 1 ($request)");
 
@@ -268,10 +268,10 @@ test('quick resync rejects invalid sequence match data before selecting', functi
     'additional set' => [[[1, 2], [5, 6], [9, 10]]],
     'associative pair' => [['messages' => [1, 2], 'uids' => [5, 6]]],
     'unequal cardinality' => [[[1, 2, 3], [5, 6]]],
-    'descending message numbers' => [[[3, 2, 1], [5, 6, 9]]],
+    'descending sequence numbers' => [[[3, 2, 1], [5, 6, 9]]],
     'descending uids' => [[[1, 2, 3], [9, 6, 5]]],
-    'duplicate message numbers' => [['1:3,3:4', '5:9']],
-    'wildcard message numbers' => [['1:*', '5:9']],
+    'duplicate sequence numbers' => [['1:3,3:4', '5:9']],
+    'wildcard sequence numbers' => [['1:*', '5:9']],
     'wildcard uids' => [['1:3', '5:*']],
 ]);
 
@@ -309,7 +309,7 @@ test('search accepts an explicit charset separately from criteria', function (Im
     $stream->assertWritten('TAG2 '.$command.' CHARSET UTF-8 SUBJECT "été"');
 })->with([
     [ImapIdentifier::Uid, 'UID SEARCH'],
-    [ImapIdentifier::MessageNumber, 'SEARCH'],
+    [ImapIdentifier::SequenceNumber, 'SEARCH'],
 ]);
 
 test('search rejects a charset after UTF8=ACCEPT is enabled', function (ImapIdentifier $identifier, string $command) {
@@ -335,7 +335,7 @@ test('search rejects a charset after UTF8=ACCEPT is enabled', function (ImapIden
     expect($result->identifiers()->all())->toBe([7]);
 })->with([
     [ImapIdentifier::Uid, 'UID SEARCH'],
-    [ImapIdentifier::MessageNumber, 'SEARCH'],
+    [ImapIdentifier::SequenceNumber, 'SEARCH'],
 ]);
 
 test('search accepts a charset when UTF8=ACCEPT is advertised without confirmation', function () {
@@ -404,7 +404,7 @@ test('sort accepts an explicit charset separately from criteria', function (Imap
     $stream->assertWritten('TAG2 '.$command.' (ARRIVAL) US-ASCII ALL');
 })->with([
     [ImapIdentifier::Uid, 'UID SORT'],
-    [ImapIdentifier::MessageNumber, 'SORT'],
+    [ImapIdentifier::SequenceNumber, 'SORT'],
 ]);
 
 test('sort quotes charsets that are not atoms and rejects control characters', function () {
@@ -565,7 +565,7 @@ test('fetch rejects an empty item list before writing', function () {
     $stream->assertNotWritten('TAG1');
 });
 
-test('fetch rejects vanished with message number identifiers before writing', function () {
+test('fetch rejects vanished with sequence numbers before writing', function () {
     $stream = new FakeStream;
     $stream->feed('* OK Ready');
 
@@ -575,7 +575,7 @@ test('fetch rejects vanished with message number identifiers before writing', fu
     expect(fn () => $connection->fetch(
         1,
         'FLAGS',
-        ImapIdentifier::MessageNumber,
+        ImapIdentifier::SequenceNumber,
         new ChangedSince(42, vanished: true),
     ))->toThrow(InvalidArgumentException::class);
 

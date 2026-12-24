@@ -150,7 +150,7 @@ class ImapParser
             && count($elements) === 3
             && $elements[1] instanceof Number
             && $elements[2] instanceof Atom
-            && strcasecmp($elements[2]->value, ImapResponseType::Fetch->value) === 0;
+            && in_array(strtoupper($elements[2]->value), ImapResponseType::FETCHES, true);
     }
 
     /**

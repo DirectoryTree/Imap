@@ -5,7 +5,7 @@ namespace DirectoryTree\Imap\Enums;
 enum ImapIdentifier
 {
     case Uid;
-    case MessageNumber;
+    case SequenceNumber;
 
     /**
      * Get the command name for this identifier type.

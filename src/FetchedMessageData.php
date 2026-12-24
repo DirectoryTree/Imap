@@ -9,17 +9,18 @@ use DirectoryTree\Imap\Connection\Responses\UntaggedResponse;
 use DirectoryTree\Imap\Connection\Tokens\EmailAddress;
 use DirectoryTree\Imap\Connection\Tokens\Nil;
 use DirectoryTree\Imap\Connection\Tokens\Token;
+use DirectoryTree\Imap\Enums\ImapResponseType;
 use DirectoryTree\Imap\Exceptions\RuntimeException;
-use LogicException;
 
 class FetchedMessageData
 {
     /**
-     * Normalize the fetched attributes and record the message sequence number.
+     * Normalize the fetched attributes and record the leading sequence number or UID.
      */
     public function __construct(
         protected array $attributes = [],
         protected ?int $sequenceNumber = null,
+        protected ?int $uid = null,
     ) {
         $normalized = [];
 
@@ -33,7 +34,9 @@ class FetchedMessageData
     }
 
     /**
-     * Create message data from an IMAP FETCH response.
+     * Create message data from a FETCH or UIDFETCH response.
+     *
+     * @see https://www.rfc-editor.org/rfc/rfc9586#section-3.3
      */
     public static function fromResponse(UntaggedResponse $response): static
     {
@@ -41,8 +44,9 @@ class FetchedMessageData
 
         if (! $data instanceof ListData) {
             throw new RuntimeException(sprintf(
-                'Expected instance of %s at index 3 in FETCH response, got %s',
+                'Expected instance of %s at index 3 in %s response, got %s',
                 ListData::class,
+                $response->name(),
                 get_debug_type($data)
             ));
         }
@@ -71,10 +75,9 @@ class FetchedMessageData
             $index++;
         }
 
-        return new static(
-            $attributes,
-            sequenceNumber: $response->number(),
-        );
+        return $response->is(ImapResponseType::UidFetch)
+            ? new static($attributes, uid: $response->number())
+            : new static($attributes, sequenceNumber: $response->number());
     }
 
     /**
@@ -98,7 +101,7 @@ class FetchedMessageData
     }
 
     /**
-     * Keep only the requested attributes and the message sequence number.
+     * Keep the requested attributes and the leading sequence number or UID.
      */
     public function only(FetchItemInterface|string ...$keys): static
     {
@@ -120,6 +123,7 @@ class FetchedMessageData
         $merged = clone $this;
         $merged->attributes = array_replace($this->attributes, $data->attributes);
         $merged->sequenceNumber = $data->sequenceNumber ?? $this->sequenceNumber;
+        $merged->uid = $data->uid ?? $this->uid;
 
         return $merged;
     }
@@ -133,13 +137,11 @@ class FetchedMessageData
     }
 
     /**
-     * Get the message UID.
-     *
-     * @throws LogicException When the UID was not fetched.
+     * Get the leading UID from UIDFETCH or the UID attribute from FETCH.
      */
-    public function uid(): int
+    public function uid(): ?int
     {
-        return $this->get('UID') ?? throw new LogicException('The message UID was not fetched.');
+        return $this->uid ?? $this->get('UID');
     }
 
     /**

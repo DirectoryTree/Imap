@@ -5,6 +5,7 @@ namespace DirectoryTree\Imap;
 use DirectoryTree\Imap\Collections\FetchedResponseCollection;
 use DirectoryTree\Imap\Collections\ResponseCollection;
 use DirectoryTree\Imap\Connection\Responses\UntaggedResponse;
+use DirectoryTree\Imap\Enums\ImapIdentifier;
 
 class FetchedResponse
 {
@@ -39,11 +40,14 @@ class FetchedResponse
     }
 
     /**
-     * Get the message sequence number.
+     * Get the requested UID or sequence number, or null if the server omitted it.
      */
-    public function sequenceNumber(): int
+    public function identifier(ImapIdentifier $identifier): ?int
     {
-        return (int) $this->data->sequenceNumber();
+        return match ($identifier) {
+            ImapIdentifier::Uid => $this->data->uid(),
+            ImapIdentifier::SequenceNumber => $this->data->sequenceNumber(),
+        };
     }
 
     /**
