@@ -529,8 +529,10 @@ $result = $connection->search([
 #### Searching with UTF-8
 
 Once the server confirms [`UTF8=ACCEPT`](https://www.rfc-editor.org/rfc/rfc9755.html#section-3),
-omit the charset from `search()`. Passing one, even `UTF-8`, throws an
-`InvalidArgumentException` before the client sends `SEARCH` or `UID SEARCH`.
+omit the `charset` argument from `search()`. Passing a charset, even `UTF-8`,
+throws an `InvalidArgumentException` before the client sends `SEARCH` or
+`UID SEARCH`. If you supply raw IMAP criteria, omit the `CHARSET` clause
+yourself. The client passes those criteria through as supplied.
 
 [IMAP4rev2](https://www.rfc-editor.org/rfc/rfc9051.html#section-6.4.4) uses UTF-8
 by default and allows an explicit charset unless you've also enabled `UTF8=ACCEPT`.

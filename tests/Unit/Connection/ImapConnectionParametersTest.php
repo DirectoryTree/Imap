@@ -1,6 +1,5 @@
 <?php
 
-use DirectoryTree\Imap\Connection\ImapCommandArgument;
 use DirectoryTree\Imap\Connection\ImapConnection;
 use DirectoryTree\Imap\Connection\Streams\FakeStream;
 use DirectoryTree\Imap\Enums\ImapIdentifier;
@@ -338,34 +337,6 @@ test('search rejects a charset after UTF8=ACCEPT is enabled', function (ImapIden
     [ImapIdentifier::Uid, 'UID SEARCH'],
     [ImapIdentifier::MessageNumber, 'SEARCH'],
 ]);
-
-test('search rejects a charset supplied in raw criteria after enabling UTF8=ACCEPT', function () {
-    $connection = ImapConnection::fake([
-        '* PREAUTH Ready',
-        '* ENABLED UTF8=ACCEPT',
-        'TAG1 OK ENABLE completed',
-        'TAG2 OK SELECT completed',
-        '* SEARCH',
-        'TAG3 OK SEARCH completed',
-    ]);
-    $connection->connect('imap.example.com');
-    $connection->enable('UTF8=ACCEPT');
-    $connection->select('INBOX');
-
-    expect(fn () => $connection->search(['charset', 'US-ASCII', 'ALL']))
-        ->toThrow(InvalidArgumentException::class, 'UTF8=ACCEPT');
-    expect(fn () => $connection->search(['CHARSET UTF-8 ALL']))
-        ->toThrow(InvalidArgumentException::class, 'UTF8=ACCEPT');
-    expect(fn () => $connection->search(['RETURN', '(COUNT', 'MIN)', 'CHARSET', 'UTF-8', 'ALL']))
-        ->toThrow(InvalidArgumentException::class, 'UTF8=ACCEPT');
-    expect(fn () => $connection->search([new ImapCommandArgument(['CHARSET ', 'UTF-8']), 'ALL']))
-        ->toThrow(InvalidArgumentException::class, 'UTF8=ACCEPT');
-    $connection->stream()->assertNotWritten('TAG3');
-
-    $connection->search(['SUBJECT', 'CHARSET']);
-
-    $connection->stream()->assertWritten("TAG3 UID SEARCH SUBJECT CHARSET\r\n");
-});
 
 test('search accepts a charset when UTF8=ACCEPT is advertised without confirmation', function () {
     $connection = ImapConnection::fake([

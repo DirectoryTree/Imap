@@ -749,11 +749,6 @@ class ImapConnection implements ConnectionInterface
             throw new InvalidArgumentException('At least one search criterion is required.');
         }
 
-        if ($this->session->capabilities()->isEnabled('UTF8=ACCEPT')
-            && ($charset !== null || $this->hasSearchCharset($criteria))) {
-            throw new InvalidArgumentException('Omit the SEARCH charset after enabling UTF8=ACCEPT.');
-        }
-
         $tokens = [];
 
         if ($return) {
@@ -762,6 +757,10 @@ class ImapConnection implements ConnectionInterface
         }
 
         if ($charset !== null) {
+            if ($this->session->capabilities()->isEnabled('UTF8=ACCEPT')) {
+                throw new InvalidArgumentException('Omit the SEARCH charset after enabling UTF8=ACCEPT.');
+            }
+
             $tokens[] = 'CHARSET';
             $tokens[] = CommandArgumentFormatter::charset($charset);
         }
@@ -772,35 +771,6 @@ class ImapConnection implements ConnectionInterface
         ));
 
         return SearchResult::fromSearch($result->responses(), $result->command()->tag(), $identifier, $return);
-    }
-
-    /**
-     * Check the leading search syntax without treating a search value as a charset clause.
-     */
-    protected function hasSearchCharset(array $criteria): bool
-    {
-        $prefix = '';
-
-        foreach ($criteria as $criterion) {
-            $parts = $criterion instanceof ImapCommandArgument ? $criterion->parts : [$criterion];
-
-            foreach ($parts as $part) {
-                if (is_array($part)) {
-                    break 2;
-                }
-
-                $prefix .= $part;
-            }
-
-            $prefix .= ' ';
-
-            // Only a RETURN list can precede CHARSET.
-            if (stripos($prefix, 'RETURN ') !== 0) {
-                break;
-            }
-        }
-
-        return (bool) preg_match('/\A *(?:RETURN +\([^)]*\) +)?CHARSET(?: |$)/i', $prefix);
     }
 
     /**
