@@ -13,6 +13,7 @@ test('commands requiring authentication are rejected before writing', function (
     expect(fn () => $connection->enable('QRESYNC'))->toThrow(LogicException::class, 'ENABLE');
     expect(fn () => $connection->idle())->toThrow(LogicException::class, 'IDLE');
     expect(fn () => $connection->list())->toThrow(LogicException::class, 'LIST');
+    expect(fn () => $connection->list(return: ['SPECIAL-USE']))->toThrow(LogicException::class, 'LIST');
     $connection->stream()->assertNotWritten('TAG');
 
     expect($connection->noop()->successful())->toBeTrue();

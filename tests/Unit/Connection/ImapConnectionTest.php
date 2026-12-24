@@ -1285,7 +1285,7 @@ test('namespace requires an untagged NAMESPACE response', function () {
     expect(fn (): UntaggedResponse => $connection->namespace())->toThrow(ImapResponseException::class);
 });
 
-test('list folders', function () {
+test('list folders with a single pattern without looking up capabilities', function (array|string $pattern) {
     $stream = new FakeStream;
     $stream->open();
 
@@ -1298,19 +1298,19 @@ test('list folders', function () {
     $connection = new ImapConnection($stream);
     $connection->connect('imap.example.com');
 
-    $responses = $connection->list('', '*');
+    $responses = $connection->list(pattern: $pattern);
 
     $stream->assertWritten('TAG1 LIST "" "*"');
 
     expect($responses->count())->toBeGreaterThan(0);
-});
+})->with(['*', [['*']]]);
 
 test('list folders with return options', function () {
     $stream = new FakeStream;
     $stream->open();
 
     $stream->feed([
-        '* PREAUTH Welcome to IMAP',
+        '* PREAUTH [CAPABILITY IMAP4rev1 LIST-EXTENDED SPECIAL-USE] Welcome to IMAP',
         '* LIST (\\Sent) "/" "Sent"',
         'TAG1 OK LIST completed',
     ]);
