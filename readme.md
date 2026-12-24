@@ -727,12 +727,12 @@ is the message's current position. For example, if the first message is
 removed, the second message becomes the first. Its UID stays the same.
 
 Message commands use UIDs by default. To retrieve the first message by
-position, pass `ImapIdentifier::MessageNumber` and explicitly request its UID.
+position, pass `ImapIdentifier::SequenceNumber` and explicitly request its UID.
 
 ```php
 use DirectoryTree\Imap\Enums\ImapIdentifier;
 
-$result = $connection->fetch(1, ['UID', 'FLAGS'], ImapIdentifier::MessageNumber);
+$result = $connection->fetch(1, ['UID', 'FLAGS'], ImapIdentifier::SequenceNumber);
 
 $message = $result->messages()->first();
 
@@ -741,6 +741,39 @@ if ($message) {
     echo $message->uid(), PHP_EOL;            // 42
 }
 ```
+
+#### Using UIDONLY
+
+If you track messages by UID, you can ask the server to use UIDs for
+[mailbox updates](#monitoring-a-mailbox) too. Enable
+[`UIDONLY`](https://www.rfc-editor.org/rfc/rfc9586.html#section-3) after
+authentication and before opening a mailbox.
+
+```php
+$connection->capabilities()->require('UIDONLY');
+$connection->enable('UIDONLY');
+$connection->capabilities()->require('UIDONLY', enabled: true);
+
+$connection->select('INBOX');
+
+$message = $connection->fetch(42, 'FLAGS')->messages()->first();
+```
+
+For a reply like `* 42 UIDFETCH (FLAGS (\Seen))`, `$message->uid()` returns
+`42` and `$message->sequenceNumber()` returns `null`. The leading UID stays
+available after `$message->only('FLAGS')`. Use `uid()` to read it, since
+`get('UID')` only reads a UID included in the attribute list.
+
+The server reports removals with `VANISHED`, so you can use
+`$result->vanishedUids()` on an `expunge()` result even without `QRESYNC`.
+
+Once the server confirms `* ENABLED UIDONLY`, the connection throws an
+`InvalidArgumentException` if you use `ImapIdentifier::SequenceNumber` or
+provide sequence match data to `QuickResync`.
+
+You still supply the raw criteria for `search()` and `sort()`. Use
+`['UID', '1:10']` to match UIDs 1 through 10. A bare `['1:10']` refers to
+message positions.
 
 ### Marking Messages as Read or Unread
 
@@ -925,10 +958,18 @@ An `EXPUNGE` response gives the removed message's sequence number. If you
 receive `* 3 EXPUNGE` twice, two messages were removed. After the first
 removal, the message in position four moved into position three.
 
+With [UIDONLY](#using-uidonly), listen for `VANISHED` instead. A single reply
+can report several removals. Use `Vanished::fromResponse($response)->uids()`
+to iterate over the affected UIDs.
+
+When `QRESYNC` is enabled, `VANISHED (EARLIER)` reports historical removals.
+Remove those UIDs from your local cache without decrementing the current
+mailbox count.
+
 Listeners run in registration order as the connection reads each reply,
 including during IDLE. They see replies to your own commands too. If you
-process a `FETCH` in a listener, take care to avoid processing it a second
-time from the command result.
+process a `FETCH` or `UIDFETCH` in a listener, take care to avoid processing
+it a second time from the command result.
 
 Inside a listener, `capabilities()` returns the current snapshot without
 contacting the server. Call `isKnown()` on the snapshot to check whether
@@ -953,9 +994,9 @@ $count = $archive->exists();
 $updates = $archive->updates();
 ```
 
-`updates()` returns `EXISTS`, `RECENT`, `EXPUNGE`, `FLAGS`, and `FETCH` replies
-in order. If the server sends a `[CLOSED]` marker, it excludes updates before
-that marker. `responses()` includes the entire exchange.
+`updates()` returns `EXISTS`, `RECENT`, `EXPUNGE`, `VANISHED`, `FLAGS`, `FETCH`
+and `UIDFETCH` replies in order. If the server sends a `[CLOSED]` marker, it
+excludes updates before that marker. `responses()` includes the entire exchange.
 
 ### Receiving Server Alerts
 
@@ -1152,6 +1193,11 @@ class GetAcl implements CommandInterface
 The connection assigns the tag, separates the arguments, and adds line endings.
 Return just the command name from `name()`. It must be a single IMAP atom.
 Built-in commands, `UID`, `COMPRESS`, and `UNAUTHENTICATE` are reserved.
+
+If your command uses message positions, implement
+[`UsesSequenceNumbersInterface`](src/UsesSequenceNumbersInterface.php).
+Returning `true` from `usesSequenceNumbers()` prevents the connection from
+sending that command when [UIDONLY](#using-uidonly) is enabled.
 
 `tokens()` returns the arguments in the order the server expects them.
 `CommandArgumentFormatter::literal()` handles names containing spaces, quotes,
@@ -1409,6 +1455,18 @@ and [listen()](#listening-for-responses) to observe incoming replies.
 If you previously split status text into tokens, use `$response->text()` to
 read the entire message. `$response->code()` returns the optional bracketed
 response code separately.
+
+If you address messages by their position in a mailbox, replace
+`ImapIdentifier::MessageNumber` with `ImapIdentifier::SequenceNumber`.
+
+On a `FetchedResponse`, replace `$fetch->sequenceNumber()` with
+`$fetch->identifier(ImapIdentifier::SequenceNumber)`. To read the UID, use
+`$fetch->identifier(ImapIdentifier::Uid)`. Both calls return `null` when
+the requested identifier is missing. For example, [UIDONLY](#using-uidonly)
+replies omit the sequence number.
+
+`FetchedMessageData::uid()` now returns `null` when the UID is missing.
+If you previously caught a `LogicException` here, check for `null` instead.
 
 If you supply your own stream, keep a reference to the instance you pass
 to `ImapConnection`. Only the [fake connection](#faking-a-connection)

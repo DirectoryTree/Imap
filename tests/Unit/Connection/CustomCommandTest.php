@@ -10,6 +10,7 @@ use DirectoryTree\Imap\Enums\ImapCommandName;
 use DirectoryTree\Imap\Enums\ImapRedaction;
 use DirectoryTree\Imap\Enums\ImapSessionState;
 use DirectoryTree\Imap\Exceptions\ImapCommandException;
+use DirectoryTree\Imap\UsesSequenceNumbersInterface;
 
 class CustomCommand implements CommandInterface
 {
@@ -60,6 +61,29 @@ test('custom returns the ordered responses through the matching tagged completio
         ['*', '4', 'EXISTS'],
         ['TAG1', 'OK', 'GETACL completed'],
     ]);
+});
+
+test('custom commands can declare when they use message sequence numbers', function () {
+    $connection = ImapConnection::fake([
+        '* PREAUTH Ready',
+        '* ENABLED UIDONLY',
+        'TAG1 OK Enabled',
+        'TAG2 OK Selected',
+    ]);
+    $connection->connect('imap.example.com');
+    $connection->enable('UIDONLY');
+    $connection->select();
+
+    $command = new class('THREAD', ['REFERENCES', 'UTF-8', 'ALL']) extends CustomCommand implements UsesSequenceNumbersInterface
+    {
+        public function usesSequenceNumbers(): bool
+        {
+            return true;
+        }
+    };
+
+    expect(fn () => $connection->custom($command))->toThrow(InvalidArgumentException::class, 'UIDONLY');
+    $connection->stream()->assertNotWritten('TAG3');
 });
 
 test('custom rejects built-in commands before writing to the stream', function () {

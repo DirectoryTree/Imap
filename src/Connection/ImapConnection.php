@@ -458,7 +458,7 @@ class ImapConnection implements ConnectionInterface
                 $options,
             ));
 
-            $this->session->assertEnabled($options);
+            $this->session->assertCapabilities(...$options);
         }
 
         $result = $this->execute(new ImapCommand($command, $tokens));
@@ -715,6 +715,8 @@ class ImapConnection implements ConnectionInterface
                 fn (StoreModifierInterface $modifier) => $modifier->toImap(),
                 $modifiers,
             ));
+
+            $this->session->assertCapabilities(...$modifiers);
         }
 
         $tokens[] = $mode.'FLAGS'.($silent ? '.SILENT' : '');
@@ -729,7 +731,8 @@ class ImapConnection implements ConnectionInterface
         $response = $result->response();
         $responses = $result->responses();
 
-        $fetches = FetchedResponse::collect($responses)->forMessageSet($tokens[0], $identifier);
+        $fetches = FetchedResponse::groupByMessage($responses, $identifier)
+            ->forMessageSet($tokens[0], $identifier);
 
         $store = StoreResult::fromResponses($responses, $response, $fetches);
 
@@ -1002,7 +1005,7 @@ class ImapConnection implements ConnectionInterface
                 $modifiers,
             ));
 
-            $this->session->assertEnabled($modifiers);
+            $this->session->assertCapabilities(...$modifiers);
         }
 
         $result = $this->execute(new ImapCommand($identifier->command(ImapCommandName::Fetch), $tokens));

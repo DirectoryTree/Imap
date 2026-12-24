@@ -23,6 +23,7 @@ enum ImapResponseCode: string
     case Referral = 'REFERRAL';
     case TryCreate = 'TRYCREATE';
     case UidNext = 'UIDNEXT';
+    case UidRequired = 'UIDREQUIRED';
     case UidValidity = 'UIDVALIDITY';
     case Unseen = 'UNSEEN';
 }

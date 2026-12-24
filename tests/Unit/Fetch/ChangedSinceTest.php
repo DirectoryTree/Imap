@@ -15,10 +15,10 @@ test('it includes vanished when using uid fetch', function () {
     expect($modifier->toImap(ImapIdentifier::Uid))->toBe('CHANGEDSINCE 42 VANISHED');
 });
 
-test('it rejects vanished when using message number fetch', function () {
+test('it rejects vanished when fetching by sequence number', function () {
     $modifier = new ChangedSince(42, vanished: true);
 
-    expect(fn () => $modifier->toImap(ImapIdentifier::MessageNumber))
+    expect(fn () => $modifier->toImap(ImapIdentifier::SequenceNumber))
         ->toThrow(InvalidArgumentException::class);
 });
 

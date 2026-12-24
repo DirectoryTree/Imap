@@ -65,7 +65,7 @@ class SearchResult
     }
 
     /**
-     * Get the lowest matching UID or message number, if returned.
+     * Get the lowest matching UID or sequence number, if returned.
      */
     public function min(): ?int
     {
@@ -73,7 +73,7 @@ class SearchResult
     }
 
     /**
-     * Get the highest matching UID or message number, if returned.
+     * Get the highest matching UID or sequence number, if returned.
      */
     public function max(): ?int
     {
@@ -89,7 +89,7 @@ class SearchResult
     }
 
     /**
-     * Get UIDs or message numbers in the order returned by the server.
+     * Get UIDs or sequence numbers in the order returned by the server.
      */
     public function identifiers(): Identifiers
     {
@@ -149,6 +149,6 @@ class SearchResult
     {
         return strtoupper((string) $response->tokenAt(3)) === 'UID'
             ? ImapIdentifier::Uid
-            : ImapIdentifier::MessageNumber;
+            : ImapIdentifier::SequenceNumber;
     }
 }

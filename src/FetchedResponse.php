@@ -5,6 +5,8 @@ namespace DirectoryTree\Imap;
 use DirectoryTree\Imap\Collections\FetchedResponseCollection;
 use DirectoryTree\Imap\Collections\ResponseCollection;
 use DirectoryTree\Imap\Connection\Responses\UntaggedResponse;
+use DirectoryTree\Imap\Enums\ImapIdentifier;
+use DirectoryTree\Imap\Enums\ImapResponseType;
 
 class FetchedResponse
 {
@@ -39,11 +41,70 @@ class FetchedResponse
     }
 
     /**
-     * Get the message sequence number.
+     * Merge FETCH and UIDFETCH replies in order, keeping the latest value of each attribute.
+     *
+     * @see https://www.rfc-editor.org/rfc/rfc7162#section-3.2.10
      */
-    public function sequenceNumber(): int
+    public static function groupByMessage(ResponseCollection $responses, ImapIdentifier $identifier): FetchedResponseCollection
     {
-        return (int) $this->data->sequenceNumber();
+        $fetches = [];
+        $keysBySequence = [];
+
+        $updates = $responses->untagged(
+            ImapResponseType::Expunge,
+            ImapResponseType::Vanished,
+            ...ImapResponseType::FETCHES,
+        );
+
+        foreach ($updates as $response) {
+            if (! in_array($response->name(), ImapResponseType::FETCHES, true)) {
+                // Only live removals can shift the remaining message sequence numbers.
+                if ($response->is(ImapResponseType::Expunge) || ! Vanished::fromResponse($response)->earlier()) {
+                    $keysBySequence = [];
+                }
+
+                continue;
+            }
+
+            $data = FetchedMessageData::fromResponse($response);
+            $sequence = $data->sequenceNumber();
+
+            if ($sequence === null && $identifier === ImapIdentifier::SequenceNumber) {
+                continue;
+            }
+
+            $key = match ($identifier) {
+                ImapIdentifier::Uid => $data->uid() ?? $keysBySequence[$sequence] ?? null,
+                ImapIdentifier::SequenceNumber => $keysBySequence[$sequence] ?? count($fetches),
+            };
+
+            if ($key === null) {
+                continue;
+            }
+
+            if ($sequence !== null) {
+                $keysBySequence[$sequence] = $key;
+            }
+
+            if (isset($fetches[$key])) {
+                $data = $fetches[$key]->data()->merge($data);
+            }
+
+            $fetches[$key] = new static($response, $data);
+        }
+
+        return new FetchedResponseCollection($fetches);
+    }
+
+    /**
+     * Get the requested UID or sequence number, or null if the server omitted it.
+     */
+    public function identifier(ImapIdentifier $identifier): ?int
+    {
+        return match ($identifier) {
+            ImapIdentifier::Uid => $this->data->uid(),
+            ImapIdentifier::SequenceNumber => $this->data->sequenceNumber(),
+        };
     }
 
     /**

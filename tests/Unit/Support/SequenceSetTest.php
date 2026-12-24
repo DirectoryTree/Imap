@@ -23,7 +23,7 @@ test('large descending ranges can be read lazily', function () {
     expect($values->take(3)->all())->toBe([4294967295, 4294967294, 4294967293]);
 });
 
-test('it formats message numbers and ranges', function () {
+test('it formats sequence numbers and ranges', function () {
     expect(SequenceSet::format(5, 10))->toBe('5:10');
     expect(SequenceSet::format('5', '10'))->toBe('5:10');
     expect(SequenceSet::format(5, INF))->toBe('5:*');
