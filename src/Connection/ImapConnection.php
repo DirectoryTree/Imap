@@ -731,7 +731,8 @@ class ImapConnection implements ConnectionInterface
         $response = $result->response();
         $responses = $result->responses();
 
-        $fetches = FetchedResponse::collect($responses)->forMessageSet($tokens[0], $identifier);
+        $fetches = FetchedResponse::groupByMessage($responses, $identifier)
+            ->forMessageSet($tokens[0], $identifier);
 
         $store = StoreResult::fromResponses($responses, $response, $fetches);
 

@@ -42,12 +42,13 @@ test('uid fetch merges UIDFETCH attributes by UID without assigning sequence num
         ->and($result->responses()->fetches())->toHaveCount(4);
 });
 
-test('uid store keeps unsolicited UIDFETCH replies out of the requested messages', function () {
+test('uid store merges updates for the requested UID and preserves each UIDFETCH reply', function () {
     $connection = ImapConnection::fake([
         '* PREAUTH Ready',
         '* ENABLED UIDONLY',
         'TAG1 OK Enabled',
         'TAG2 OK Selected',
+        '* 7 UIDFETCH (FLAGS ())',
         '* 9 UIDFETCH (FLAGS (\Flagged))',
         '* 7 UIDFETCH (FLAGS (\Seen))',
         'TAG3 OK Stored',
@@ -60,11 +61,13 @@ test('uid store keeps unsolicited UIDFETCH replies out of the requested messages
     $fetches = FetchedResponse::collect($result->responses());
 
     expect($result->messages())->toHaveCount(1)
-        ->and($result->messages()->first()->uid())->toBe(7)
-        ->and($result->messages()->first()->flags())->toBe(['\Seen'])
+        ->and($result->messages()->find(7)->flags())->toBe(['\Seen'])
+        ->and($fetches)->toHaveCount(3)
         ->and($fetches[0]->response()->is(ImapResponseType::UidFetch))->toBeTrue()
-        ->and($fetches[0]->identifier(ImapIdentifier::Uid))->toBe(9)
         ->and($fetches[0]->identifier(ImapIdentifier::SequenceNumber))->toBeNull()
+        ->and($fetches[0]->data()->flags())->toBe([])
+        ->and($fetches[1]->identifier(ImapIdentifier::Uid))->toBe(9)
+        ->and($fetches[2]->data()->flags())->toBe(['\Seen'])
         ->and($fetches->forMessageSet('1:*', ImapIdentifier::SequenceNumber))->toBeEmpty();
 });
 

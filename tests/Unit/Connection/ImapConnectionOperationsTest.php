@@ -42,12 +42,13 @@ test('store supports adding removing and replacing flags', function (?string $mo
     'replace silently' => [null, true, 'FLAGS.SILENT'],
 ]);
 
-test('non silent store retains fetched messages and raw responses', function () {
+test('non silent store combines split message attributes and retains raw responses', function () {
     $stream = new FakeStream;
     $stream->feed([
         '* PREAUTH Welcome to IMAP',
         'TAG1 OK SELECT completed',
         '* 1 FETCH (UID 7 FLAGS (\\Seen))',
+        '* 1 FETCH (UID 7 MODSEQ (44))',
         'TAG2 OK STORE completed',
     ]);
 
@@ -61,7 +62,8 @@ test('non silent store retains fetched messages and raw responses', function () 
     expect($result->messages())->toHaveCount(1);
     expect($result->messages()[0]->uid())->toBe(7);
     expect($result->messages()[0]->flags())->toBe(['\\Seen']);
-    expect($result->responses())->toHaveCount(2);
+    expect($result->messages()[0]->modSequence())->toBe(44);
+    expect($result->responses())->toHaveCount(3);
     expect($result->modified()->all())->toBe([]);
 });
 
