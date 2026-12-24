@@ -154,7 +154,30 @@ test('fetch expands macros into valid data item lists', function (array|string $
     [['macro' => 'FAST', 'identifier' => 'UID'], 'FLAGS INTERNALDATE RFC822.SIZE UID', ' UID 42'],
 ]);
 
-test('sequence fetch accepts both request and response keys for peek and partial requests', function (string $request, string $attribute) {
+test('UID fetch combines equivalent header sections across replies', function () {
+    $connection = ImapConnection::fake([
+        '* PREAUTH Ready',
+        'TAG1 OK SELECT completed',
+        '* 1 FETCH (UID 7 BODY[HEADER.FIELDS ("Subject" From)] "first")',
+        '* 1 FETCH (BODY[HEADER.FIELDS (FROM SUBJECT)] "second")',
+        'TAG2 OK FETCH completed',
+    ]);
+    $connection->connect('imap.example.com');
+    $connection->select();
+
+    $item = 'BODY.PEEK[HEADER.FIELDS (SUBJECT FROM)]';
+    $result = $connection->fetch(7, $item);
+
+    expect($result->messages())->toHaveCount(1)
+        ->and($result->messages()->first()->get($item))->toBe('second')
+        ->and($result->messages()->first()->only($item)->toArray())->toBe([
+            'BODY[HEADER.FIELDS (FROM SUBJECT)]' => 'second',
+        ])
+        ->and($result->responses()->fetches())->toHaveCount(2)
+        ->and((string) $result->responses()->fetches()->first())->toContain('[HEADER.FIELDS ("Subject" From)]');
+});
+
+test('sequence fetch accepts request and response keys and returns normalized attributes', function (string $request, string $attribute, ?string $normalized = null) {
     $stream = new FakeStream;
     $stream->feed([
         '* PREAUTH Ready',
@@ -175,11 +198,13 @@ test('sequence fetch accepts both request and response keys for peek and partial
     $messages = $result->messages();
     expect($messages)->toHaveCount(1);
     $message = $messages[0];
+    $normalized ??= $attribute;
 
     expect($message->has($request))->toBeTrue();
     expect($message->get($request))->toBe('hello');
     expect($message->get($attribute))->toBe('hello');
-    expect($message->toArray())->toBe([$attribute => 'hello']);
+    expect($message->toArray())->toBe([$normalized => 'hello']);
+    expect($message->get($normalized))->toBe('hello');
 })->with([
     ['BODY.PEEK[]', 'BODY[]'],
     ['BODY.PEEK[TEXT]', 'BODY[TEXT]'],
@@ -187,7 +212,13 @@ test('sequence fetch accepts both request and response keys for peek and partial
     ['BODY.PEEK[TEXT]<0.5>', 'BODY[TEXT]<0>'],
     ['BODY[1]<10.5>', 'BODY[1]<10>'],
     ['BINARY.PEEK[1]<10.5>', 'BINARY[1]<10>'],
-    ['BODY.PEEK[HEADER.FIELDS (SUBJECT FROM)]', 'BODY[HEADER.FIELDS (SUBJECT FROM)]'],
+    ['BODY.PEEK[HEADER.FIELDS (SUBJECT FROM)]', 'BODY[HEADER.FIELDS (SUBJECT FROM)]', 'BODY[HEADER.FIELDS (FROM SUBJECT)]'],
+    ['BODY.PEEK[HEADER.FIELDS (Subject From)]', 'BODY[HEADER.FIELDS ("SUBJECT" FROM)]', 'BODY[HEADER.FIELDS (FROM SUBJECT)]'],
+    ['BODY.PEEK[HEADER.FIELDS (FROM "\"Subject\"")]', 'BODY[HEADER.FIELDS ("\"SUBJECT\"" FROM)]'],
+    ['BODY.PEEK[HEADER.FIELDS ("X-\\\\\\\\Trace" From)]', 'BODY[HEADER.FIELDS (FROM "X-\\\\\\\\TRACE")]'],
+    ['BODY.PEEK[HEADER.FIELDS (SUBJECT FROM)]', 'BODY[HEADER.FIELDS (FROM SUBJECT)]'],
+    ['BODY.PEEK[HEADER.FIELDS (SUBJECT FROM)]', "BODY[HEADER.FIELDS ({4}\r\nFROM SUBJECT)]", 'BODY[HEADER.FIELDS (FROM SUBJECT)]'],
+    ['BODY.PEEK[1.2.HEADER.FIELDS.NOT ("To" Cc)]<10.5>', 'BODY[1.2.HEADER.FIELDS.NOT (CC TO)]<10>'],
 ]);
 
 test('message operations accept raw sequence sets', function (string $method, array $arguments, string $command) {
