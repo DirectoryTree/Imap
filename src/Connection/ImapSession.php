@@ -104,8 +104,7 @@ class ImapSession
     public function isSelected(SelectionResult $selection): bool
     {
         return $this->state === ImapSessionState::Selected
-            && $this->selection === $selection->responses()->last()
-            && $this->responses()->untagged(ImapResponseType::Bye)->isEmpty();
+            && $this->selection === $selection->responses()->last();
     }
 
     /**
@@ -201,9 +200,9 @@ class ImapSession
             $this->state = ImapSessionState::Authenticated;
         }
 
-        if ($this->state === ImapSessionState::Selected
-            && $response->isOk()
-            && $response->code()?->is(ImapResponseCode::Closed)) {
+        $closed = $response->isOk() && $response->code()?->is(ImapResponseCode::Closed);
+
+        if ($this->state === ImapSessionState::Selected && ($closed || $response->is(ImapResponseType::Bye))) {
             $this->state = ImapSessionState::Deselected;
         }
 
