@@ -193,6 +193,11 @@ interface ConnectionInterface
     public function examine(string $folder = 'INBOX', OptionInterface ...$options): SelectionResult;
 
     /**
+     * Determine whether this SELECT or EXAMINE result still represents the active mailbox.
+     */
+    public function isSelected(SelectionResult $selection): bool;
+
+    /**
      * Request a checkpoint of the selected mailbox on IMAP4rev1.
      *
      * @see https://www.rfc-editor.org/rfc/rfc3501#section-6.4.1

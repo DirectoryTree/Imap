@@ -469,6 +469,14 @@ class ImapConnection implements ConnectionInterface
     /**
      * {@inheritDoc}
      */
+    public function isSelected(SelectionResult $selection): bool
+    {
+        return $this->connected() && $this->session->isSelected($selection);
+    }
+
+    /**
+     * {@inheritDoc}
+     */
     public function check(): TaggedResponse
     {
         return $this->execute(new ImapCommand(ImapCommandName::Check))->response();

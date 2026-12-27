@@ -91,6 +91,76 @@ test('search stops if the server closes the mailbox during a capability lookup',
     expect($connection->connected())->toBeTrue();
 });
 
+test('only the latest successful selection is current, even when reopening the same mailbox', function (): void {
+    $connection = ImapConnection::fake([
+        '* PREAUTH Ready',
+        'TAG1 OK Selected',
+        'TAG2 OK NOOP completed',
+        'TAG3 OK Selected',
+        '* OK [CLOSED] Previous mailbox closed',
+        'TAG4 OK [READ-ONLY] Examined',
+    ]);
+    $connection->connect('imap.example.com');
+
+    $inbox = $connection->select();
+    $connection->noop();
+
+    expect($connection->isSelected($inbox))->toBeTrue();
+
+    $archive = $connection->select('Archive');
+
+    expect($connection->isSelected($inbox))->toBeFalse();
+    expect($connection->isSelected($archive))->toBeTrue();
+
+    $examined = $connection->examine('Archive');
+
+    expect($connection->isSelected($archive))->toBeFalse();
+    expect($connection->isSelected($examined))->toBeTrue();
+});
+
+test('a selection belongs only to the connection and session that opened it', function (): void {
+    $first = ImapConnection::fake(['* PREAUTH Ready', 'TAG1 OK Selected']);
+    $second = ImapConnection::fake(['* PREAUTH Ready', 'TAG1 OK Selected']);
+    $first->connect('imap.example.com');
+    $second->connect('imap.example.com');
+
+    $selection = $first->select();
+    $second->select();
+
+    expect($second->isSelected($selection))->toBeFalse();
+
+    $first->disconnect();
+    expect($first->isSelected($selection))->toBeFalse();
+
+    $first->stream()->feed(['* PREAUTH Ready', 'TAG2 OK Selected']);
+    $first->connect('imap.example.com');
+    $first->select();
+
+    expect($first->isSelected($selection))->toBeFalse();
+});
+
+test('listeners see a selection end as soon as CLOSED arrives during NOOP', function (): void {
+    $connection = ImapConnection::fake([
+        '* PREAUTH Ready',
+        'TAG1 OK Selected',
+        '* 4 EXISTS',
+        '* OK [CLOSED] Mailbox closed',
+        'TAG2 OK NOOP completed',
+    ]);
+    $connection->connect('imap.example.com');
+    $selection = $connection->select();
+
+    $observed = [];
+    $connection->listen(function () use ($connection, $selection, &$observed): void {
+        $observed[] = $connection->isSelected($selection);
+    });
+
+    $connection->noop();
+
+    expect($observed)->toBe([true, false, false]);
+    expect($connection->isSelected($selection))->toBeFalse();
+});
+
 test('a NO response to the first selection still ends the window for ENABLE', function () {
     $connection = ImapConnection::fake(['* PREAUTH Ready', 'TAG1 NO Mailbox unavailable']);
     $connection->connect('imap.example.com');
@@ -109,9 +179,10 @@ test('a NO response to a mailbox switch clears the selection and does not allow 
         'TAG4 OK CHECK completed',
     ]);
     $connection->connect('imap.example.com');
-    $connection->select();
+    $selection = $connection->select();
 
     expect(fn () => $connection->{$method}('Missing'))->toThrow(ImapCommandException::class);
+    expect($connection->isSelected($selection))->toBeFalse();
     expect(fn () => $connection->check())->toThrow(LogicException::class, 'CHECK');
     expect(fn () => $connection->enable('QRESYNC'))->toThrow(LogicException::class, 'ENABLE');
     $connection->stream()->assertNotWritten('TAG3');
@@ -128,9 +199,10 @@ test('a BAD response to a mailbox switch preserves the current selection', funct
         'TAG3 OK CHECK completed',
     ]);
     $connection->connect('imap.example.com');
-    $connection->select('INBOX');
+    $selection = $connection->select('INBOX');
 
     expect(fn () => $connection->{$method}('Archive'))->toThrow(ImapCommandException::class);
+    expect($connection->isSelected($selection))->toBeTrue();
     expect($connection->check()->successful())->toBeTrue();
 })->with(['select', 'examine']);
 
@@ -143,11 +215,13 @@ test('leaving a mailbox requires success and never reopens ENABLE', function (st
         'TAG4 OK CREATE completed',
     ]);
     $connection->connect('imap.example.com');
-    $connection->examine();
+    $selection = $connection->examine();
 
     expect(fn () => $connection->enable('QRESYNC'))->toThrow(LogicException::class);
     expect(fn () => $connection->{$method}())->toThrow(ImapCommandException::class);
+    expect($connection->isSelected($selection))->toBeTrue();
     expect($connection->{$method}()->successful())->toBeTrue();
+    expect($connection->isSelected($selection))->toBeFalse();
 
     expect(fn () => $connection->enable('QRESYNC'))->toThrow(LogicException::class);
     expect(fn () => $connection->expunge())->toThrow(LogicException::class);
@@ -185,9 +259,10 @@ test('an unsolicited CLOSED during IDLE leaves the mailbox without reopening ENA
         'TAG2 OK IDLE completed',
     ]);
     $connection->connect('imap.example.com');
-    $connection->select();
+    $selection = $connection->select();
     $connection->idle()->finish();
 
+    expect($connection->isSelected($selection))->toBeFalse();
     expect(fn () => $connection->check())->toThrow(LogicException::class, 'CHECK');
     expect(fn () => $connection->enable('QRESYNC'))->toThrow(LogicException::class, 'ENABLE');
     $connection->stream()->assertNotWritten('TAG3');
@@ -224,6 +299,7 @@ test('a command can return its collected replies after the server closes the ses
     $selection = $connection->select();
 
     expect($selection->exists())->toBe(3);
+    expect($connection->isSelected($selection))->toBeFalse();
     expect($connection->connected())->toBeFalse();
     expect(fn () => $connection->noop())->toThrow(ImapConnectionClosedException::class, '* BYE Server shutting down');
 });

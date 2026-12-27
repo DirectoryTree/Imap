@@ -14,6 +14,7 @@ use DirectoryTree\Imap\Enums\ImapResponseType;
 use DirectoryTree\Imap\Enums\ImapSessionState;
 use DirectoryTree\Imap\Exceptions\ImapResponseException;
 use DirectoryTree\Imap\RequiresEnablementInterface;
+use DirectoryTree\Imap\SelectionResult;
 use DirectoryTree\Imap\UsesSequenceNumbersInterface;
 use InvalidArgumentException;
 use LogicException;
@@ -43,6 +44,11 @@ class ImapSession
      * The current authentication and mailbox selection state.
      */
     protected ImapSessionState $state = ImapSessionState::NotAuthenticated;
+
+    /**
+     * The reply that confirmed the last successful SELECT or EXAMINE.
+     */
+    protected ?TaggedResponse $selection = null;
 
     /**
      * Start a fresh session before reading the server greeting.
@@ -90,6 +96,15 @@ class ImapSession
     public function capabilities(): Capabilities
     {
         return $this->capabilities;
+    }
+
+    /**
+     * Compare the reply objects because two connections can use the same command tag.
+     */
+    public function isSelected(SelectionResult $selection): bool
+    {
+        return $this->state === ImapSessionState::Selected
+            && $this->selection === $selection->responses()->last();
     }
 
     /**
@@ -214,10 +229,11 @@ class ImapSession
         }
 
         if ($successful) {
-            $this->capabilities = match ($name) {
-                ImapCommandName::Login, ImapCommandName::Authenticate => Capabilities::fromResponse($response),
-                ImapCommandName::StartTls => Capabilities::unknown(),
-                default => $this->capabilities,
+            match ($name) {
+                ImapCommandName::Select, ImapCommandName::Examine => $this->selection = $response,
+                ImapCommandName::Login, ImapCommandName::Authenticate => $this->capabilities = Capabilities::fromResponse($response),
+                ImapCommandName::StartTls => $this->capabilities = Capabilities::unknown(),
+                default => null,
             };
         }
     }
