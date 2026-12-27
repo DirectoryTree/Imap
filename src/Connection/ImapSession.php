@@ -104,7 +104,8 @@ class ImapSession
     public function isSelected(SelectionResult $selection): bool
     {
         return $this->state === ImapSessionState::Selected
-            && $this->selection === $selection->responses()->last();
+            && $this->selection === $selection->responses()->last()
+            && $this->responses()->untagged(ImapResponseType::Bye)->isEmpty();
     }
 
     /**
