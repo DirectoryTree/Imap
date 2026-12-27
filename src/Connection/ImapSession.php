@@ -99,7 +99,7 @@ class ImapSession
     }
 
     /**
-     * Compare the reply objects because two connections can use the same command tag.
+     * Determine whether the given mailbox selection is still active.
      */
     public function isSelected(SelectionResult $selection): bool
     {

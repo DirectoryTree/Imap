@@ -139,12 +139,12 @@ test('a selection belongs only to the connection and session that opened it', fu
     expect($first->isSelected($selection))->toBeFalse();
 });
 
-test('listeners see a selection end as soon as CLOSED arrives during NOOP', function (): void {
+test('listeners see the selection end on CLOSED or BYE during NOOP', function (string $response): void {
     $connection = ImapConnection::fake([
         '* PREAUTH Ready',
         'TAG1 OK Selected',
         '* 4 EXISTS',
-        '* OK [CLOSED] Mailbox closed',
+        $response,
         'TAG2 OK NOOP completed',
     ]);
     $connection->connect('imap.example.com');
@@ -159,7 +159,10 @@ test('listeners see a selection end as soon as CLOSED arrives during NOOP', func
 
     expect($observed)->toBe([true, false, false]);
     expect($connection->isSelected($selection))->toBeFalse();
-});
+})->with([
+    'CLOSED' => '* OK [CLOSED] Mailbox closed',
+    'BYE' => '* BYE Server shutting down',
+]);
 
 test('a NO response to the first selection still ends the window for ENABLE', function () {
     $connection = ImapConnection::fake(['* PREAUTH Ready', 'TAG1 NO Mailbox unavailable']);
