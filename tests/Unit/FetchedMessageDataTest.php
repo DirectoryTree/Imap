@@ -270,6 +270,19 @@ test('merging partial updates preserves omitted attributes without mutating the 
     expect($original->has('MODSEQ'))->toBeFalse();
 });
 
+test('scalar modification sequences retain the same list format as FETCH responses', function () {
+    $data = new FetchedMessageData(['modseq' => 42]);
+    $merged = $data->merge(['MODSEQ' => '43']);
+    $cleared = $merged->merge(['MODSEQ' => null]);
+
+    expect($data->modSequence())->toBe(42)
+        ->and($data->get('MODSEQ'))->toBe([42])
+        ->and($merged->modSequence())->toBe(43)
+        ->and($merged->toArray())->toBe(['MODSEQ' => [43]])
+        ->and($cleared->modSequence())->toBeNull()
+        ->and($cleared->get('MODSEQ', 'missing'))->toBeNull();
+});
+
 test('merging numeric attributes preserves nulls and custom identifiers', function () {
     $data = new FetchedMessageData(['uid' => '7', 'X-ID' => '00042']);
 
