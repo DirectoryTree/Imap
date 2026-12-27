@@ -228,7 +228,7 @@ class FetchedMessageData
         return match (true) {
             is_null($value), $value instanceof Nil => null,
             $key === 'UID', $key === 'RFC822.SIZE', str_starts_with($key, 'BINARY.SIZE[') => (int) $this->value($value),
-            $key === 'MODSEQ' => array_map('intval', $this->value($value)),
+            $key === 'MODSEQ' => array_map('intval', (array) $this->value($value)),
             default => $value,
         };
     }
