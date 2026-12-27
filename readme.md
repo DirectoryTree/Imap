@@ -426,6 +426,21 @@ $connection->examine('Archive');
 $uids = $connection->search(['FLAGGED'])->identifiers();
 ```
 
+If several parts of your application share a connection, use `isSelected()`
+to check whether a previous `select()` or `examine()` result is still current.
+The check runs locally. Opening the same mailbox again also replaces the
+previous selection.
+
+```php
+$inbox = $connection->select('INBOX');
+
+$connection->examine('Archive');
+
+if (! $connection->isSelected($inbox)) {
+    $inbox = $connection->select('INBOX');
+}
+```
+
 If the server rejects the switch with `NO`, it has already closed the
 previous mailbox. Open a mailbox again before searching. A `BAD` reply
 leaves the previous selection in place.
