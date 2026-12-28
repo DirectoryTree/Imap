@@ -318,6 +318,34 @@ test('idle responses retain distinct generator keys across continuation', functi
     ]);
 });
 
+test('idle waits only once for an update when the mailbox is quiet', function () {
+    $stream = new class extends FakeStream
+    {
+        public int $timedOutReads = 0;
+
+        public function fgets(): string|false
+        {
+            $line = parent::fgets();
+
+            if ($line === false) {
+                $this->timedOutReads++;
+            }
+
+            return $line;
+        }
+    };
+    $stream->feed(['* PREAUTH Ready', '+ idling'])->timeoutWhenEmpty();
+    $connection = new ImapConnection($stream);
+    $connection->connect('localhost');
+    $session = $connection->idle();
+
+    expect(fn () => $session->responses(30)->current())->toThrow(ImapConnectionTimedOutException::class);
+    expect($stream->timedOutReads)->toBe(1);
+    expect($session->active())->toBeTrue();
+
+    $connection->disconnect();
+});
+
 test('idle can finish after a read timeout without losing queued changes', function () {
     $stream = new FakeStream;
     $stream->open();

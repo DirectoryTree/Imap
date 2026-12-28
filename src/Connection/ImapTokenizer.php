@@ -174,11 +174,6 @@ class ImapTokenizer
             $offset = max($offset, $length);
             $data = $this->stream->fgets();
 
-            // Retry once in case the stream paused in the middle of a line.
-            if ($data === '') {
-                $data = $this->stream->fgets();
-            }
-
             if ($data === false || $data === '') {
                 return null;
             }
@@ -201,9 +196,6 @@ class ImapTokenizer
     protected function readToken(bool $allowBrackets): ?Token
     {
         $this->skipWhitespace();
-
-        // Retry if whitespace scanning stopped after an empty read.
-        $this->fillBuffer(1);
 
         $char = $this->peek();
 

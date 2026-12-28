@@ -289,7 +289,7 @@ test('tokenizer stops filling the buffer when the stream returns an empty string
 
         public function fgets(): string|false
         {
-            if ($this->reads++ > 1) {
+            if (++$this->reads > 1) {
                 throw new RuntimeException('The tokenizer continued reading after an empty stream read');
             }
 
@@ -302,7 +302,7 @@ test('tokenizer stops filling the buffer when the stream returns an empty string
     $tokenizer = new ImapTokenizer($stream);
 
     expect($tokenizer->nextToken())->toBeNull();
-    expect($stream->reads)->toBe(2);
+    expect($stream->reads)->toBe(1);
 });
 
 test('tokenizer does not treat zero stream data as empty', function () {
@@ -632,27 +632,20 @@ test('tokenizer leaves numeric token delimiters for the next token', function (s
     ["{0}\r\n", new Literal('')],
 ]);
 
-test('tokenizer retries a temporary empty read before returning a token', function () {
+test('tokenizer stops at an empty read and resumes on the next call', function (array $chunks) {
     $stream = new FakeStream;
     $stream->open();
-    $stream->feedRaw(['', "ATOM\r\n"]);
+    $stream->feedRaw($chunks)->feed('ATOM');
 
     $tokenizer = new ImapTokenizer($stream);
 
+    expect($tokenizer->nextToken())->toBeNull();
     expect($tokenizer->nextToken())->toEqual(new Atom('ATOM'));
     expect($tokenizer->nextToken())->toBeInstanceOf(Crlf::class);
-});
-
-test('tokenizer retries a temporary empty read after consuming whitespace', function () {
-    $stream = new FakeStream;
-    $stream->open();
-    $stream->feedRaw([" \t", '', "ATOM\r\n"]);
-
-    $tokenizer = new ImapTokenizer($stream);
-
-    expect($tokenizer->nextToken())->toEqual(new Atom('ATOM'));
-    expect($tokenizer->nextToken())->toBeInstanceOf(Crlf::class);
-});
+})->with([
+    'before a token' => [['']],
+    'after whitespace' => [[" \t", '']],
+]);
 
 test('tokenizer resumes after consecutive empty reads', function () {
     $stream = new FakeStream;
@@ -661,6 +654,7 @@ test('tokenizer resumes after consecutive empty reads', function () {
 
     $tokenizer = new ImapTokenizer($stream);
 
+    expect($tokenizer->nextToken())->toBeNull();
     expect($tokenizer->nextToken())->toBeNull();
     expect($tokenizer->nextToken())->toEqual(new Atom('ATOM'));
     expect($tokenizer->nextToken())->toBeInstanceOf(Crlf::class);
