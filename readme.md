@@ -894,6 +894,28 @@ For a single message, `uid()` returns its UID in the **destination** mailbox
 when the server supplies a `COPYUID` response. Otherwise, it returns `null`.
 Both commands leave the source mailbox selected.
 
+For several messages, use `uidMap()` to see which UID each message received
+in the destination mailbox. Suppose UID 8 was deleted just before the copy
+and the server returned `[COPYUID 777 7,9:10 41:43]`.
+
+```php
+$result = $connection->copy([7, 8, 9, 10], 'Archive');
+
+$result->uidValidity(); // 777
+
+foreach ($result->uidMap() as $sourceUid => $destinationUid) {
+    echo "$sourceUid -> $destinationUid", PHP_EOL;
+}
+
+// 7 -> 41
+// 9 -> 42
+// 10 -> 43
+```
+
+The mapping comes from the server's reply, so UID 8 is skipped. You can
+iterate over large ranges one pair at a time. If the server omits `COPYUID`,
+`uidValidity()` returns `null` and `uidMap()` yields no pairs.
+
 ### Appending a Message
 
 You can import an existing `.eml` file into a mailbox with `append()`. For
