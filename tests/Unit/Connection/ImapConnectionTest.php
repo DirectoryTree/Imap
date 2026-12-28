@@ -671,11 +671,11 @@ test('only implicit logout suppresses listener errors', function (bool $explicit
     expect($stream->opened())->toBeFalse();
 })->with(['explicit' => true, 'implicit' => false]);
 
-test('logout preserves a listener exception on the tagged response after BYE', function () {
+test('logout preserves a listener exception on the tagged response after BYE', function (string $exceptionClass) {
     $connection = ImapConnection::fake(['* OK Welcome', '* BYE Logging out', 'TAG1 OK Logged out']);
     $connection->connect('localhost');
 
-    $exception = new ImapResponseException('Listener failed');
+    $exception = new $exceptionClass('Listener failed');
     $connection->listen(function (ResponseReceived $event) use ($exception) {
         if ($event->response instanceof TaggedResponse) {
             throw $exception;
@@ -683,10 +683,13 @@ test('logout preserves a listener exception on the tagged response after BYE', f
     });
 
     expect(fn () => $connection->logout())
-        ->toThrow(fn (ImapResponseException $e) => expect($e)->toBe($exception));
+        ->toThrow(fn (Exception $e) => expect($e)->toBe($exception));
 
     expect($connection->connected())->toBeFalse();
-});
+})->with([
+    ImapResponseException::class,
+    ImapConnectionClosedException::class,
+]);
 
 test('logout success', function () {
     $stream = new FakeStream;

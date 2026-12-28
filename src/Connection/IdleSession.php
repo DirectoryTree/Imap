@@ -7,6 +7,7 @@ use DirectoryTree\Imap\Collections\ResponseCollection;
 use DirectoryTree\Imap\Connection\Responses\ContinuationResponse;
 use DirectoryTree\Imap\Connection\Responses\Response;
 use DirectoryTree\Imap\Connection\Responses\UntaggedResponse;
+use DirectoryTree\Imap\Connection\Streams\ReadDeadlineInterface;
 use DirectoryTree\Imap\Connection\Streams\StreamInterface;
 use DirectoryTree\Imap\Enums\ImapResponseType;
 use DirectoryTree\Imap\Exceptions\ImapCommandException;
@@ -185,6 +186,10 @@ class IdleSession
                 throw new ImapConnectionTimedOutException('IDLE session timed out');
             }
 
+            if ($this->stream instanceof ReadDeadlineInterface) {
+                $this->stream->setReadDeadline($this->deadline);
+            }
+
             $response = ($this->read)();
         } catch (ImapConnectionTimedOutException $e) {
             if ($this->active && ! $this->ready) {
@@ -198,6 +203,10 @@ class IdleSession
             $this->connection->disconnect();
 
             throw $e;
+        } finally {
+            if ($this->stream instanceof ReadDeadlineInterface) {
+                $this->stream->setReadDeadline(null);
+            }
         }
 
         if ($response instanceof ContinuationResponse) {

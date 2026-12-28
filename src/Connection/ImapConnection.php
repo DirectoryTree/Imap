@@ -10,6 +10,7 @@ use DirectoryTree\Imap\Collections\ResponseCollection;
 use DirectoryTree\Imap\Connection\Events\ResponseReceived;
 use DirectoryTree\Imap\Connection\Loggers\LoggerInterface;
 use DirectoryTree\Imap\Connection\Responses\ContinuationResponse;
+use DirectoryTree\Imap\Connection\Responses\Data\Data;
 use DirectoryTree\Imap\Connection\Responses\Response;
 use DirectoryTree\Imap\Connection\Responses\TaggedResponse;
 use DirectoryTree\Imap\Connection\Responses\UntaggedResponse;
@@ -1216,12 +1217,6 @@ class ImapConnection implements ConnectionInterface
                     return $response;
                 }
             }
-        } catch (ImapException $e) {
-            if (! $bye || ! $this->connected()) {
-                throw $e;
-            }
-
-            throw new ImapConnectionClosedException((string) $bye, previous: $e);
         } finally {
             if ($bye) {
                 $this->disconnect();
@@ -1238,7 +1233,20 @@ class ImapConnection implements ConnectionInterface
             throw new LogicException('No parser instance set');
         }
 
-        while ($reply = $this->parser->next()) {
+        while (true) {
+            try {
+                $reply = $this->nextReply();
+            } catch (ImapException $e) {
+                // Preserve the server's shutdown reason without masking listener or logger failures.
+                $bye = $this->session->responses()->untagged(ImapResponseType::Bye)->first();
+
+                if ($bye) {
+                    throw new ImapConnectionClosedException((string) $bye, previous: $e);
+                }
+
+                throw $e;
+            }
+
             try {
                 $this->logger?->received($reply);
 
@@ -1258,6 +1266,16 @@ class ImapConnection implements ConnectionInterface
 
                 throw $e;
             }
+        }
+    }
+
+    /**
+     * Read the next parsed value or report why the stream stopped.
+     */
+    protected function nextReply(): Data|Token|Response
+    {
+        if ($reply = $this->parser->next()) {
+            return $reply;
         }
 
         $meta = $this->stream->meta();
