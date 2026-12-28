@@ -11,6 +11,7 @@ use DirectoryTree\Imap\Connection\Events\ResponseReceived;
 use DirectoryTree\Imap\Connection\Responses\TaggedResponse;
 use DirectoryTree\Imap\Connection\Responses\UntaggedResponse;
 use DirectoryTree\Imap\Enums\ImapIdentifier;
+use DirectoryTree\Imap\Enums\ImapThreadAlgorithm;
 use DirectoryTree\Imap\ExpungeResult;
 use DirectoryTree\Imap\Fetch\ModifierInterface as FetchModifierInterface;
 use DirectoryTree\Imap\FetchResult;
@@ -20,6 +21,7 @@ use DirectoryTree\Imap\Selection\OptionInterface;
 use DirectoryTree\Imap\SelectionResult;
 use DirectoryTree\Imap\Store\ModifierInterface as StoreModifierInterface;
 use DirectoryTree\Imap\StoreResult;
+use DirectoryTree\Imap\ThreadResult;
 use DirectoryTree\Imap\TransferResult;
 use Generator;
 use SensitiveParameter;
@@ -157,6 +159,15 @@ interface ConnectionInterface
      * @see https://datatracker.ietf.org/doc/html/rfc5256
      */
     public function sort(ImapSort $sort, array $criteria, string $charset = 'UTF-8', ImapIdentifier $identifier = ImapIdentifier::Uid): SearchResult;
+
+    /**
+     * Group matching messages into conversations, using UIDs by default.
+     *
+     * @param  array<string|array{string, string}|ImapCommandArgument>  $criteria
+     *
+     * @see https://www.rfc-editor.org/rfc/rfc5256.html#section-3
+     */
+    public function thread(ImapThreadAlgorithm $algorithm, array $criteria, string $charset = 'UTF-8', ImapIdentifier $identifier = ImapIdentifier::Uid): ThreadResult;
 
     /**
      * Exchange client and server identification information.

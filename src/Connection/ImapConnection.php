@@ -20,6 +20,7 @@ use DirectoryTree\Imap\Enums\ImapCommandName;
 use DirectoryTree\Imap\Enums\ImapIdentifier;
 use DirectoryTree\Imap\Enums\ImapRedaction;
 use DirectoryTree\Imap\Enums\ImapResponseType;
+use DirectoryTree\Imap\Enums\ImapThreadAlgorithm;
 use DirectoryTree\Imap\Exceptions\Exception as ImapException;
 use DirectoryTree\Imap\Exceptions\ImapCapabilityException;
 use DirectoryTree\Imap\Exceptions\ImapCommandException;
@@ -38,6 +39,7 @@ use DirectoryTree\Imap\SelectionResult;
 use DirectoryTree\Imap\Store\ModifierInterface as StoreModifierInterface;
 use DirectoryTree\Imap\StoreResult;
 use DirectoryTree\Imap\Support\SequenceSet;
+use DirectoryTree\Imap\ThreadResult;
 use DirectoryTree\Imap\TransferResult;
 use Generator;
 use InvalidArgumentException;
@@ -848,6 +850,26 @@ class ImapConnection implements ConnectionInterface
         ]));
 
         return SearchResult::fromSort($result->responses());
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    public function thread(ImapThreadAlgorithm $algorithm, array $criteria, string $charset = 'UTF-8', ImapIdentifier $identifier = ImapIdentifier::Uid): ThreadResult
+    {
+        if (! $criteria) {
+            throw new InvalidArgumentException('At least one search criterion is required.');
+        }
+
+        $this->capabilities()->require("THREAD={$algorithm->value}");
+
+        $result = $this->execute(new ImapCommand($identifier->command(ImapCommandName::Thread), [
+            $algorithm->value,
+            CommandArgumentFormatter::charset($charset),
+            ...$criteria,
+        ]));
+
+        return new ThreadResult($result->responses());
     }
 
     /**

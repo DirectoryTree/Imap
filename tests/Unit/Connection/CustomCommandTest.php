@@ -74,7 +74,7 @@ test('custom commands can declare when they use message sequence numbers', funct
     $connection->enable('UIDONLY');
     $connection->select();
 
-    $command = new class('THREAD', ['REFERENCES', 'UTF-8', 'ALL']) extends CustomCommand implements UsesSequenceNumbersInterface
+    $command = new class('X-TEST') extends CustomCommand implements UsesSequenceNumbersInterface
     {
         public function usesSequenceNumbers(): bool
         {
@@ -128,7 +128,7 @@ test('custom command names must be a single unreserved atom', function (string $
 
     expect(fn () => $connection->custom(new CustomCommand($name)))->toThrow(InvalidArgumentException::class);
     $connection->stream()->assertNotWritten('TAG');
-})->with(['', 'login', 'sElEcT', 'UID', 'UID FETCH', 'unauthenticate', 'X-TEST arg', "X-TEST\r\nTAG2 NOOP"]);
+})->with(['', 'login', 'sElEcT', 'UID', 'UID FETCH', 'THREAD', 'UID THREAD', 'unauthenticate', 'X-TEST arg', "X-TEST\r\nTAG2 NOOP"]);
 
 test('rejected sensitive custom command tokens are hidden in stack traces', function (string|array $token) {
     $connection = ImapConnection::fake(['* PREAUTH Ready']);
