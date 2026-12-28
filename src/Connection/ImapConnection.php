@@ -837,19 +837,37 @@ class ImapConnection implements ConnectionInterface
     /**
      * {@inheritDoc}
      */
-    public function sort(ImapSort $sort, array $criteria, string $charset = 'UTF-8', ImapIdentifier $identifier = ImapIdentifier::Uid): SearchResult
+    public function sort(ImapSort $sort, array $criteria, string $charset = 'UTF-8', ImapIdentifier $identifier = ImapIdentifier::Uid, array $return = []): SearchResult
     {
         if (! $criteria) {
             throw new InvalidArgumentException('At least one search criterion is required.');
         }
 
+        $tokens = [];
+
+        if ($return) {
+            $return = array_map('strtoupper', $return);
+
+            if (array_diff($return, ['MIN', 'MAX', 'COUNT', 'ALL'])) {
+                throw new InvalidArgumentException('SORT return options must be MIN, MAX, COUNT or ALL.');
+            }
+
+            $this->capabilities()->require('ESORT');
+
+            $tokens[] = 'RETURN';
+            $tokens[] = CommandArgumentFormatter::list($return);
+        }
+
         $result = $this->execute(new ImapCommand($identifier->command(ImapCommandName::Sort), [
+            ...$tokens,
             "({$sort->toImap()})",
             CommandArgumentFormatter::charset($charset),
             ...$criteria,
         ]));
 
-        return SearchResult::fromSort($result->responses());
+        return $return
+            ? SearchResult::fromSearch($result->responses(), $result->command()->tag(), $identifier, $return)
+            : SearchResult::fromSort($result->responses());
     }
 
     /**

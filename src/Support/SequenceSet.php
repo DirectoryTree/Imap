@@ -108,7 +108,10 @@ class SequenceSet
     }
 
     /**
-     * Parse a numeric IMAP sequence set without expanding its ranges in memory.
+     * Expand each range in ascending order without reordering the groups in the set.
+     *
+     * @see https://www.rfc-editor.org/rfc/rfc5267#section-3.2
+     * @see https://www.rfc-editor.org/rfc/rfc4315#section-3
      */
     public static function parse(string $set): Identifiers
     {
@@ -118,21 +121,13 @@ class SequenceSet
             }
 
             foreach (explode(',', $set) as $sequence) {
-                if (! str_contains($sequence, ':')) {
-                    yield (int) $sequence;
+                $bounds = array_map('intval', explode(':', $sequence, 2));
 
-                    continue;
-                }
+                $start = min($bounds);
+                $end = max($bounds);
 
-                [$start, $end] = array_map('intval', explode(':', $sequence, 2));
-                $step = $start <= $end ? 1 : -1;
-
-                for ($value = $start; ; $value += $step) {
+                for ($value = $start; $value <= $end; $value++) {
                     yield $value;
-
-                    if ($value === $end) {
-                        break;
-                    }
                 }
             }
         });

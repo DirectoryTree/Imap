@@ -155,10 +155,12 @@ interface ConnectionInterface
      * Get matching message identifiers in the requested sort order, using UIDs by default.
      *
      * @param  array<string|array{string, string}|ImapCommandArgument>  $criteria
+     * @param  list<string>  $return  Sort return options (MIN, MAX, COUNT, ALL). Requires ESORT.
      *
+     * @see https://www.rfc-editor.org/rfc/rfc5267#section-3.1
      * @see https://datatracker.ietf.org/doc/html/rfc5256
      */
-    public function sort(ImapSort $sort, array $criteria, string $charset = 'UTF-8', ImapIdentifier $identifier = ImapIdentifier::Uid): SearchResult;
+    public function sort(ImapSort $sort, array $criteria, string $charset = 'UTF-8', ImapIdentifier $identifier = ImapIdentifier::Uid, array $return = []): SearchResult;
 
     /**
      * Group matching messages into conversations, using UIDs by default.

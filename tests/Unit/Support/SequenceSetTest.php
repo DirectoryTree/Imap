@@ -3,11 +3,11 @@
 use DirectoryTree\Imap\Identifiers;
 use DirectoryTree\Imap\Support\SequenceSet;
 
-test('it parses individual values and ascending and descending ranges', function () {
+test('it expands each range in ascending order and preserves group order', function () {
     $values = SequenceSet::parse('1:3,9:7,5:5,4294967294:4294967295');
 
     expect($values)->toBeInstanceOf(Identifiers::class);
-    expect($values->all())->toBe([1, 2, 3, 9, 8, 7, 5, 4294967294, 4294967295]);
+    expect($values->all())->toBe([1, 2, 3, 7, 8, 9, 5, 4294967294, 4294967295]);
 });
 
 test('large ranges can be read lazily more than once', function () {
@@ -17,10 +17,10 @@ test('large ranges can be read lazily more than once', function () {
     expect($values->take(3)->all())->toBe([1, 2, 3]);
 });
 
-test('large descending ranges can be read lazily', function () {
+test('large reversed ranges expand lazily from the lower bound', function () {
     $values = SequenceSet::parse('4294967295:1');
 
-    expect($values->take(3)->all())->toBe([4294967295, 4294967294, 4294967293]);
+    expect($values->take(3)->all())->toBe([1, 2, 3]);
 });
 
 test('it formats sequence numbers and ranges', function () {

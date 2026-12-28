@@ -5,6 +5,9 @@ use DirectoryTree\Imap\Connection\Events\ResponseReceived;
 use DirectoryTree\Imap\Connection\Responses\UntaggedResponse;
 use DirectoryTree\Imap\Enums\ImapRedaction;
 use DirectoryTree\Imap\Enums\ImapSessionState;
+use DirectoryTree\Imap\Enums\ImapSortKey;
+use DirectoryTree\Imap\ImapSort;
+use DirectoryTree\Imap\ImapSortCriterion;
 use DirectoryTree\Imap\Selection\CondStore;
 use DirectoryTree\Imap\Selection\QuickResync;
 
@@ -115,4 +118,19 @@ test('QRESYNC returns changed flags and vanished UIDs after reconnecting', funct
         ->and($changes->messages()->find($uids[0])->flags())->toContain('\Flagged')
         ->and($changes->vanishedUids()->all())->toBe([$uids[2]])
         ->and($changes->vanished()->first()->earlier())->toBeTrue();
+});
+
+test('extended sort returns the count and UIDs in subject order', function () {
+    $connection = connection();
+    $folder = mailbox();
+
+    $second = $connection->append($folder, "Subject: Bravo\r\n\r\nTest message.\r\n")->uid();
+    $first = $connection->append($folder, "Subject: Alpha\r\n\r\nTest message.\r\n")->uid();
+    $connection->select($folder);
+
+    $sort = new ImapSort(new ImapSortCriterion(ImapSortKey::Subject));
+    $result = $connection->sort($sort, ['ALL'], return: ['COUNT', 'ALL']);
+
+    expect($result->count())->toBe(2)
+        ->and($result->identifiers()->all())->toBe([$first, $second]);
 });

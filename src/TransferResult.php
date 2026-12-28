@@ -8,6 +8,7 @@ use DirectoryTree\Imap\Connection\Responses\TaggedResponse;
 use DirectoryTree\Imap\Enums\ImapResponseCode;
 use DirectoryTree\Imap\Enums\ImapResponseType;
 use DirectoryTree\Imap\Exceptions\ImapResponseException;
+use DirectoryTree\Imap\Support\SequenceSet;
 use Generator;
 
 class TransferResult
@@ -57,8 +58,8 @@ class TransferResult
             return;
         }
 
-        $sources = $this->copyUids($code->tokenAt(2)->value);
-        $destinations = $this->copyUids($code->tokenAt(3)->value);
+        $sources = SequenceSet::parse($code->tokenAt(2)->value);
+        $destinations = SequenceSet::parse($code->tokenAt(3)->value)->getIterator();
 
         foreach ($sources as $source) {
             if (! $destinations->valid()) {
@@ -89,24 +90,6 @@ class TransferResult
     public function responses(): ResponseCollection
     {
         return $this->responses;
-    }
-
-    /**
-     * Expand each COPYUID range in ascending order while preserving the order of the groups.
-     *
-     * @return Generator<int, int>
-     */
-    protected function copyUids(string $set): Generator
-    {
-        foreach (explode(',', $set) as $sequence) {
-            $bounds = array_map('intval', explode(':', $sequence, 2));
-
-            $end = max($bounds);
-
-            for ($uid = min($bounds); $uid <= $end; $uid++) {
-                yield $uid;
-            }
-        }
     }
 
     /**

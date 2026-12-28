@@ -88,20 +88,14 @@ class MessageSetMatcher
             [$start, $end] = array_map('intval', explode(':', $sequence, 2));
             $min = min($start, $end);
             $max = max($start, $end);
-            $descending = $start > $end;
 
             $index = static::lowerBound($ranges, $min);
-            $matches = [];
 
             while (isset($ranges[$index]) && $ranges[$index][0] <= $max) {
                 [$lower, $upper] = $ranges[$index++];
                 $lower = max($lower, $min);
                 $upper = min($upper, $max);
 
-                $matches[] = $descending ? [$upper, $lower] : [$lower, $upper];
-            }
-
-            foreach ($descending ? array_reverse($matches) : $matches as [$lower, $upper]) {
                 $intersection[] = $lower === $upper ? (string) $lower : $lower.':'.$upper;
             }
         }
