@@ -110,9 +110,9 @@ class SequenceSet
     /**
      * Parse a numeric IMAP sequence set without expanding its ranges in memory.
      */
-    public static function parse(string $set, bool $ascendingRanges = false): Identifiers
+    public static function parse(string $set): Identifiers
     {
-        return new Identifiers(static function () use ($set, $ascendingRanges): Generator {
+        return new Identifiers(static function () use ($set): Generator {
             if ($set === '') {
                 return;
             }
@@ -125,11 +125,6 @@ class SequenceSet
                 }
 
                 [$start, $end] = array_map('intval', explode(':', $sequence, 2));
-
-                if ($ascendingRanges && $start > $end) {
-                    [$start, $end] = [$end, $start];
-                }
-
                 $step = $start <= $end ? 1 : -1;
 
                 for ($value = $start; ; $value += $step) {
