@@ -206,7 +206,8 @@ class IdleSession
 
             throw $e;
         } finally {
-            if ($this->active && $this->stream instanceof ReadDeadlineInterface) {
+            if ($this->stream instanceof ReadDeadlineInterface
+                && ($this->active || (isset($response) && $this->command->isCompletedBy($response)))) {
                 $this->stream->setReadDeadline(null);
             }
         }
