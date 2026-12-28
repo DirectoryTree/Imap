@@ -174,11 +174,6 @@ class ImapTokenizer
             $offset = max($offset, $length);
             $data = $this->stream->fgets();
 
-            // Retry once in case the stream paused in the middle of a line.
-            if ($data === '') {
-                $data = $this->stream->fgets();
-            }
-
             if ($data === false || $data === '') {
                 return null;
             }
@@ -203,12 +198,6 @@ class ImapTokenizer
         $this->skipWhitespace();
 
         $char = $this->peek();
-
-        // Retry a temporary empty read, but don't wait through a second timeout.
-        if ($char === null && ! ($this->stream->meta()['timed_out'] ?? false)) {
-            $this->fillBuffer(1);
-            $char = $this->peek();
-        }
 
         if ($char === null || $char === '') {
             return null;

@@ -246,7 +246,18 @@ test('a run of spaces in status text does not create a token for each space', fu
         ->and((string) $response)->toBe($line);
 });
 
-test('temporary empty reads do not interrupt a response code or its text', function (array $chunks, string $line) {
+test('an empty read interrupts an incomplete status line without reading ahead', function () {
+    $stream = new FakeStream;
+    $stream->open();
+    $stream->feedRaw(['A1 OK completed ', '', "later\r\n"]);
+
+    $parser = new ImapParser(new ImapTokenizer($stream));
+
+    expect(fn () => $parser->next())->toThrow(ImapParserException::class, 'Unterminated tagged response');
+    expect($stream->fgets())->toBe("later\r\n");
+});
+
+test('the parser reads response codes and text across stream chunks', function (array $chunks, string $line) {
     $stream = new FakeStream;
     $stream->open();
     $stream->feedRaw($chunks)->feed('* 2 FETCH (UID 42)');
@@ -256,13 +267,13 @@ test('temporary empty reads do not interrupt a response code or its text', funct
     expect((string) $parser->next())->toBe($line)
         ->and($parser->next()->toArray())->toBe(['*', '2', 'FETCH', ['UID', '42']]);
 })->with([
-    [['A1 OK completed ', '', "(offline\r\n"], 'A1 OK completed (offline'],
+    [['A1 OK completed ', "(offline\r\n"], 'A1 OK completed (offline'],
     [
-        ['A1 NO ', '', '[BADCHARSET ({5', '', "}\r\nUTF-8)] Unsupported\r", '', "\n"],
+        ['A1 NO ', '[BADCHARSET ({5', "}\r\nUTF-8)] Unsupported\r", "\n"],
         "A1 NO [BADCHARSET ({5}\r\nUTF-8)] Unsupported",
     ],
     [
-        ['A1 NO [BADURL "imap://[', '', '::1]"] Try again'."\r\n"],
+        ['A1 NO [BADURL "imap://[', '::1]"] Try again'."\r\n"],
         'A1 NO [BADURL "imap://[::1]"] Try again',
     ],
 ]);
