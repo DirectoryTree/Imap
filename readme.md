@@ -364,6 +364,37 @@ immediate children of `Receipts`.
 $folders = $connection->list(pattern: 'Receipts/%')->untagged('LIST');
 ```
 
+### Encoding Mailbox Names
+
+Pass mailbox names in the encoding your current session uses. For example,
+to create a mailbox named `Réunion & Fils`, check `usesUtf8()` before sending
+the name to the server.
+
+```php
+use DirectoryTree\Imap\Support\Str;
+
+$displayName = 'Réunion & Fils';
+$utf8 = $connection->capabilities()->usesUtf8();
+$mailbox = $utf8 ? $displayName : Str::toImapUtf7($displayName);
+
+$connection->create($mailbox);
+```
+
+With modified UTF-7, the name becomes `R&AOk-union &- Fils`. Even a literal
+ampersand needs encoding as `&-`.
+
+On the same connection, you can pass the name returned by `list()` directly
+to `select()`. Only decode it for display.
+
+```php
+$response = $connection->list(pattern: $mailbox)->untagged('LIST')->firstOrFail();
+[$attributes, $delimiter, $name] = $response->data();
+
+$connection->select($name->value);
+
+echo $utf8 ? $name->value : Str::fromImapUtf7($name->value);
+```
+
 ### Counting Unread Messages
 
 If you're displaying an unread count beside a folder, you can request that
