@@ -1,0 +1,26 @@
+name: directorytree-imap-tests
+
+services:
+    dovecot:
+        image: dovecot/dovecot:2.4.3
+        configs:
+            - source: test-mail
+              target: /etc/dovecot/conf.d/test-mail.conf
+        environment:
+            USER_PASSWORD: ${MAILBOX_PASSWORD:-password}
+        ports:
+            - "127.0.0.1:${MAILBOX_PORT:-5993}:31993"
+        healthcheck:
+            test: ["CMD", "doveadm", "service", "status", "imap-login"]
+            interval: 1s
+            timeout: 5s
+            retries: 15
+
+configs:
+    test-mail:
+        # Flatcurve leaves search indexes behind when the tests delete their folders.
+        content: |
+            mail_plugins {
+                fts = no
+                fts_flatcurve = no
+            }
