@@ -156,7 +156,7 @@ class AmpStream implements StreamInterface, ReadDeadlineInterface
 
         try {
             while (strlen($this->buffer) < $length) {
-                $this->buffer .= $this->readChunk($this->readDeadline ?? new TimeoutCancellation($this->timeout));
+                $this->buffer .= $this->readChunk();
             }
         } catch (CancelledException) {
             // An incomplete literal cannot be resumed as a new response after IDLE renews.
@@ -178,12 +178,11 @@ class AmpStream implements StreamInterface, ReadDeadlineInterface
         }
 
         $offset = 0;
-        $deadline = $this->readDeadline ?? new TimeoutCancellation($this->timeout);
 
         try {
             while (($end = strpos($this->buffer, "\n", $offset)) === false) {
                 $offset = strlen($this->buffer);
-                $this->buffer .= $this->readChunk($deadline);
+                $this->buffer .= $this->readChunk();
             }
         } catch (CancelledException $e) {
             throw new ImapConnectionTimedOutException('Stream timed out, no response', previous: $e);
@@ -195,8 +194,10 @@ class AmpStream implements StreamInterface, ReadDeadlineInterface
     /**
      * Read the next chunk or close the connection on EOF.
      */
-    protected function readChunk(TimeoutCancellation $deadline): string
+    protected function readChunk(): string
     {
+        $deadline = $this->readDeadline ?? new TimeoutCancellation($this->timeout);
+
         try {
             do {
                 $deadline->throwIfRequested();

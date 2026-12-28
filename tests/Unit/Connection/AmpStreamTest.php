@@ -166,6 +166,31 @@ test('line and literal reads share the same buffer', function () {
     expect($stream->meta())->toBeEmpty();
 });
 
+test('a response line can take longer than the timeout while data keeps arriving', function () {
+    $server = listen('127.0.0.1:0');
+    $stream = new AmpStream;
+    $stream->open('tcp', '127.0.0.1', $server->getAddress()->getPort(), 1);
+
+    $socket = $server->accept(new TimeoutCancellation(5));
+    $socket->write('* SEARCH 1');
+
+    $sender = async(function () use ($socket) {
+        delay(0.6);
+        $socket->write(' 2');
+        delay(0.6);
+        $socket->write(" 3\r\nTAG1 OK Done\r\n");
+    });
+
+    try {
+        expect($stream->fgets())->toBe("* SEARCH 1 2 3\r\n");
+        expect($stream->fgets())->toBe("TAG1 OK Done\r\n");
+    } finally {
+        $sender->await();
+        $stream->close();
+        $socket->close();
+    }
+});
+
 test('a literal can take longer than the timeout while data keeps arriving', function () {
     $server = listen('127.0.0.1:0');
     $stream = new AmpStream;
