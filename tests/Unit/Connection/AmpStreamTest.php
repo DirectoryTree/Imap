@@ -1,6 +1,9 @@
 <?php
 
 use Amp\ByteStream\BufferedReader;
+use Amp\Cancellation;
+use Amp\Dns\DnsRecord;
+use Amp\Dns\DnsResolver;
 use Amp\Socket\BindContext;
 use Amp\Socket\Certificate;
 use Amp\Socket\ServerTlsContext;
@@ -12,6 +15,8 @@ use DirectoryTree\Imap\Exceptions\ImapConnectionFailedException;
 use DirectoryTree\Imap\Exceptions\ImapConnectionTimedOutException;
 
 use function Amp\async;
+use function Amp\delay;
+use function Amp\Dns\dnsResolver;
 use function Amp\Socket\listen;
 
 test('a second inbox can receive and finish IDLE while the first is waiting for the rest of a line', function () {
@@ -108,6 +113,36 @@ test('a quiet IDLE session can finish and restore the previous read timeout', fu
     }
 });
 
+test('IDLE disconnects if a FETCH response times out after its literal', function () {
+    $server = listen('127.0.0.1:0');
+    $timeout = new TimeoutCancellation(5);
+
+    $peer = async(function () use ($server, $timeout) {
+        $socket = $server->accept($timeout);
+        $reader = new BufferedReader($socket);
+        $socket->write("* PREAUTH [CAPABILITY IMAP4rev1 IDLE] Ready\r\n");
+
+        expect($reader->readUntil("\r\n", $timeout))->toBe('TAG1 IDLE');
+        $socket->write("+ idling\r\n* 1 FETCH (BODY[] {3}\r\nabc");
+
+        return $socket;
+    });
+
+    $connection = new ImapConnection(new AmpStream);
+    $connection->connect('127.0.0.1', $server->getAddress()->getPort());
+    $idle = $connection->idle();
+    $socket = $peer->await($timeout);
+
+    try {
+        expect(fn () => $idle->responses(timeout: 1)->current())->toThrow(ImapConnectionClosedException::class);
+        expect($idle->active())->toBeFalse();
+        expect($connection->connected())->toBeFalse();
+        expect($socket->read($timeout))->toBeNull();
+    } finally {
+        $connection->disconnect();
+    }
+});
+
 test('line and literal reads share the same buffer', function () {
     $server = listen('127.0.0.1:0');
     $stream = new AmpStream;
@@ -127,6 +162,31 @@ test('line and literal reads share the same buffer', function () {
     expect($stream->meta())->toBeEmpty();
 });
 
+test('a literal can take longer than the timeout while data keeps arriving', function () {
+    $server = listen('127.0.0.1:0');
+    $stream = new AmpStream;
+    $stream->open('tcp', '127.0.0.1', $server->getAddress()->getPort(), 1);
+
+    $socket = $server->accept(new TimeoutCancellation(5));
+    $socket->write("* 1 FETCH (BODY[] {6}\r\nab");
+
+    $sender = async(function () use ($socket) {
+        delay(0.6);
+        $socket->write("\r\n");
+        delay(0.6);
+        $socket->write("cd)\r\n");
+    });
+
+    try {
+        expect($stream->fgets())->toBe("* 1 FETCH (BODY[] {6}\r\n");
+        expect($stream->read(6))->toBe("ab\r\ncd");
+        expect($stream->fgets())->toBe(")\r\n");
+        $sender->await();
+    } finally {
+        $stream->close();
+    }
+});
+
 test('a truncated literal closes the stream', function () {
     $server = listen('127.0.0.1:0');
     $stream = new AmpStream;
@@ -138,6 +198,71 @@ test('a truncated literal closes the stream', function () {
 
     expect(fn () => $stream->read(3))->toThrow(ImapConnectionClosedException::class);
     expect($stream->opened())->toBeFalse();
+});
+
+test('a stalled write closes the stream when the timeout expires', function () {
+    $server = listen('127.0.0.1:0');
+    $stream = new AmpStream;
+    $stream->open('tcp', '127.0.0.1', $server->getAddress()->getPort(), 1);
+
+    // Keep the peer connected without draining its receive buffer.
+    $socket = $server->accept(new TimeoutCancellation(5));
+    $write = async(fn () => $stream->fwrite(str_repeat('x', 8 * 1024 * 1024)));
+
+    try {
+        expect($write->await(new TimeoutCancellation(4)))->toBeFalse();
+        expect($stream->opened())->toBeFalse();
+    } finally {
+        $stream->close();
+        $socket->close();
+    }
+});
+
+test('a completed write does not close the socket when its deadline passes', function () {
+    $server = listen('127.0.0.1:0');
+    $stream = new AmpStream;
+    $stream->open('tcp', '127.0.0.1', $server->getAddress()->getPort(), 1);
+
+    $socket = $server->accept(new TimeoutCancellation(5));
+    expect($stream->fwrite("DONE\r\n"))->toBe(6);
+
+    delay(1.1);
+
+    expect($stream->opened())->toBeTrue();
+    expect($socket->read(new TimeoutCancellation(5)))->toBe("DONE\r\n");
+    $stream->close();
+});
+
+test('the connection timeout includes DNS resolution', function () {
+    $server = listen('127.0.0.1:0');
+    $resolver = dnsResolver();
+
+    dnsResolver(new class implements DnsResolver
+    {
+        public function resolve(string $name, ?int $typeRestriction = null, ?Cancellation $cancellation = null): array
+        {
+            delay(1.5, cancellation: $cancellation);
+
+            return [new DnsRecord('127.0.0.1', DnsRecord::A)];
+        }
+
+        public function query(string $name, int $type, ?Cancellation $cancellation = null): array
+        {
+            throw new LogicException('Unexpected DNS query.');
+        }
+    });
+
+    $stream = new AmpStream;
+
+    try {
+        expect(fn () => $stream->open('tcp', 'imap.example.test', $server->getAddress()->getPort(), 1))
+            ->toThrow(ImapConnectionFailedException::class);
+
+        expect($stream->opened())->toBeFalse();
+    } finally {
+        dnsResolver($resolver);
+        $stream->close();
+    }
 });
 
 test('a refused connection reports an IMAP connection failure', function () {

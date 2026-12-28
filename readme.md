@@ -1062,6 +1062,12 @@ after `examine()` and before starting IDLE again.
 certificate and hostname verification and accepts `cafile`, `capath` and
 `peer_name` in `tls`. Use `ImapStream` if you need a proxy or other TLS options.
 
+With `AmpStream`, DNS lookup and all connection attempts share one `timeout`.
+Each write has its own deadline. When reading a message body, the timeout
+restarts each time more data arrives. If a timeout interrupts a response
+the parser has already started, the connection closes so the watcher can
+reconnect safely.
+
 ### Listening for Responses
 
 For a mailbox counter, you can start with the number reported when you open

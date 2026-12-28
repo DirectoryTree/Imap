@@ -2,12 +2,15 @@
 
 namespace DirectoryTree\Imap\Connection\Streams;
 
-use Amp\ByteStream\BufferedReader;
 use Amp\ByteStream\StreamException;
 use Amp\CancelledException;
+use Amp\Dns\DnsException;
+use Amp\Dns\DnsRecord;
 use Amp\Socket\ClientTlsContext;
 use Amp\Socket\ConnectContext;
+use Amp\Socket\ConnectException;
 use Amp\Socket\DnsSocketConnector;
+use Amp\Socket\InternetAddress;
 use Amp\Socket\Socket;
 use Amp\Socket\SocketException;
 use Amp\Socket\TlsState;
@@ -17,7 +20,11 @@ use DirectoryTree\Imap\Exceptions\ImapConnectionFailedException;
 use DirectoryTree\Imap\Exceptions\ImapConnectionTimedOutException;
 use InvalidArgumentException;
 use LogicException;
+use Revolt\EventLoop;
 use SensitiveParameter;
+
+use function Amp\async;
+use function Amp\Dns\resolve;
 
 class AmpStream implements StreamInterface
 {
@@ -29,10 +36,10 @@ class AmpStream implements StreamInterface
     /**
      * Line reads can also buffer bytes belonging to the next literal.
      */
-    protected ?BufferedReader $reader = null;
+    protected string $buffer = '';
 
     /**
-     * The current read timeout in seconds.
+     * The current I/O timeout in seconds.
      */
     protected int $timeout = 60;
 
@@ -58,13 +65,11 @@ class AmpStream implements StreamInterface
             ->withTlsContext($this->tlsContext($host, $options));
 
         try {
-            // Leave retries to the caller instead of extending the timeout with AMP's default backoff.
-            $this->socket = (new DnsSocketConnector)->connect("tcp://{$host}:{$port}", $context);
-        } catch (SocketException $e) {
+            $this->socket = $this->connect($host, $port, $context, new TimeoutCancellation($timeout));
+        } catch (CancelledException|DnsException|SocketException $e) {
             throw new ImapConnectionFailedException("Unable to connect to {$host}:{$port}", previous: $e);
         }
 
-        $this->reader = new BufferedReader($this->socket);
         $this->timeout = $timeout;
 
         // STARTTLS opens over TCP and upgrades only after the server accepts the command.
@@ -76,13 +81,44 @@ class AmpStream implements StreamInterface
     }
 
     /**
+     * Share one deadline across DNS resolution and all addresses returned for the host.
+     */
+    protected function connect(string $host, int $port, ConnectContext $context, TimeoutCancellation $deadline): Socket
+    {
+        $connector = new DnsSocketConnector;
+        $host = trim($host, '[]');
+
+        if (inet_pton($host) !== false) {
+            return $connector->connect(new InternetAddress($host, $port), $context, $deadline);
+        }
+
+        // Bound the wait even when the DNS resolver ignores cancellation.
+        $records = async(static fn () => resolve($host, null, $deadline))->await($deadline);
+
+        // Keep AMP's preference for IPv4 when a host returns both address families.
+        usort($records, static fn (DnsRecord $a, DnsRecord $b) => $a->getType() <=> $b->getType());
+
+        foreach ($records as $record) {
+            $deadline->throwIfRequested();
+
+            try {
+                return $connector->connect(new InternetAddress($record->getValue(), $port), $context, $deadline);
+            } catch (ConnectException $failure) {
+                $lastFailure = $failure;
+            }
+        }
+
+        throw $lastFailure;
+    }
+
+    /**
      * {@inheritDoc}
      */
     public function close(): void
     {
         $this->socket?->close();
         $this->socket = null;
-        $this->reader = null;
+        $this->buffer = '';
     }
 
     /**
@@ -90,22 +126,22 @@ class AmpStream implements StreamInterface
      */
     public function read(int $length): string|false
     {
-        if (! $this->reader) {
+        if (! $this->socket) {
             return false;
         }
 
-        if ($length === 0) {
-            return '';
-        }
-
         try {
-            return $this->reader->readLength($length, new TimeoutCancellation($this->timeout));
-        } catch (CancelledException|StreamException) {
+            while (strlen($this->buffer) < $length) {
+                $this->buffer .= $this->readChunk(new TimeoutCancellation($this->timeout));
+            }
+        } catch (CancelledException) {
             // An incomplete literal cannot be resumed as a new response after IDLE renews.
             $this->close();
 
             throw new ImapConnectionClosedException('Incomplete IMAP literal.');
         }
+
+        return $this->take($length);
     }
 
     /**
@@ -113,20 +149,56 @@ class AmpStream implements StreamInterface
      */
     public function fgets(): string|false
     {
-        if (! $this->reader) {
+        if (! $this->socket) {
             return false;
         }
 
+        $offset = 0;
+        $deadline = new TimeoutCancellation($this->timeout);
+
         try {
-            // The tokenizer expects the line ending that readUntil() consumes.
-            return $this->reader->readUntil("\n", new TimeoutCancellation($this->timeout))."\n";
+            while (($end = strpos($this->buffer, "\n", $offset)) === false) {
+                $offset = strlen($this->buffer);
+                $this->buffer .= $this->readChunk($deadline);
+            }
         } catch (CancelledException $e) {
             throw new ImapConnectionTimedOutException('Stream timed out, no response', previous: $e);
+        }
+
+        return $this->take($end + 1);
+    }
+
+    /**
+     * Read the next chunk or close the connection on EOF.
+     */
+    protected function readChunk(TimeoutCancellation $deadline): string
+    {
+        try {
+            do {
+                $chunk = $this->socket->read($deadline);
+            } while ($chunk === '');
         } catch (StreamException) {
+            $chunk = null;
+        }
+
+        if ($chunk === null) {
             $this->close();
 
             throw new ImapConnectionClosedException('Server closed the connection (EOF)');
         }
+
+        return $chunk;
+    }
+
+    /**
+     * Keep any bytes after the requested line or literal for the next read.
+     */
+    protected function take(int $length): string
+    {
+        $data = substr($this->buffer, 0, $length);
+        $this->buffer = substr($this->buffer, $length);
+
+        return $data;
     }
 
     /**
@@ -138,10 +210,17 @@ class AmpStream implements StreamInterface
             return false;
         }
 
+        // AMP's write has no cancellation argument. Closing the socket releases a blocked writer.
+        $timer = EventLoop::delay($this->timeout, $this->socket->close(...));
+
         try {
             $this->socket->write($data);
         } catch (StreamException) {
+            $this->close();
+
             return false;
+        } finally {
+            EventLoop::cancel($timer);
         }
 
         return strlen($data);
@@ -205,7 +284,7 @@ class AmpStream implements StreamInterface
         }
 
         // A reply buffered before STARTTLS must never be trusted after the upgrade.
-        if ($this->reader->drain() !== '') {
+        if ($this->buffer !== '') {
             $this->close();
 
             throw new ImapConnectionFailedException('Unexpected buffered data during TLS negotiation.');
