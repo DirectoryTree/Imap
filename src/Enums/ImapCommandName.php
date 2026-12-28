@@ -35,6 +35,7 @@ enum ImapCommandName: string
     case Status = 'STATUS';
     case Store = 'STORE';
     case Subscribe = 'SUBSCRIBE';
+    case Thread = 'THREAD';
     case UidCopy = 'UID COPY';
     case UidExpunge = 'UID EXPUNGE';
     case UidFetch = 'UID FETCH';
@@ -42,6 +43,7 @@ enum ImapCommandName: string
     case UidSearch = 'UID SEARCH';
     case UidSort = 'UID SORT';
     case UidStore = 'UID STORE';
+    case UidThread = 'UID THREAD';
     case Unselect = 'UNSELECT';
     case Unsubscribe = 'UNSUBSCRIBE';
 
@@ -89,6 +91,7 @@ enum ImapCommandName: string
             self::Search,
             self::Sort,
             self::Store,
+            self::Thread,
             self::UidCopy,
             self::UidExpunge,
             self::UidFetch,
@@ -96,6 +99,7 @@ enum ImapCommandName: string
             self::UidSearch,
             self::UidSort,
             self::UidStore,
+            self::UidThread,
             self::Unselect => $state === ImapSessionState::Selected,
         };
     }
@@ -108,7 +112,7 @@ enum ImapCommandName: string
     public function usesSequenceNumbers(): bool
     {
         return match ($this) {
-            self::Copy, self::Fetch, self::Move, self::Search, self::Sort, self::Store => true,
+            self::Copy, self::Fetch, self::Move, self::Search, self::Sort, self::Store, self::Thread => true,
             default => false,
         };
     }

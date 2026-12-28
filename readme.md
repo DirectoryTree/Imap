@@ -609,6 +609,32 @@ by the date the sender supplied. When you [fetch the messages](#fetching-and-man
 the server may return them in a different order. To display them in sorted
 order, iterate over `$uids` and look each one up with `$messages->find($uid)`.
 
+### Grouping Messages into Conversations
+
+Use `thread()` to ask the server to group matching messages by their reply
+headers (`References`) or by subject (`OrderedSubject`). The server must
+advertise the corresponding `THREAD=REFERENCES` or `THREAD=ORDEREDSUBJECT`
+capability. The connection checks this for you.
+
+```php
+use DirectoryTree\Imap\Enums\ImapThreadAlgorithm;
+
+$result = $connection->thread(ImapThreadAlgorithm::References, ['ALL']);
+
+foreach ($result->threads() as $root) {
+    $uid = $root->identifier;
+    $replies = $root->children;
+}
+```
+
+Each conversation starts with a `ThreadNode`. Its `children` are the direct
+replies, each with its own children. If the server groups replies under a
+missing parent, that node's `identifier` is `null`. If no messages match,
+`threads()` returns an empty array.
+
+Like `sort()`, `thread()` defaults to UTF-8 and UIDs. Pass
+`identifier: ImapIdentifier::SequenceNumber` to request sequence numbers.
+
 ### Counting and Saving Results
 
 On servers that support `ESEARCH`, you can request a count or the lowest
@@ -785,7 +811,7 @@ Once the server confirms `* ENABLED UIDONLY`, the connection throws an
 `InvalidArgumentException` if you use `ImapIdentifier::SequenceNumber` or
 provide sequence match data to `QuickResync`.
 
-You still supply the raw criteria for `search()` and `sort()`. Use
+You still supply the raw criteria for `search()`, `sort()` and `thread()`. Use
 `['UID', '1:10']` to match UIDs 1 through 10. A bare `['1:10']` refers to
 message positions.
 
@@ -1277,7 +1303,7 @@ expect five bytes and waits for permission to send them.
 `['{5+}', 'café']` sends the text immediately. This requires `LITERAL-`,
 `LITERAL+`, or an active IMAP4rev2 session. Above 4,096 bytes, only
 `LITERAL+` permits this form. These rules also apply to literals passed
-to `search()` and `sort()`.
+to `search()`, `sort()` and `thread()`.
 
 [Back to index](#index)
 

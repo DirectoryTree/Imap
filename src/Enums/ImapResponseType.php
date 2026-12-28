@@ -26,6 +26,7 @@ enum ImapResponseType: string
     case Search = 'SEARCH';
     case Sort = 'SORT';
     case Status = 'STATUS';
+    case Thread = 'THREAD';
     case UidFetch = 'UIDFETCH';
     case Vanished = 'VANISHED';
 
