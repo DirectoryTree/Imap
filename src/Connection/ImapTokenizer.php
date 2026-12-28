@@ -301,7 +301,7 @@ class ImapTokenizer
             ImapResponseCode::PermanentFlags, ImapResponseCode::MailboxId => $this->readAtomList(),
             ImapResponseCode::Capability, ImapResponseCode::AppendUid, ImapResponseCode::CopyUid,
             ImapResponseCode::Modified, ImapResponseCode::HighestModSeq, ImapResponseCode::UidNext,
-            ImapResponseCode::UidValidity, ImapResponseCode::Unseen => $this->readCodeAtoms(),
+            ImapResponseCode::UidValidity, ImapResponseCode::Unseen, ImapResponseCode::MessageLimit => $this->readCodeAtoms(),
             default => [new Text($this->readText(']'))],
         };
     }

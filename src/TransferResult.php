@@ -9,6 +9,8 @@ use DirectoryTree\Imap\Enums\ImapResponseType;
 
 class TransferResult
 {
+    use HasMessageLimit;
+
     /**
      * Record the completion and server replies for a COPY or MOVE command.
      */
