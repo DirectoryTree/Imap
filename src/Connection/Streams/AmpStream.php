@@ -1,0 +1,256 @@
+<?php
+
+namespace DirectoryTree\Imap\Connection\Streams;
+
+use Amp\ByteStream\BufferedReader;
+use Amp\ByteStream\StreamException;
+use Amp\CancelledException;
+use Amp\Socket\ClientTlsContext;
+use Amp\Socket\ConnectContext;
+use Amp\Socket\DnsSocketConnector;
+use Amp\Socket\Socket;
+use Amp\Socket\SocketException;
+use Amp\Socket\TlsState;
+use Amp\TimeoutCancellation;
+use DirectoryTree\Imap\Exceptions\ImapConnectionClosedException;
+use DirectoryTree\Imap\Exceptions\ImapConnectionFailedException;
+use DirectoryTree\Imap\Exceptions\ImapConnectionTimedOutException;
+use InvalidArgumentException;
+use LogicException;
+use SensitiveParameter;
+
+class AmpStream implements StreamInterface
+{
+    /**
+     * The connection to the IMAP server.
+     */
+    protected ?Socket $socket = null;
+
+    /**
+     * Line reads can also buffer bytes belonging to the next literal.
+     */
+    protected ?BufferedReader $reader = null;
+
+    /**
+     * The current read timeout in seconds.
+     */
+    protected int $timeout = 60;
+
+    /**
+     * Create a non-blocking IMAP stream.
+     */
+    public function __construct()
+    {
+        if (! class_exists(DnsSocketConnector::class)) {
+            throw new LogicException('To use AmpStream, run composer require "amphp/socket:^2.4".');
+        }
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    public function open(string $transport, string $host, int $port, int $timeout, #[SensitiveParameter] array $options = []): bool
+    {
+        $this->close();
+
+        $context = (new ConnectContext)
+            ->withConnectTimeout($timeout)
+            ->withTlsContext($this->tlsContext($host, $options));
+
+        try {
+            // Leave retries to the caller instead of extending the timeout with AMP's default backoff.
+            $this->socket = (new DnsSocketConnector)->connect("tcp://{$host}:{$port}", $context);
+        } catch (SocketException $e) {
+            throw new ImapConnectionFailedException("Unable to connect to {$host}:{$port}", previous: $e);
+        }
+
+        $this->reader = new BufferedReader($this->socket);
+        $this->timeout = $timeout;
+
+        // STARTTLS opens over TCP and upgrades only after the server accepts the command.
+        if (in_array($transport, ['ssl', 'tls'], true)) {
+            return $this->setCrypto(true, STREAM_CRYPTO_METHOD_TLS_CLIENT);
+        }
+
+        return true;
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    public function close(): void
+    {
+        $this->socket?->close();
+        $this->socket = null;
+        $this->reader = null;
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    public function read(int $length): string|false
+    {
+        if (! $this->reader) {
+            return false;
+        }
+
+        if ($length === 0) {
+            return '';
+        }
+
+        try {
+            return $this->reader->readLength($length, new TimeoutCancellation($this->timeout));
+        } catch (CancelledException|StreamException) {
+            // An incomplete literal cannot be resumed as a new response after IDLE renews.
+            $this->close();
+
+            throw new ImapConnectionClosedException('Incomplete IMAP literal.');
+        }
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    public function fgets(): string|false
+    {
+        if (! $this->reader) {
+            return false;
+        }
+
+        try {
+            // The tokenizer expects the line ending that readUntil() consumes.
+            return $this->reader->readUntil("\n", new TimeoutCancellation($this->timeout))."\n";
+        } catch (CancelledException $e) {
+            throw new ImapConnectionTimedOutException('Stream timed out, no response', previous: $e);
+        } catch (StreamException) {
+            $this->close();
+
+            throw new ImapConnectionClosedException('Server closed the connection (EOF)');
+        }
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    public function fwrite(#[SensitiveParameter] string $data): int|false
+    {
+        if (! $this->opened()) {
+            return false;
+        }
+
+        try {
+            $this->socket->write($data);
+        } catch (StreamException) {
+            return false;
+        }
+
+        return strlen($data);
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    public function meta(): array
+    {
+        if (! $this->socket) {
+            return [];
+        }
+
+        $meta = ['eof' => ! $this->socket->isReadable()];
+
+        if ($this->socket->getTlsState() === TlsState::Enabled) {
+            $meta['crypto']['protocol'] = $this->socket->getTlsInfo()?->getVersion();
+        }
+
+        return $meta;
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    public function opened(): bool
+    {
+        return $this->socket && ! $this->socket->isClosed();
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    public function timeout(): int
+    {
+        return $this->timeout;
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    public function setTimeout(int $seconds): bool
+    {
+        $this->timeout = $seconds;
+
+        return true;
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    public function setCrypto(bool $enabled, ?int $method): bool|int
+    {
+        if (! $this->opened()) {
+            return false;
+        }
+
+        if ($enabled && $method !== null && $method !== STREAM_CRYPTO_METHOD_TLS_CLIENT) {
+            throw new InvalidArgumentException('AmpStream only supports the default TLS client method.');
+        }
+
+        // A reply buffered before STARTTLS must never be trusted after the upgrade.
+        if ($this->reader->drain() !== '') {
+            $this->close();
+
+            throw new ImapConnectionFailedException('Unexpected buffered data during TLS negotiation.');
+        }
+
+        $timeout = new TimeoutCancellation($this->timeout);
+
+        try {
+            if ($enabled) {
+                $this->socket->setupTls($timeout);
+            } else {
+                $this->socket->shutdownTls($timeout);
+            }
+        } catch (CancelledException|StreamException $e) {
+            $this->close();
+
+            throw new ImapConnectionFailedException('TLS negotiation failed.', previous: $e);
+        }
+
+        return true;
+    }
+
+    /**
+     * Build the TLS context for both implicit TLS and STARTTLS.
+     */
+    protected function tlsContext(string $host, #[SensitiveParameter] array $options): ClientTlsContext
+    {
+        $ssl = $options['ssl'] ?? [];
+
+        if (isset($options['tcp']['proxy']) || isset($ssl['proxy'])) {
+            throw new InvalidArgumentException('AmpStream does not support proxy connections.');
+        }
+
+        $supported = ['verify_peer', 'verify_peer_name', 'peer_name', 'cafile', 'capath'];
+
+        if ($unsupported = array_diff(array_keys($ssl), $supported)) {
+            throw new InvalidArgumentException('Unsupported AmpStream TLS options: '.implode(', ', $unsupported));
+        }
+
+        if (! ($ssl['verify_peer'] ?? true) || ! ($ssl['verify_peer_name'] ?? true)) {
+            throw new InvalidArgumentException('AmpStream requires certificate and hostname verification.');
+        }
+
+        return (new ClientTlsContext($ssl['peer_name'] ?? $host))
+            ->withCaFile($ssl['cafile'] ?? null)
+            ->withCaPath($ssl['capath'] ?? null);
+    }
+}

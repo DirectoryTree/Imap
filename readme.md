@@ -27,6 +27,7 @@
 - [Searching and Sorting Messages](#searching-and-sorting-messages)
 - [Fetching and Managing Messages](#fetching-and-managing-messages)
 - [Monitoring a Mailbox](#monitoring-a-mailbox)
+    - [Monitoring Multiple Inboxes](#monitoring-multiple-inboxes)
 - [Synchronizing Changes](#synchronizing-changes)
 - [Sending Custom Commands](#sending-custom-commands)
 - [Testing and Debugging](#testing-and-debugging)
@@ -50,6 +51,9 @@ composer require "directorytree/imap:^2.0"
 ```
 
 If you're working from a checkout, run `composer install` in the repository root.
+
+To [monitor multiple inboxes](#monitoring-multiple-inboxes) in one PHP process,
+you can also install `amphp/socket`. It's optional when using `ImapStream`.
 
 ## Retrieving Unread Messages
 
@@ -936,6 +940,127 @@ finishes the active session and checks the inbox anyway. If the server never
 acknowledges the start of IDLE, the client closes the connection and throws
 an `ImapConnectionClosedException`. [Reconnect](#connecting-and-authenticating) and reopen the
 mailbox before starting a new session.
+
+### Monitoring Multiple Inboxes
+
+To wait for mail on two accounts at once, give each inbox its own connection
+and use `AmpStream`. While one inbox is waiting for a reply, [AMP](https://amphp.org/amp)
+can resume the other. Install the optional socket package first.
+
+```bash
+composer require "amphp/socket:^2.4"
+```
+
+Save this as `watch.php` alongside your `composer.json` file. Set `WORK_IMAP_HOST`,
+`WORK_IMAP_USERNAME` and `WORK_IMAP_PASSWORD` for the first account, then set the
+same variables with the `PERSONAL_` prefix for the second. Both default to port
+993. Set `WORK_IMAP_PORT` or `PERSONAL_IMAP_PORT` to change it. Run `php watch.php`.
+
+```php
+<?php
+
+use DirectoryTree\Imap\Connection\ImapConnection;
+use DirectoryTree\Imap\Connection\Responses\UntaggedResponse;
+use DirectoryTree\Imap\Connection\Streams\AmpStream;
+use DirectoryTree\Imap\Exceptions\ImapConnectionException;
+use DirectoryTree\Imap\Exceptions\ImapConnectionTimedOutException;
+use DirectoryTree\Imap\Exceptions\ImapStreamException;
+
+use function Amp\async;
+use function Amp\delay;
+use function Amp\Future\await;
+
+require __DIR__.'/vendor/autoload.php';
+
+function idleOnce(ImapConnection $connection, Closure $report): void
+{
+    $idle = $connection->idle();
+
+    try {
+        foreach ($idle->responses(timeout: 25 * 60) as $response) {
+            $report($response);
+        }
+    } catch (ImapConnectionTimedOutException $e) {
+        if (! $idle->active()) {
+            throw $e;
+        }
+    } finally {
+        foreach ($idle->finish() as $response) {
+            $report($response);
+        }
+    }
+}
+
+$watchers = [];
+
+foreach (['WORK', 'PERSONAL'] as $account) {
+    $watchers[] = async(function () use ($account) {
+        $retryIn = 1;
+        $host = getenv("{$account}_IMAP_HOST");
+        $port = (int) (getenv("{$account}_IMAP_PORT") ?: 993);
+
+        $report = function (UntaggedResponse $response) use ($account) {
+            if ($response->is('EXISTS')) {
+                echo "[$account] INBOX now has {$response->number()} messages\n";
+            }
+        };
+
+        while (true) {
+            $connection = new ImapConnection(new AmpStream);
+
+            try {
+                $greeting = $connection->connect($host, $port, ['encryption' => 'tls']);
+
+                if ($greeting->isOk()) {
+                    $connection->login(
+                        getenv("{$account}_IMAP_USERNAME"),
+                        getenv("{$account}_IMAP_PASSWORD"),
+                    );
+                }
+
+                $connection->capabilities()->require('IDLE');
+                $count = $connection->examine('INBOX')->exists();
+
+                if ($count !== null) {
+                    echo "[$account] Opened INBOX with $count messages\n";
+                }
+
+                while (true) {
+                    idleOnce($connection, $report);
+                    $retryIn = 1;
+                }
+            } catch (ImapConnectionException|ImapStreamException $e) {
+                fprintf(STDERR, "[%s] %s. Retrying in %ds\n", $account, $e::class, $retryIn);
+            } catch (Exception $e) {
+                fprintf(STDERR, "[%s] Stopped (%s)\n", $account, $e::class);
+
+                return;
+            } finally {
+                $connection->disconnect();
+            }
+
+            delay($retryIn);
+            $retryIn = min(60, $retryIn * 2);
+        }
+    });
+}
+
+await($watchers);
+```
+
+Each account renews IDLE every 25 minutes. If a connection drops, that account
+reconnects and opens its inbox again. The first retry waits one second. Each
+subsequent wait doubles up to a minute. `Amp\delay()` lets the other inbox
+keep listening during the wait. If the server rejects a login, only that
+account stops.
+
+Reopening the inbox gives you its current message count. To process mail
+that arrived while you were disconnected, [synchronize changes](#synchronizing-changes)
+after `examine()` and before starting IDLE again.
+
+`AmpStream` supports direct connections with TLS or STARTTLS. It requires
+certificate and hostname verification and accepts `cafile`, `capath` and
+`peer_name` in `tls`. Use `ImapStream` if you need a proxy or other TLS options.
 
 ### Listening for Responses
 
