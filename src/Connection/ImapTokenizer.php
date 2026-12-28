@@ -202,10 +202,13 @@ class ImapTokenizer
     {
         $this->skipWhitespace();
 
-        // Retry if whitespace scanning stopped after an empty read.
-        $this->fillBuffer(1);
-
         $char = $this->peek();
+
+        // Retry a temporary empty read, but don't wait through a second timeout.
+        if ($char === null && ! ($this->stream->meta()['timed_out'] ?? false)) {
+            $this->fillBuffer(1);
+            $char = $this->peek();
+        }
 
         if ($char === null || $char === '') {
             return null;
