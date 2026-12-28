@@ -21,6 +21,7 @@ use DirectoryTree\Imap\Exceptions\ImapConnectionTimedOutException;
 use function Amp\async;
 use function Amp\delay;
 use function Amp\Dns\dnsResolver;
+use function Amp\Socket\connect;
 use function Amp\Socket\listen;
 
 test('a second inbox can receive and finish IDLE while the first is waiting for the rest of a line', function () {
@@ -204,22 +205,62 @@ test('a truncated literal closes the stream', function () {
     expect($stream->opened())->toBeFalse();
 });
 
-test('a stalled write closes the stream when the timeout expires', function () {
+test('a stalled write closes the stream and discards unread data', function () {
     $server = listen('127.0.0.1:0');
     $stream = new AmpStream;
     $stream->open('tcp', '127.0.0.1', $server->getAddress()->getPort(), 1);
 
     // Keep the peer connected without draining its receive buffer.
     $socket = $server->accept(new TimeoutCancellation(5));
+    $socket->write("* OK Ready\r\n* 9 EXISTS\r\nabc");
+    expect($stream->fgets())->toBe("* OK Ready\r\n");
+
     $write = async(fn () => $stream->fwrite(str_repeat('x', 8 * 1024 * 1024)));
 
     try {
         expect($write->await(new TimeoutCancellation(4)))->toBeFalse();
         expect($stream->opened())->toBeFalse();
+        expect($stream->fgets())->toBeFalse();
+        expect($stream->read(3))->toBeFalse();
+        expect($stream->meta())->toBeEmpty();
     } finally {
         $stream->close();
         $socket->close();
     }
+});
+
+test('a failed write cannot close a replacement connection', function () {
+    $server = listen('127.0.0.1:0');
+    $port = $server->getAddress()->getPort();
+    $timeout = new TimeoutCancellation(5);
+
+    $stream = new class extends AmpStream
+    {
+        public ?Socket $replacement = null;
+
+        protected function connectToAddress(InternetAddress $address, ConnectContext $context, TimeoutCancellation $deadline): Socket
+        {
+            return $this->replacement ?? parent::connectToAddress($address, $context, $deadline);
+        }
+    };
+
+    $stream->open('tcp', '127.0.0.1', $port, 5);
+    $original = $server->accept($timeout);
+
+    // Have the next socket ready so open() can replace it before the old writer resumes.
+    $stream->replacement = connect("127.0.0.1:{$port}");
+    $replacement = $server->accept($timeout);
+
+    $write = async(fn () => $stream->fwrite(str_repeat('x', 8 * 1024 * 1024)));
+    expect($original->read($timeout, 1))->toBe('x');
+    expect($write->isComplete())->toBeFalse();
+
+    $stream->open('tcp', '127.0.0.1', $port, 5);
+    expect($write->await($timeout))->toBeFalse();
+
+    $replacement->write("* OK Ready\r\n");
+    expect($stream->fgets())->toBe("* OK Ready\r\n");
+    $stream->close();
 });
 
 test('a completed write does not close the socket when its deadline passes', function () {

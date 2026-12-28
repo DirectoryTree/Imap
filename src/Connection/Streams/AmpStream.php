@@ -246,7 +246,11 @@ class AmpStream implements StreamInterface, ReadDeadlineInterface
             try {
                 $socket->write(substr($data, $offset, $chunkSize));
             } catch (StreamException) {
-                $socket->close();
+                if ($this->socket === $socket) {
+                    $this->close();
+                } else {
+                    $socket->close();
+                }
 
                 return false;
             } finally {
