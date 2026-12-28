@@ -92,7 +92,7 @@ test('conditional store returns conflicting sequence numbers', function (string 
         '* PREAUTH Welcome to IMAP',
         'TAG1 OK SELECT completed',
         '* 1 FETCH (FLAGS (\\Seen) MODSEQ (44))',
-        "TAG2 $status [MODIFIED 2:3] Conditional STORE completed",
+        "TAG2 $status [MODIFIED 3:2] Conditional STORE completed",
     ]);
 
     $connection = new ImapConnection($stream);
@@ -357,7 +357,7 @@ test('extended search reads identifiers only from the top-level ALL item', funct
 })->with([
     'no matches' => ['* ESEARCH (TAG "TAG2") UID', []],
     'count only' => ['* ESEARCH (TAG "TAG2") UID COUNT 0', []],
-    'mixed case and ranges' => ['* esearch (tag "TAG2") uid count 3 all 12,5:4 max 12', [12, 5, 4]],
+    'mixed case and ranges' => ['* esearch (tag "TAG2") uid count 3 all 12,5:4 max 12', [12, 4, 5]],
     'nested extension' => ['* ESEARCH (TAG "TAG2") UID X-INFO (ALL 99) ALL 7:8', [7, 8]],
 ]);
 

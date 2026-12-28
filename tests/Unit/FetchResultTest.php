@@ -183,7 +183,7 @@ test('vanished uids remain lazy across groups and preserve unique encounter orde
     expect($filtered->uids()->all())->toBe([3, 1, 2, 4294967295]);
 });
 
-test('vanished uids preserve the original groups and the order of overlapping ranges', function () {
+test('vanished UIDs expand each range in ascending order and skip duplicates across groups', function () {
     $groups = [
         new Vanished('7:4', earlier: true),
         new Vanished('5:9,4294967295'),
@@ -195,6 +195,6 @@ test('vanished uids preserve the original groups and the order of overlapping ra
     $groups[] = new Vanished('4294967295,3');
     $updated = new FetchResult(vanished: new VanishedCollection($groups));
 
-    expect($uids->all())->toBe([7, 6, 5, 4, 8, 9, 4294967295]);
-    expect($updated->vanishedUids()->all())->toBe([7, 6, 5, 4, 8, 9, 4294967295, 3]);
+    expect($uids->all())->toBe([4, 5, 6, 7, 8, 9, 4294967295]);
+    expect($updated->vanishedUids()->all())->toBe([4, 5, 6, 7, 8, 9, 4294967295, 3]);
 });

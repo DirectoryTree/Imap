@@ -495,6 +495,9 @@ $uids = $result->identifiers()->all(); // [42, 57, 83]
 UIDs of the matching messages in the order the server returned them. You can
 iterate over them directly or call `all()` to get an array of integers.
 
+When the server groups identifiers into ranges, each range expands from
+lowest to highest. For example, `19,8:7,4` becomes `[19, 7, 8, 4]`.
+
 ### Searching by Sender, Subject, or Date
 
 Let's find unread invoices from a particular sender received during March.
@@ -632,6 +635,20 @@ $uids = $connection->sort($sort, ['UNSEEN'])->identifiers()->take(25)->all();
 by the date the sender supplied. When you [fetch the messages](#fetching-and-managing-messages),
 the server may return them in a different order. To display them in sorted
 order, iterate over `$uids` and look each one up with `$messages->find($uid)`.
+
+If the server advertises `ESORT`, you can request `MIN`, `MAX`, `COUNT` and
+`ALL` using the same `return` argument as `search()`. This example returns
+the number of unread messages and their UIDs in arrival order, newest first.
+
+```php
+$result = $connection->sort($sort, ['UNSEEN'], return: ['COUNT', 'ALL']);
+
+$result->count(); // 4
+$result->identifiers()->all(); // [19, 7, 8, 4]
+```
+
+If you only request `COUNT`, the server can omit the UIDs and
+`identifiers()` returns an empty sequence.
 
 ### Grouping Messages into Conversations
 
