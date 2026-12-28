@@ -51,6 +51,7 @@ trait HasMessageLimit
     protected function messageLimitCode(): ?ResponseCodeData
     {
         $responses = $this->responses();
+
         $code = $responses->last()?->code();
 
         if ($code?->is(ImapResponseCode::MessageLimit)) {
