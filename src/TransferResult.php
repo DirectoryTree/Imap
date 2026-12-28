@@ -100,6 +100,7 @@ class TransferResult
     {
         foreach (explode(',', $set) as $sequence) {
             $bounds = array_map('intval', explode(':', $sequence, 2));
+
             $end = max($bounds);
 
             for ($uid = min($bounds); $uid <= $end; $uid++) {
