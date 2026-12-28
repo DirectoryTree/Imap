@@ -578,9 +578,33 @@ if ($uids) {
 }
 ```
 
-`take()` limits what you fetch. The server still returns all matching identifiers
-for the original search. When nothing matches, `all()` returns an empty array.
+`take()` limits what you fetch. It doesn't change the search sent to the server.
+When nothing matches, `all()` returns an empty array.
 Skip the fetch in that case, since IMAP requires at least one identifier.
+
+### Handling Partial Results
+
+Some servers limit how many messages they process in a single command.
+For example, suppose you search UIDs 2000 through 5000 and the server
+replies with `OK [MESSAGELIMIT 1000 3221]`.
+
+```php
+$result = $connection->search(['UID', '2000:5000', 'UNDELETED']);
+
+$result->identifiers()->all(); // [4999, 4880]
+$result->isPartial();          // true
+$result->messageLimit();       // 1000
+$result->lowestProcessedUid(); // 3221
+```
+
+The server examined 1000 messages, but only two matched. It worked from
+the highest UID down to 3221, so the remaining range is `2000:3220`.
+If the server only reports the limit, `lowestProcessedUid()` returns `null`.
+
+You can also check for partial results after `fetch()`, `store()`, `move()`
+and `expunge($uids)`. The client keeps the results and leaves retries to you.
+If `copy()` exceeds the limit, the server copies nothing and the client
+throws an [ImapCommandException](#handling-command-failures).
 
 ### Sorting Messages
 

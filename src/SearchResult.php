@@ -17,6 +17,8 @@ use Generator;
  */
 class SearchResult
 {
+    use HasMessageLimit;
+
     /**
      * Pair the matching search or sort response with the full set of server replies.
      */

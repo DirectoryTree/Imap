@@ -14,6 +14,7 @@ enum ImapResponseCode: string
     case CopyUid = 'COPYUID';
     case HighestModSeq = 'HIGHESTMODSEQ';
     case MailboxId = 'MAILBOXID';
+    case MessageLimit = 'MESSAGELIMIT';
     case Modified = 'MODIFIED';
     case NoModSeq = 'NOMODSEQ';
     case NotSaved = 'NOTSAVED';

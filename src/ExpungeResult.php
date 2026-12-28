@@ -8,6 +8,8 @@ use DirectoryTree\Imap\Enums\ImapResponseType;
 
 class ExpungeResult
 {
+    use HasMessageLimit;
+
     /**
      * Record expunged sequence numbers, vanished UIDs and the original replies.
      *

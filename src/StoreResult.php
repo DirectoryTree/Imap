@@ -11,6 +11,8 @@ use DirectoryTree\Imap\Support\SequenceSet;
 
 class StoreResult
 {
+    use HasMessageLimit;
+
     /**
      * Record the STORE completion, returned message data and any rejected identifiers.
      */

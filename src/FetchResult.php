@@ -10,6 +10,8 @@ use DirectoryTree\Imap\Enums\ImapIdentifier;
 
 class FetchResult
 {
+    use HasMessageLimit;
+
     /**
      * Collect fetched messages, vanished UIDs and the original replies.
      */
