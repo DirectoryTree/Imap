@@ -2,6 +2,7 @@
 
 use Amp\ByteStream\BufferedReader;
 use Amp\Cancellation;
+use Amp\DeferredFuture;
 use Amp\Dns\DnsRecord;
 use Amp\Dns\DnsResolver;
 use Amp\Socket\BindContext;
@@ -22,6 +23,7 @@ use function Amp\async;
 use function Amp\delay;
 use function Amp\Dns\dnsResolver;
 use function Amp\Socket\connect;
+use function Amp\Socket\createSocketPair;
 use function Amp\Socket\listen;
 
 test('a second inbox can receive and finish IDLE while the first is waiting for the rest of a line', function () {
@@ -238,7 +240,7 @@ test('a failed write cannot close a replacement connection', function () {
     {
         public ?Socket $replacement = null;
 
-        protected function connectToAddress(InternetAddress $address, ConnectContext $context, TimeoutCancellation $deadline): Socket
+        protected function connectToAddress(InternetAddress $address, ConnectContext $context, Cancellation $deadline): Socket
         {
             return $this->replacement ?? parent::connectToAddress($address, $context, $deadline);
         }
@@ -444,7 +446,7 @@ test('a slow first address leaves time to connect to the next address', function
     {
         public array $attempts = [];
 
-        protected function connectToAddress(InternetAddress $address, ConnectContext $context, TimeoutCancellation $deadline): Socket
+        protected function connectToAddress(InternetAddress $address, ConnectContext $context, Cancellation $deadline): Socket
         {
             $this->attempts[] = $address->getAddress();
 
@@ -574,4 +576,126 @@ test('IPv6 brackets are removed only from inferred TLS peer names', function () 
 
     expect($stream->peerName([]))->toBe('::1');
     expect($stream->peerName(['ssl' => ['peer_name' => 'imap.example.com']]))->toBe('imap.example.com');
+});
+
+test('a late connection cannot undo a disconnect or replace a newer connection', function (bool $reconnect) {
+    $timeout = new TimeoutCancellation(5);
+    $stream = new class extends AmpStream
+    {
+        public DeferredFuture $started;
+        public DeferredFuture $pending;
+        public Socket $replacement;
+
+        protected function connectToAddress(InternetAddress $address, ConnectContext $context, Cancellation $deadline): Socket
+        {
+            if ($this->started->isComplete()) {
+                return $this->replacement;
+            }
+
+            $this->started->complete($deadline);
+
+            // Simulate a connector that returns a socket even after cancellation.
+            return $this->pending->getFuture()->await();
+        }
+    };
+
+    $stream->started = new DeferredFuture;
+    $stream->pending = new DeferredFuture;
+    $connection = new ImapConnection($stream);
+    $first = async(fn () => $connection->connect('127.0.0.1'));
+    $deadline = $stream->started->getFuture()->await($timeout);
+
+    if ($reconnect) {
+        [$stream->replacement, $peer] = createSocketPair();
+        $peer->write("* PREAUTH New session\r\nTAG1 OK Done\r\n");
+        $connection->connect('127.0.0.1');
+    } else {
+        $connection->disconnect();
+    }
+
+    [$late, $server] = createSocketPair();
+    $server->write("* PREAUTH Old session\r\n");
+    $stream->pending->complete($late);
+
+    try {
+        expect(fn () => $first->await($timeout))->toThrow(ImapConnectionFailedException::class);
+        expect($deadline->isRequested())->toBeTrue();
+        expect($late->isClosed())->toBeTrue();
+        expect($connection->connected())->toBe($reconnect);
+
+        if ($reconnect) {
+            expect($connection->noop()->successful())->toBeTrue();
+        }
+    } finally {
+        $connection->disconnect();
+    }
+})->with(['disconnect' => false, 'reconnect' => true]);
+
+test('reconnecting during IDLE leaves the new session and buffered replies intact', function (string $partial) {
+    $stream = new class extends AmpStream
+    {
+        public Socket $next;
+
+        protected function connectToAddress(InternetAddress $address, ConnectContext $context, Cancellation $deadline): Socket
+        {
+            return $this->next;
+        }
+    };
+
+    [$stream->next, $first] = createSocketPair();
+    $first->write("* PREAUTH [CAPABILITY IMAP4rev1 IDLE] Ready\r\n+ idling\r\n".$partial);
+    $connection = new ImapConnection($stream);
+    $connection->connect('127.0.0.1');
+    $idle = $connection->idle();
+    $read = async(fn () => $idle->responses()->current());
+    $timeout = new TimeoutCancellation(5);
+    expect((new BufferedReader($first))->readUntil("\r\n", $timeout))->toBe('TAG1 IDLE');
+    delay(0);
+    expect($read->isComplete())->toBeFalse();
+
+    [$stream->next, $second] = createSocketPair();
+    $second->write("* PREAUTH New session\r\nTAG2 OK Done\r\n");
+
+    try {
+        $connection->connect('127.0.0.1', options: ['timeout' => 2]);
+        expect(fn () => $read->await($timeout))->toThrow(ImapConnectionClosedException::class);
+        expect($idle->active())->toBeFalse();
+        expect($connection->noop()->successful())->toBeTrue();
+    } finally {
+        $connection->disconnect();
+    }
+})->with([
+    'line' => '* 4 EX',
+    'literal' => "* 1 FETCH (BODY[] {4}\r\nab",
+]);
+
+test('a cancelled TLS handshake cannot disconnect a replacement session', function () {
+    $server = listen('127.0.0.1:0');
+    $port = $server->getAddress()->getPort();
+    $timeout = new TimeoutCancellation(5);
+    $stream = new class extends AmpStream
+    {
+        public ?Socket $replacement = null;
+
+        protected function connectToAddress(InternetAddress $address, ConnectContext $context, Cancellation $deadline): Socket
+        {
+            return $this->replacement ?? parent::connectToAddress($address, $context, $deadline);
+        }
+    };
+
+    $connection = new ImapConnection($stream);
+    $first = async(fn () => $connection->connect('127.0.0.1', $port, ['encryption' => 'tls', 'timeout' => 2]));
+    $original = $server->accept($timeout);
+    expect($original->read($timeout))->not->toBeEmpty();
+
+    [$stream->replacement, $replacement] = createSocketPair();
+    $replacement->write("* PREAUTH New session\r\nTAG1 OK Done\r\n");
+
+    try {
+        $connection->connect('127.0.0.1', $port, ['timeout' => 2]);
+        expect(fn () => $first->await($timeout))->toThrow(ImapConnectionFailedException::class);
+        expect($connection->noop()->successful())->toBeTrue();
+    } finally {
+        $connection->disconnect();
+    }
 });

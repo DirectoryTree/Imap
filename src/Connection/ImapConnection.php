@@ -123,7 +123,8 @@ class ImapConnection implements ConnectionInterface
         }
 
         $this->session->releaseIdle();
-        $this->session = new ImapSession;
+        $session = new ImapSession;
+        $this->session = $session;
 
         try {
             $this->parser = $this->newParser($this->stream);
@@ -155,7 +156,7 @@ class ImapConnection implements ConnectionInterface
 
             return $greeting;
         } catch (Throwable $e) {
-            $this->disconnect();
+            $this->disconnectSession($session);
 
             throw $e;
         }
@@ -240,8 +241,17 @@ class ImapConnection implements ConnectionInterface
     {
         $this->session->releaseIdle();
 
-        if ($this->connected()) {
-            $this->stream->close();
+        // An asynchronous stream may still be connecting without an open socket.
+        $this->stream->close();
+    }
+
+    /**
+     * Only the session that started the operation can disconnect its stream.
+     */
+    protected function disconnectSession(ImapSession $session): void
+    {
+        if ($this->session === $session) {
+            $this->disconnect();
         }
     }
 
@@ -347,12 +357,13 @@ class ImapConnection implements ConnectionInterface
             return;
         }
 
+        $session = $this->session;
         $command = $this->send(new ImapCommand(ImapCommandName::Logout));
 
         try {
             $this->awaitResult($command);
         } finally {
-            $this->disconnect();
+            $this->disconnectSession($session);
         }
     }
 
@@ -401,6 +412,7 @@ class ImapConnection implements ConnectionInterface
             throw new LogicException('TLS is already active on this connection.');
         }
 
+        $session = $this->session;
         $this->execute(new ImapCommand(ImapCommandName::StartTls));
 
         $this->assertConnected();
@@ -410,7 +422,7 @@ class ImapConnection implements ConnectionInterface
                 throw new ImapConnectionFailedException('Unable to establish TLS encryption.');
             }
         } catch (Throwable $e) {
-            $this->disconnect();
+            $this->disconnectSession($session);
 
             throw $e;
         }
@@ -1176,6 +1188,7 @@ class ImapConnection implements ConnectionInterface
      */
     protected function awaitResponse(TaggedCommand $command, bool $continuation = false): TaggedResponse|ContinuationResponse
     {
+        $session = $this->session;
         $bye = null;
 
         try {
@@ -1197,7 +1210,7 @@ class ImapConnection implements ConnectionInterface
             }
         } finally {
             if ($bye) {
-                $this->disconnect();
+                $this->disconnectSession($session);
             }
         }
     }

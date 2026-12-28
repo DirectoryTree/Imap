@@ -3,7 +3,10 @@
 namespace DirectoryTree\Imap\Connection\Streams;
 
 use Amp\ByteStream\StreamException;
+use Amp\Cancellation;
 use Amp\CancelledException;
+use Amp\CompositeCancellation;
+use Amp\DeferredCancellation;
 use Amp\Dns\DnsException;
 use Amp\Dns\DnsRecord;
 use Amp\Socket\ClientTlsContext;
@@ -32,6 +35,11 @@ class AmpStream implements StreamInterface, ReadDeadlineInterface
      * The connection to the IMAP server.
      */
     protected ?Socket $socket = null;
+
+    /**
+     * Closing the stream must also stop a pending lookup, connection or TLS handshake.
+     */
+    protected ?DeferredCancellation $lifetime = null;
 
     /**
      * Line reads can also buffer bytes belonging to the next literal.
@@ -69,8 +77,19 @@ class AmpStream implements StreamInterface, ReadDeadlineInterface
             ->withConnectTimeout($timeout)
             ->withTlsContext($this->tlsContext($host, $options));
 
+        $this->lifetime = new DeferredCancellation;
+        $deadline = new CompositeCancellation($this->lifetime->getCancellation(), new TimeoutCancellation($timeout));
+
         try {
-            $this->socket = $this->connect($host, $port, $context, new TimeoutCancellation($timeout));
+            $socket = $this->connect($host, $port, $context, $deadline);
+
+            // The connector may have finished just as another fiber closed the stream.
+            if ($deadline->isRequested()) {
+                $socket->close();
+                $deadline->throwIfRequested();
+            }
+
+            $this->socket = $socket;
         } catch (CancelledException|DnsException|SocketException $e) {
             throw new ImapConnectionFailedException("Unable to connect to {$host}:{$port}", previous: $e);
         }
@@ -88,7 +107,7 @@ class AmpStream implements StreamInterface, ReadDeadlineInterface
     /**
      * Share one deadline across DNS resolution and all addresses returned for the host.
      */
-    protected function connect(string $host, int $port, ConnectContext $context, TimeoutCancellation $deadline): Socket
+    protected function connect(string $host, int $port, ConnectContext $context, Cancellation $deadline): Socket
     {
         $host = trim($host, '[]');
 
@@ -129,7 +148,7 @@ class AmpStream implements StreamInterface, ReadDeadlineInterface
     /**
      * Connect to one resolved address within the overall connection deadline.
      */
-    protected function connectToAddress(InternetAddress $address, ConnectContext $context, TimeoutCancellation $deadline): Socket
+    protected function connectToAddress(InternetAddress $address, ConnectContext $context, Cancellation $deadline): Socket
     {
         return (new DnsSocketConnector)->connect($address, $context, $deadline);
     }
@@ -139,10 +158,24 @@ class AmpStream implements StreamInterface, ReadDeadlineInterface
      */
     public function close(): void
     {
+        $this->lifetime?->cancel();
+        $this->lifetime = null;
         $this->socket?->close();
         $this->socket = null;
         $this->readDeadline = null;
         $this->buffer = '';
+    }
+
+    /**
+     * A failed operation may resume after another fiber has replaced its socket.
+     */
+    protected function closeSocket(Socket $socket): void
+    {
+        if ($this->socket === $socket) {
+            $this->close();
+        } else {
+            $socket->close();
+        }
     }
 
     /**
@@ -154,13 +187,15 @@ class AmpStream implements StreamInterface, ReadDeadlineInterface
             return false;
         }
 
+        $socket = $this->socket;
+
         try {
             while (strlen($this->buffer) < $length) {
                 $this->buffer .= $this->readChunk($this->readDeadline ?? new TimeoutCancellation($this->timeout));
             }
         } catch (CancelledException) {
             // An incomplete literal cannot be resumed as a new response after IDLE renews.
-            $this->close();
+            $this->closeSocket($socket);
 
             throw new ImapConnectionClosedException('Incomplete IMAP literal.');
         }
@@ -197,17 +232,23 @@ class AmpStream implements StreamInterface, ReadDeadlineInterface
      */
     protected function readChunk(TimeoutCancellation $deadline): string
     {
+        $socket = $this->socket;
+
         try {
             do {
                 $deadline->throwIfRequested();
-                $chunk = $this->socket->read($deadline);
+                $chunk = $socket->read($deadline);
+
+                if ($socket !== $this->socket) {
+                    throw new ImapConnectionClosedException('The IMAP connection was closed during a read.');
+                }
             } while ($chunk === '');
         } catch (StreamException) {
             $chunk = null;
         }
 
         if ($chunk === null) {
-            $this->close();
+            $this->closeSocket($socket);
 
             throw new ImapConnectionClosedException('Server closed the connection (EOF)');
         }
@@ -246,11 +287,7 @@ class AmpStream implements StreamInterface, ReadDeadlineInterface
             try {
                 $socket->write(substr($data, $offset, $chunkSize));
             } catch (StreamException) {
-                if ($this->socket === $socket) {
-                    $this->close();
-                } else {
-                    $socket->close();
-                }
+                $this->closeSocket($socket);
 
                 return false;
             } finally {
@@ -335,16 +372,19 @@ class AmpStream implements StreamInterface, ReadDeadlineInterface
             throw new ImapConnectionFailedException('Unexpected buffered data during TLS negotiation.');
         }
 
-        $timeout = new TimeoutCancellation($this->timeout);
+        $socket = $this->socket;
+        $timeout = new CompositeCancellation($this->lifetime->getCancellation(), new TimeoutCancellation($this->timeout));
 
         try {
             if ($enabled) {
-                $this->socket->setupTls($timeout);
+                $socket->setupTls($timeout);
             } else {
-                $this->socket->shutdownTls($timeout);
+                $socket->shutdownTls($timeout);
             }
+
+            $timeout->throwIfRequested();
         } catch (CancelledException|StreamException $e) {
-            $this->close();
+            $this->closeSocket($socket);
 
             throw new ImapConnectionFailedException('TLS negotiation failed.', previous: $e);
         }

@@ -200,11 +200,13 @@ class IdleSession
 
             throw $e;
         } catch (ImapConnectionClosedException $e) {
-            $this->connection->disconnect();
+            if ($this->active) {
+                $this->connection->disconnect();
+            }
 
             throw $e;
         } finally {
-            if ($this->stream instanceof ReadDeadlineInterface) {
+            if ($this->active && $this->stream instanceof ReadDeadlineInterface) {
                 $this->stream->setReadDeadline(null);
             }
         }
