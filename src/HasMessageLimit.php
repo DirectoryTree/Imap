@@ -2,6 +2,7 @@
 
 namespace DirectoryTree\Imap;
 
+use DirectoryTree\Imap\Collections\ResponseCollection;
 use DirectoryTree\Imap\Connection\Responses\Data\ResponseCodeData;
 use DirectoryTree\Imap\Connection\Tokens\Number;
 use DirectoryTree\Imap\Enums\ImapResponseCode;
@@ -9,6 +10,11 @@ use DirectoryTree\Imap\Enums\ImapResponseType;
 
 trait HasMessageLimit
 {
+    /**
+     * Get the server responses for this command.
+     */
+    abstract public function responses(): ResponseCollection;
+
     /**
      * Determine if the server stopped processing messages at its limit.
      */
@@ -28,7 +34,7 @@ trait HasMessageLimit
     }
 
     /**
-     * Get the lowest UID processed, even if it didn't match the search.
+     * Get the lowest UID processed by the server, if reported.
      */
     public function lowestProcessedUid(): ?int
     {
@@ -44,16 +50,19 @@ trait HasMessageLimit
      */
     protected function messageLimitCode(): ?ResponseCodeData
     {
-        $code = $this->responses->last()?->code();
+        $responses = $this->responses();
+        $code = $responses->last()?->code();
 
         if ($code?->is(ImapResponseCode::MessageLimit)) {
             return $code;
         }
 
-        // EXPUNGEISSUED takes the tagged response, so the limit arrives in an untagged NO.
-        foreach ($this->responses->untagged(ImapResponseType::No) as $response) {
-            if ($response->code()?->is(ImapResponseCode::MessageLimit)) {
-                return $response->code();
+        // With EXPUNGEISSUED, the server reports the limit separately in an untagged NO.
+        foreach ($responses->untagged(ImapResponseType::No) as $response) {
+            $code = $response->code();
+
+            if ($code?->is(ImapResponseCode::MessageLimit)) {
+                return $code;
             }
         }
 
