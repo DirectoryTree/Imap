@@ -3,9 +3,8 @@
 namespace DirectoryTree\Imap;
 
 use DirectoryTree\Imap\Collections\ResponseCollection;
-use DirectoryTree\Imap\Connection\Responses\MessageResponseParser;
+use DirectoryTree\Imap\Connection\Responses\Data\ResponseCodeData;
 use DirectoryTree\Imap\Connection\Responses\TaggedResponse;
-use DirectoryTree\Imap\Connection\Responses\UntaggedResponse;
 use DirectoryTree\Imap\Enums\ImapResponseCode;
 use DirectoryTree\Imap\Enums\ImapResponseType;
 use DirectoryTree\Imap\Exceptions\ImapResponseException;
@@ -30,9 +29,9 @@ class TransferResult
      */
     public function uid(): ?int
     {
-        $response = $this->copyUidResponse();
+        $uid = $this->copyUidCode()?->tokenAt(3)?->value;
 
-        return $response ? MessageResponseParser::getUidFromCopy($response) : null;
+        return $uid && ctype_digit($uid) ? (int) $uid : null;
     }
 
     /**
@@ -40,7 +39,7 @@ class TransferResult
      */
     public function uidValidity(): ?int
     {
-        $validity = $this->copyUidResponse()?->code()->tokenAt(1);
+        $validity = $this->copyUidCode()?->tokenAt(1);
 
         return $validity ? (int) $validity->value : null;
     }
@@ -54,7 +53,7 @@ class TransferResult
      */
     public function uidMap(): Generator
     {
-        if (! $code = $this->copyUidResponse()?->code()) {
+        if (! $code = $this->copyUidCode()) {
             return;
         }
 
@@ -110,18 +109,26 @@ class TransferResult
     }
 
     /**
-     * Find the COPYUID response, which may arrive before MOVE completes.
+     * Find the COPYUID response code, which may arrive before MOVE completes.
      *
      * @see https://www.rfc-editor.org/rfc/rfc6851#section-4.3
      */
-    protected function copyUidResponse(): TaggedResponse|UntaggedResponse|null
+    protected function copyUidCode(): ?ResponseCodeData
     {
-        if ($this->response->code()?->is(ImapResponseCode::CopyUid)) {
-            return $this->response;
+        $code = $this->response->code();
+
+        if ($code?->is(ImapResponseCode::CopyUid)) {
+            return $code;
         }
 
-        return $this->responses->untagged(ImapResponseType::Ok)->first(
-            fn (UntaggedResponse $response) => $response->code()?->is(ImapResponseCode::CopyUid)
-        );
+        foreach ($this->responses->untagged(ImapResponseType::Ok) as $response) {
+            $code = $response->code();
+
+            if ($code?->is(ImapResponseCode::CopyUid)) {
+                return $code;
+            }
+        }
+
+        return null;
     }
 }
