@@ -1063,8 +1063,9 @@ certificate and hostname verification and accepts `cafile`, `capath` and
 `peer_name` in `tls`. Use `ImapStream` if you need a proxy or other TLS options.
 
 With `AmpStream`, DNS lookup and all connection attempts share one `timeout`.
-Each write has its own deadline. When reading a message body, the timeout
-restarts each time more data arrives. If a timeout interrupts a response
+Each address gets a share of the remaining time. During uploads and message
+body downloads, the timeout restarts after each chunk. IDLE keeps its own
+deadline for the entire response. If a timeout interrupts a response
 the parser has already started, the connection closes so the watcher can
 reconnect safely.
 

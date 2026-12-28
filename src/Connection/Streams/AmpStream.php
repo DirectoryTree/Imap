@@ -26,7 +26,7 @@ use SensitiveParameter;
 use function Amp\async;
 use function Amp\Dns\resolve;
 
-class AmpStream implements StreamInterface
+class AmpStream implements StreamInterface, ReadDeadlineInterface
 {
     /**
      * The connection to the IMAP server.
@@ -42,6 +42,11 @@ class AmpStream implements StreamInterface
      * The current I/O timeout in seconds.
      */
     protected int $timeout = 60;
+
+    /**
+     * IDLE must renew even if a response keeps arriving in small chunks.
+     */
+    protected ?TimeoutCancellation $readDeadline = null;
 
     /**
      * Create a non-blocking IMAP stream.
@@ -85,12 +90,13 @@ class AmpStream implements StreamInterface
      */
     protected function connect(string $host, int $port, ConnectContext $context, TimeoutCancellation $deadline): Socket
     {
-        $connector = new DnsSocketConnector;
         $host = trim($host, '[]');
 
         if (inet_pton($host) !== false) {
-            return $connector->connect(new InternetAddress($host, $port), $context, $deadline);
+            return $this->connectToAddress(new InternetAddress($host, $port), $context, $deadline);
         }
+
+        $expiresAt = hrtime(true) / 1_000_000_000 + $context->getConnectTimeout();
 
         // Bound the wait even when the DNS resolver ignores cancellation.
         $records = async(static fn () => resolve($host, null, $deadline))->await($deadline);
@@ -98,11 +104,20 @@ class AmpStream implements StreamInterface
         // Keep AMP's preference for IPv4 when a host returns both address families.
         usort($records, static fn (DnsRecord $a, DnsRecord $b) => $a->getType() <=> $b->getType());
 
-        foreach ($records as $record) {
+        foreach ($records as $index => $record) {
             $deadline->throwIfRequested();
 
+            // Reserve time for later addresses and reuse time saved by fast failures.
+            $remaining = $expiresAt - hrtime(true) / 1_000_000_000;
+
+            if ($remaining <= 0) {
+                throw new ConnectException('Connection timed out.');
+            }
+
+            $attempt = $context->withConnectTimeout($remaining / (count($records) - $index));
+
             try {
-                return $connector->connect(new InternetAddress($record->getValue(), $port), $context, $deadline);
+                return $this->connectToAddress(new InternetAddress($record->getValue(), $port), $attempt, $deadline);
             } catch (ConnectException $failure) {
                 $lastFailure = $failure;
             }
@@ -112,12 +127,21 @@ class AmpStream implements StreamInterface
     }
 
     /**
+     * Connect to one resolved address within the overall connection deadline.
+     */
+    protected function connectToAddress(InternetAddress $address, ConnectContext $context, TimeoutCancellation $deadline): Socket
+    {
+        return (new DnsSocketConnector)->connect($address, $context, $deadline);
+    }
+
+    /**
      * {@inheritDoc}
      */
     public function close(): void
     {
         $this->socket?->close();
         $this->socket = null;
+        $this->readDeadline = null;
         $this->buffer = '';
     }
 
@@ -132,7 +156,7 @@ class AmpStream implements StreamInterface
 
         try {
             while (strlen($this->buffer) < $length) {
-                $this->buffer .= $this->readChunk(new TimeoutCancellation($this->timeout));
+                $this->buffer .= $this->readChunk($this->readDeadline ?? new TimeoutCancellation($this->timeout));
             }
         } catch (CancelledException) {
             // An incomplete literal cannot be resumed as a new response after IDLE renews.
@@ -154,7 +178,7 @@ class AmpStream implements StreamInterface
         }
 
         $offset = 0;
-        $deadline = new TimeoutCancellation($this->timeout);
+        $deadline = $this->readDeadline ?? new TimeoutCancellation($this->timeout);
 
         try {
             while (($end = strpos($this->buffer, "\n", $offset)) === false) {
@@ -175,6 +199,7 @@ class AmpStream implements StreamInterface
     {
         try {
             do {
+                $deadline->throwIfRequested();
                 $chunk = $this->socket->read($deadline);
             } while ($chunk === '');
         } catch (StreamException) {
@@ -210,20 +235,26 @@ class AmpStream implements StreamInterface
             return false;
         }
 
-        // AMP's write has no cancellation argument. Closing the socket releases a blocked writer.
-        $timer = EventLoop::delay($this->timeout, $this->socket->close(...));
+        $socket = $this->socket;
+        $length = strlen($data);
+        $chunkSize = 64 * 1024;
 
-        try {
-            $this->socket->write($data);
-        } catch (StreamException) {
-            $this->close();
+        for ($offset = 0; $offset < $length; $offset += $chunkSize) {
+            // AMP writes cannot be cancelled, so close only the socket that stalled.
+            $timer = EventLoop::delay($this->timeout, $socket->close(...));
 
-            return false;
-        } finally {
-            EventLoop::cancel($timer);
+            try {
+                $socket->write(substr($data, $offset, $chunkSize));
+            } catch (StreamException) {
+                $socket->close();
+
+                return false;
+            } finally {
+                EventLoop::cancel($timer);
+            }
         }
 
-        return strlen($data);
+        return $length;
     }
 
     /**
@@ -268,6 +299,16 @@ class AmpStream implements StreamInterface
         $this->timeout = $seconds;
 
         return true;
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    public function setReadDeadline(?float $deadline): void
+    {
+        $this->readDeadline = $deadline === null
+            ? null
+            : new TimeoutCancellation(max(0, $deadline - hrtime(true) / 1_000_000_000));
     }
 
     /**
@@ -328,7 +369,7 @@ class AmpStream implements StreamInterface
             throw new InvalidArgumentException('AmpStream requires certificate and hostname verification.');
         }
 
-        return (new ClientTlsContext($ssl['peer_name'] ?? $host))
+        return (new ClientTlsContext($ssl['peer_name'] ?? trim($host, '[]')))
             ->withCaFile($ssl['cafile'] ?? null)
             ->withCaPath($ssl['capath'] ?? null);
     }

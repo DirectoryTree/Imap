@@ -6,7 +6,11 @@ use Amp\Dns\DnsRecord;
 use Amp\Dns\DnsResolver;
 use Amp\Socket\BindContext;
 use Amp\Socket\Certificate;
+use Amp\Socket\ConnectContext;
+use Amp\Socket\ConnectException;
+use Amp\Socket\InternetAddress;
 use Amp\Socket\ServerTlsContext;
+use Amp\Socket\Socket;
 use Amp\TimeoutCancellation;
 use DirectoryTree\Imap\Connection\ImapConnection;
 use DirectoryTree\Imap\Connection\Streams\AmpStream;
@@ -376,4 +380,157 @@ test('a failed TLS handshake closes the connection', function () {
 
     expect($connection->connected())->toBeFalse();
     $peer->await($timeout);
+});
+
+test('a slow first address leaves time to connect to the next address', function () {
+    $server = listen('127.0.0.1:0');
+    $resolver = dnsResolver();
+
+    dnsResolver(new class implements DnsResolver
+    {
+        public function resolve(string $name, ?int $typeRestriction = null, ?Cancellation $cancellation = null): array
+        {
+            return [new DnsRecord('127.0.0.2', DnsRecord::A), new DnsRecord('127.0.0.1', DnsRecord::A)];
+        }
+
+        public function query(string $name, int $type, ?Cancellation $cancellation = null): array
+        {
+            throw new LogicException('Unexpected DNS query.');
+        }
+    });
+
+    $stream = new class extends AmpStream
+    {
+        public array $attempts = [];
+
+        protected function connectToAddress(InternetAddress $address, ConnectContext $context, TimeoutCancellation $deadline): Socket
+        {
+            $this->attempts[] = $address->getAddress();
+
+            if ($address->getAddress() === '127.0.0.2') {
+                delay($context->getConnectTimeout(), cancellation: $deadline);
+
+                throw new ConnectException('Timed out');
+            }
+
+            return parent::connectToAddress($address, $context, $deadline);
+        }
+    };
+
+    try {
+        expect($stream->open('tcp', 'imap.example.test', $server->getAddress()->getPort(), 1))->toBeTrue();
+        expect($stream->attempts)->toBe(['127.0.0.2', '127.0.0.1']);
+    } finally {
+        dnsResolver($resolver);
+        $stream->close();
+    }
+});
+
+test('IDLE bounds the whole response even when the literal keeps arriving', function (bool $finishing) {
+    $server = listen('127.0.0.1:0');
+    $timeout = new TimeoutCancellation(5);
+    $peer = async(function () use ($server, $timeout, $finishing) {
+        $socket = $server->accept($timeout);
+        $reader = new BufferedReader($socket);
+        $socket->write("* PREAUTH [CAPABILITY IMAP4rev1 IDLE] Ready\r\n");
+        expect($reader->readUntil("\r\n", $timeout))->toBe('TAG1 IDLE');
+        $socket->write("+ idling\r\n");
+
+        if ($finishing) {
+            expect($reader->readUntil("\r\n", $timeout))->toBe('DONE');
+        }
+
+        $socket->write("* 1 FETCH (BODY[] {3}\r\na");
+        delay(0.6);
+        $socket->write('b');
+
+        return $socket;
+    });
+
+    $connection = new ImapConnection(new AmpStream);
+    $connection->connect('127.0.0.1', $server->getAddress()->getPort());
+    $idle = $connection->idle();
+
+    $read = async(fn () => $finishing ? $idle->finish(timeout: 1) : $idle->responses(timeout: 1)->current());
+    $socket = $peer->await($timeout);
+
+    try {
+        expect(fn () => $read->await(new TimeoutCancellation(0.75)))->toThrow(ImapConnectionClosedException::class);
+        expect($connection->connected())->toBeFalse();
+    } finally {
+        $connection->disconnect();
+    }
+})->with(['responses' => false, 'finish' => true]);
+
+test('a server closing after BYE preserves its shutdown reason', function () {
+    $server = listen('127.0.0.1:0');
+    $timeout = new TimeoutCancellation(5);
+    $peer = async(function () use ($server, $timeout) {
+        $socket = $server->accept($timeout);
+        $reader = new BufferedReader($socket);
+        $socket->write("* PREAUTH Ready\r\n");
+        expect($reader->readUntil("\r\n", $timeout))->toBe('TAG1 NOOP');
+        $socket->write("* BYE Server restarting\r\n");
+        $socket->close();
+    });
+
+    $connection = new ImapConnection(new AmpStream);
+    $connection->connect('127.0.0.1', $server->getAddress()->getPort());
+
+    expect(fn () => $connection->noop())->toThrow(ImapConnectionClosedException::class, '* BYE Server restarting');
+    expect($connection->connected())->toBeFalse();
+    $peer->await($timeout);
+});
+
+test('an upload can exceed the write timeout while the peer keeps reading', function () {
+    $server = listen('127.0.0.1:0');
+    $stream = new AmpStream;
+    $stream->open('tcp', '127.0.0.1', $server->getAddress()->getPort(), 1);
+
+    $socket = $server->accept(new TimeoutCancellation(5));
+    $length = 12 * 1024 * 1024;
+    $receiver = async(function () use ($socket, $length) {
+        $timeout = new TimeoutCancellation(8);
+        $received = 0;
+        $nextPause = 0;
+
+        while ($received < $length) {
+            if ($received >= $nextPause) {
+                delay(0.2);
+                $nextPause += 1024 * 1024;
+            }
+
+            $chunk = $socket->read($timeout, 1024 * 1024);
+
+            if ($chunk === null) {
+                break;
+            }
+
+            $received += strlen($chunk);
+        }
+
+        return $received;
+    });
+
+    try {
+        expect($stream->fwrite(str_repeat('x', $length)))->toBe($length);
+        expect($receiver->await())->toBe($length);
+        expect($stream->opened())->toBeTrue();
+    } finally {
+        $stream->close();
+        $socket->close();
+    }
+});
+
+test('IPv6 brackets are removed only from inferred TLS peer names', function () {
+    $stream = new class extends AmpStream
+    {
+        public function peerName(array $options): string
+        {
+            return $this->tlsContext('[::1]', $options)->getPeerName();
+        }
+    };
+
+    expect($stream->peerName([]))->toBe('::1');
+    expect($stream->peerName(['ssl' => ['peer_name' => 'imap.example.com']]))->toBe('imap.example.com');
 });

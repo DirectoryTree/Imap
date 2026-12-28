@@ -1195,7 +1195,7 @@ class ImapConnection implements ConnectionInterface
                 }
             }
         } catch (ImapException $e) {
-            if (! $bye || ! $this->connected()) {
+            if (! $bye || (! $this->connected() && ! $e instanceof ImapConnectionClosedException)) {
                 throw $e;
             }
 
