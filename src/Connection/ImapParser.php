@@ -19,6 +19,8 @@ use DirectoryTree\Imap\Connection\Tokens\ResponseCodeOpen;
 use DirectoryTree\Imap\Connection\Tokens\Token;
 use DirectoryTree\Imap\Enums\ImapParseContext;
 use DirectoryTree\Imap\Enums\ImapResponseType;
+use DirectoryTree\Imap\Exceptions\ImapConnectionClosedException;
+use DirectoryTree\Imap\Exceptions\ImapConnectionTimedOutException;
 use DirectoryTree\Imap\Exceptions\ImapParserException;
 use Generator;
 
@@ -44,11 +46,16 @@ class ImapParser
             return $tag ? $this->parseElement($tokens) : null;
         }
 
-        return match ($tag->value) {
-            '+' => new ContinuationResponse($this->parseResponseTokens($tag, ImapParseContext::ContinuationResponse)),
-            '*' => new UntaggedResponse($this->parseResponseTokens($tag, ImapParseContext::UntaggedResponse)),
-            default => new TaggedResponse($this->parseResponseTokens($tag, ImapParseContext::TaggedResponse)),
-        };
+        try {
+            return match ($tag->value) {
+                '+' => new ContinuationResponse($this->parseResponseTokens($tag, ImapParseContext::ContinuationResponse)),
+                '*' => new UntaggedResponse($this->parseResponseTokens($tag, ImapParseContext::UntaggedResponse)),
+                default => new TaggedResponse($this->parseResponseTokens($tag, ImapParseContext::TaggedResponse)),
+            };
+        } catch (ImapConnectionTimedOutException $e) {
+            // Once we've consumed the tag, IDLE can't resume at the next line as a new response.
+            throw new ImapConnectionClosedException('Timed out during an IMAP response.', previous: $e);
+        }
     }
 
     /**

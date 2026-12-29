@@ -22,7 +22,13 @@
         "ext-mbstring": "*"
     },
     "require-dev": {
+        "amphp/socket": "^2.4",
+        "amphp/sync": "^2.3",
         "pestphp/pest": "^3.0|^4.0"
+    },
+    "suggest": {
+        "amphp/socket": "Required to use AmpStream for concurrent IMAP connections (^2.4).",
+        "amphp/sync": "Required to share a connection between fibers with SharedConnection (^2.3)."
     },
     "autoload": {
         "psr-4": {
