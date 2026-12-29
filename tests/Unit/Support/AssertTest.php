@@ -23,3 +23,27 @@ test('isValidFlag rejects invalid atoms', function (string $flag) {
     'foo\\bar', '\\\\Seen', 'Seen]', "Seen\0", "Seen\t", "Seen\r", "Seen\n", "Seen\x7F", 'é',
     "Seen)\r\nX1 NOOP (",
 ]);
+
+test('isValidBodySection accepts complete messages, numbered parts and header fields', function (string $section): void {
+    expect(fn () => Assert::isValidBodySection($section))->not->toThrow(Throwable::class);
+})->with([
+    '', 'HEADER', 'TEXT', '1', '1.2', '1.2.MIME', '2.text', '1.2.HEADER',
+    'HEADER.FIELDS (From Subject)',
+    '1.header.fields.not ("X-Tag(1)" To)',
+    'HEADER.FIELDS ("X-\"Tag\"" X-Test[1])',
+]);
+
+test('isValidBodySection rejects malformed sections and header field lists', function (string $section): void {
+    Assert::isValidBodySection($section);
+})->with([
+    'zero part number' => '1.0',
+    'incomplete part number' => '1.',
+    'unnumbered MIME header' => 'MIME',
+    'extra section' => '1] BODY[TEXT',
+    'trailing newline' => "TEXT\n",
+    'empty field list' => 'HEADER.FIELDS ()',
+    'invalid field name' => 'HEADER.FIELDS (From:)',
+    'invalid quoted escape' => 'HEADER.FIELDS ("X-\Tag")',
+    'missing closing quote' => 'HEADER.FIELDS ("Subject)',
+    'extra closing parenthesis' => 'HEADER.FIELDS (From))',
+])->throws(InvalidArgumentException::class);

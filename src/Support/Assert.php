@@ -101,6 +101,40 @@ class Assert
     }
 
     /**
+     * Ensure the value identifies a single BODY section, without the surrounding brackets.
+     *
+     * @see https://www.rfc-editor.org/rfc/rfc9051#section-9
+     */
+    public static function isValidBodySection(string $section): void
+    {
+        if ($section === '' || preg_match('/\A[1-9]\d*(?:\.[1-9]\d*)*(?:\.MIME)?\z/i', $section)) {
+            return;
+        }
+
+        $section = preg_replace('/\A(?:[1-9]\d*\.)+/', '', $section);
+
+        if (in_array(strtoupper($section), ['HEADER', 'TEXT'], true)) {
+            return;
+        }
+
+        if (! preg_match('/\AHEADER\.FIELDS(?:\.NOT)? \((.+)\)\z/i', $section, $matches)) {
+            throw new InvalidArgumentException('Invalid IMAP body section.');
+        }
+
+        foreach (explode(' ', $matches[1]) as $field) {
+            static::isValidHeaderName($field);
+
+            if (strpbrk($field, '(){%*"\\') === false) {
+                continue;
+            }
+
+            if (! preg_match('/\A"(?:[^"\\\\]|\\\\["\\\\])+"\z/', $field)) {
+                throw new InvalidArgumentException('Invalid quoted IMAP header field name.');
+            }
+        }
+    }
+
+    /**
      * Ensure a header field name contains only printable ASCII excluding spaces and colons.
      */
     public static function isValidHeaderName(string $header): void
