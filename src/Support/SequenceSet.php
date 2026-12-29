@@ -4,7 +4,6 @@ namespace DirectoryTree\Imap\Support;
 
 use DirectoryTree\Imap\Identifiers;
 use Generator;
-use InvalidArgumentException;
 
 class SequenceSet
 {
@@ -37,19 +36,9 @@ class SequenceSet
         }
 
         foreach (explode(',', $set) as $sequence) {
-            if (! preg_match('/\A(?:[1-9][0-9]*|\*)(?::(?:[1-9][0-9]*|\*))?\z/', $sequence)) {
-                throw new InvalidArgumentException('Invalid IMAP sequence set.');
-            }
-
-            foreach (explode(':', $sequence) as $number) {
-                if ($number === '*') {
-                    continue;
-                }
-
-                $digits = strlen($number);
-
-                if ($digits > 10 || ($digits === 10 && strcmp($number, '4294967295') > 0)) {
-                    throw new InvalidArgumentException('Invalid IMAP sequence set.');
+            foreach (explode(':', $sequence, 2) as $number) {
+                if ($number !== '*') {
+                    Assert::isValidNumber($number);
                 }
             }
         }

@@ -101,6 +101,62 @@ class Assert
     }
 
     /**
+     * Ensure the value is a non-zero unsigned 32-bit IMAP number.
+     *
+     * @see https://www.rfc-editor.org/rfc/rfc9051#section-9
+     */
+    public static function isValidNumber(int|string $number): void
+    {
+        if (! preg_match('/\A[1-9][0-9]*\z/', (string) $number) || $number > 4294967295) {
+            throw new InvalidArgumentException('Invalid IMAP number.');
+        }
+    }
+
+    /**
+     * Ensure the value identifies a single BODY section, without the surrounding brackets.
+     *
+     * @see https://www.rfc-editor.org/rfc/rfc9051#section-9
+     */
+    public static function isValidBodySection(string $section): void
+    {
+        if ($section === '') {
+            return;
+        }
+
+        if (preg_match('/\A([0-9]+(?:\.[0-9]+)*)(?:\.(.+))?\z/', $section, $matches)) {
+            foreach (explode('.', $matches[1]) as $number) {
+                static::isValidNumber($number);
+            }
+
+            if (! isset($matches[2]) || strcasecmp($matches[2], 'MIME') === 0) {
+                return;
+            }
+
+            $section = $matches[2];
+        }
+
+        if (in_array(strtoupper($section), ['HEADER', 'TEXT'], true)) {
+            return;
+        }
+
+        if (! preg_match('/\AHEADER\.FIELDS(?:\.NOT)? \((.+)\)\z/i', $section, $matches)) {
+            throw new InvalidArgumentException('Invalid IMAP body section.');
+        }
+
+        foreach (explode(' ', $matches[1]) as $field) {
+            static::isValidHeaderName($field);
+
+            if (strpbrk($field, '(){%*"\\') === false) {
+                continue;
+            }
+
+            if (! preg_match('/\A"(?:[^"\\\\]|\\\\["\\\\])+"\z/', $field)) {
+                throw new InvalidArgumentException('Invalid quoted IMAP header field name.');
+            }
+        }
+    }
+
+    /**
      * Ensure a header field name contains only printable ASCII excluding spaces and colons.
      */
     public static function isValidHeaderName(string $header): void
