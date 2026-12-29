@@ -24,10 +24,21 @@ test('isValidFlag rejects invalid atoms', function (string $flag) {
     "Seen)\r\nX1 NOOP (",
 ]);
 
+test('isValidNumber accepts non-zero unsigned 32-bit numbers', function (int|string $number): void {
+    expect(fn () => Assert::isValidNumber($number))->not->toThrow(Throwable::class);
+})->with([1, '1', 4294967295, '4294967295']);
+
+test('isValidNumber rejects invalid or out-of-range numbers', function (int|string $number): void {
+    Assert::isValidNumber($number);
+})->with([
+    0, '0', '01', -1, '', '1.5', '1e2', '1 ', '*', 4294967296, '4294967296', '10000000000',
+])->throws(InvalidArgumentException::class);
+
 test('isValidBodySection accepts complete messages, numbered parts and header fields', function (string $section): void {
     expect(fn () => Assert::isValidBodySection($section))->not->toThrow(Throwable::class);
 })->with([
     '', 'HEADER', 'TEXT', '1', '1.2', '1.2.MIME', '2.text', '1.2.HEADER',
+    '4294967295', '1.4294967295.MIME', '4294967295.1.HEADER',
     'HEADER.FIELDS (From Subject)',
     '1.header.fields.not ("X-Tag(1)" To)',
     'HEADER.FIELDS ("X-\"Tag\"" X-Test[1])',
@@ -37,6 +48,11 @@ test('isValidBodySection rejects malformed sections and header field lists', fun
     Assert::isValidBodySection($section);
 })->with([
     'zero part number' => '1.0',
+    'leading zero' => '01.TEXT',
+    'oversized part number' => '4294967296',
+    'oversized nested part' => '1.4294967296.MIME',
+    'oversized header part' => '4294967296.HEADER',
+    'oversized intermediate part' => '1.4294967296.2.HEADER.FIELDS (From)',
     'incomplete part number' => '1.',
     'unnumbered MIME header' => 'MIME',
     'extra section' => '1] BODY[TEXT',
