@@ -13,7 +13,7 @@ readonly class ImapCommand implements CommandInterface, UsesSequenceNumbersInter
     /**
      * Create a built-in IMAP command with the given arguments.
      *
-     * @param  array<string|array{string, string}|ImapCommandArgument>  $tokens
+     * @param  array<ImapCommandArgument|LiteralStream|string|array{string, string}>  $tokens
      */
     public function __construct(
         protected ImapCommandName $name,

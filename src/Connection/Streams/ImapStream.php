@@ -66,7 +66,7 @@ class ImapStream implements StreamInterface
         while (strlen($data) < $length && ! feof($this->stream)) {
             $chunk = fread($this->stream, $length - strlen($data));
 
-            if ($chunk === false) {
+            if ($chunk === false || $chunk === '') {
                 return false;
             }
 

@@ -24,7 +24,7 @@ class FetchResult
     /**
      * Build a result for the requested message set and FETCH items.
      *
-     * @param  list<string>  $items
+     * @param  list<FetchItemInterface|string>  $items
      */
     public static function fromCommand(
         ResponseCollection $responses,

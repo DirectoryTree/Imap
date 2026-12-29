@@ -43,6 +43,22 @@ class Assert
     }
 
     /**
+     * Check the stream mode before committing to a literal transfer.
+     */
+    public static function isReadableStream(mixed $stream): void
+    {
+        if (! is_resource($stream) || get_resource_type($stream) !== 'stream') {
+            throw new InvalidArgumentException('Expected a stream resource.');
+        }
+
+        $mode = stream_get_meta_data($stream)['mode'];
+
+        if (! strpbrk($mode, 'r+')) {
+            throw new InvalidArgumentException('Expected a readable stream.');
+        }
+    }
+
+    /**
      * Ensure an IMAP string contains no NUL bytes.
      */
     public static function hasNoNullBytes(#[SensitiveParameter] string $value): void

@@ -21,7 +21,7 @@ class TaggedCommand implements Stringable
     /**
      * The arguments for this execution of the command.
      *
-     * @var array<string|array{string, string}|ImapCommandArgument>
+     * @var array<ImapCommandArgument|LiteralStream|string|array{string, string}>
      */
     protected array $tokens;
 
@@ -88,7 +88,7 @@ class TaggedCommand implements Stringable
     /**
      * Get the IMAP tokens.
      *
-     * @return array<string|array{string, string}|ImapCommandArgument>
+     * @return array<ImapCommandArgument|LiteralStream|string|array{string, string}>
      */
     public function tokens(): array
     {
@@ -107,10 +107,19 @@ class TaggedCommand implements Stringable
         }
 
         $lines = [];
+        $stream = null;
 
         $line = trim(new ImapCommandPart($this->tag).' '.$this->name);
 
         foreach ($this->parts() as $token) {
+            if ($token instanceof LiteralStream) {
+                $lines[] = new ImapCommandLine($line.'{'.$token->length.'}', synchronizing: true, literal: $stream);
+                $stream = $token;
+                $line = '';
+
+                continue;
+            }
+
             if (! is_array($token)) {
                 $line .= new ImapCommandPart($token);
 
@@ -136,12 +145,14 @@ class TaggedCommand implements Stringable
                     $size > 4096 => 'LITERAL+',
                     default => 'LITERAL-',
                 },
+                literal: $stream,
             );
 
+            $stream = null;
             $line = $literal;
         }
 
-        $lines[] = new ImapCommandLine($line);
+        $lines[] = new ImapCommandLine($line, literal: $stream);
 
         return $this->compiled = $lines;
     }
@@ -161,7 +172,7 @@ class TaggedCommand implements Stringable
     /**
      * Separate command arguments with spaces while preserving their internal syntax.
      *
-     * @return iterable<string|array{string, string}>
+     * @return iterable<LiteralStream|string|array{string, string}>
      */
     protected function parts(): iterable
     {

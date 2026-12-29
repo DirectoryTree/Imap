@@ -26,12 +26,10 @@ class ResponseCodeData extends Data
     }
 
     /**
-     * Get the group as a string.
+     * Enclose the response code in brackets.
      */
-    public function __toString(): string
+    protected function format(array $tokens): string
     {
-        return sprintf('[%s]', implode(
-            ' ', array_map('strval', $this->tokens)
-        ));
+        return sprintf('[%s]', implode(' ', $tokens));
     }
 }

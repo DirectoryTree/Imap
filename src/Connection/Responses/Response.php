@@ -79,8 +79,8 @@ class Response implements Stringable
     /**
      * Join the response tokens with spaces.
      */
-    public function __toString(): string
+    protected function format(array $tokens): string
     {
-        return implode(' ', $this->tokens);
+        return implode(' ', $tokens);
     }
 }

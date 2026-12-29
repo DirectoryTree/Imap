@@ -30,6 +30,14 @@ abstract class Token implements Stringable
     }
 
     /**
+     * Get the token as it should appear in the protocol log.
+     */
+    public function toLog(): string
+    {
+        return (string) $this;
+    }
+
+    /**
      * Get the token's value.
      */
     public function __toString(): string

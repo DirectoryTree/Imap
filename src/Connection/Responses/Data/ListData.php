@@ -37,12 +37,10 @@ class ListData extends Data
     }
 
     /**
-     * Get the list as a string.
+     * Enclose the list in parentheses.
      */
-    public function __toString(): string
+    protected function format(array $tokens): string
     {
-        return sprintf('(%s)', implode(
-            ' ', array_map('strval', $this->tokens)
-        ));
+        return sprintf('(%s)', implode(' ', $tokens));
     }
 }

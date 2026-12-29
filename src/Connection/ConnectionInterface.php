@@ -14,6 +14,7 @@ use DirectoryTree\Imap\Enums\ImapIdentifier;
 use DirectoryTree\Imap\Enums\ImapThreadAlgorithm;
 use DirectoryTree\Imap\ExpungeResult;
 use DirectoryTree\Imap\Fetch\ModifierInterface as FetchModifierInterface;
+use DirectoryTree\Imap\FetchItemInterface;
 use DirectoryTree\Imap\FetchResult;
 use DirectoryTree\Imap\ImapSort;
 use DirectoryTree\Imap\SearchResult;
@@ -81,7 +82,7 @@ interface ConnectionInterface
      * Otherwise, it answers the first continuation.
      * Send replies through Generator::send() or send null to cancel the exchange.
      *
-     * @return Generator<int, string, string|SensitiveParameterValue|null, TaggedResponse>
+     * @return Generator<int, string, SensitiveParameterValue|string|null, TaggedResponse>
      *
      * @see https://datatracker.ietf.org/doc/html/rfc4959
      * @see https://datatracker.ietf.org/doc/html/rfc9051#name-authenticate-command
@@ -142,7 +143,7 @@ interface ConnectionInterface
      *
      * Omit the charset once the server confirms UTF8=ACCEPT.
      *
-     * @param  array<string|array{string, string}|ImapCommandArgument>  $criteria
+     * @param  array<ImapCommandArgument|string|array{string, string}>  $criteria
      * @param  list<string>  $return  Search return options (MIN, MAX, COUNT, ALL, SAVE).
      *
      * @see https://datatracker.ietf.org/doc/html/rfc9051#name-search-command
@@ -154,7 +155,7 @@ interface ConnectionInterface
     /**
      * Get matching message identifiers in the requested sort order, using UIDs by default.
      *
-     * @param  array<string|array{string, string}|ImapCommandArgument>  $criteria
+     * @param  array<ImapCommandArgument|string|array{string, string}>  $criteria
      * @param  list<string>  $return  Sort return options (MIN, MAX, COUNT, ALL). Requires ESORT.
      *
      * @see https://www.rfc-editor.org/rfc/rfc5267#section-3.1
@@ -165,7 +166,7 @@ interface ConnectionInterface
     /**
      * Group matching messages into conversations, using UIDs by default.
      *
-     * @param  array<string|array{string, string}|ImapCommandArgument>  $criteria
+     * @param  array<ImapCommandArgument|string|array{string, string}>  $criteria
      *
      * @see https://www.rfc-editor.org/rfc/rfc5256.html#section-3
      */
@@ -186,10 +187,12 @@ interface ConnectionInterface
      * Specify individual items or an ALL, FAST, or FULL macro.
      * Message sets accept an ID, an array of IDs, or a sequence string such as '1:*'.
      *
+     * @param  FetchItemInterface|array<FetchItemInterface|string>|string  $items
+     *
      * @see https://datatracker.ietf.org/doc/html/rfc9051#name-fetch-command
      * @see https://datatracker.ietf.org/doc/html/rfc7162#section-3.1.4
      */
-    public function fetch(array|int|string $set, array|string $items, ImapIdentifier $identifier = ImapIdentifier::Uid, FetchModifierInterface ...$modifiers): FetchResult;
+    public function fetch(array|int|string $set, FetchItemInterface|array|string $items, ImapIdentifier $identifier = ImapIdentifier::Uid, FetchModifierInterface ...$modifiers): FetchResult;
 
     /**
      * Open a mailbox and return its status and updates.
@@ -295,7 +298,7 @@ interface ConnectionInterface
      *
      * @see https://datatracker.ietf.org/doc/html/rfc9051#name-append-command
      */
-    public function append(string $folder, #[SensitiveParameter] string $message, ?array $flags = null, ?DateTimeInterface $date = null): AppendResult;
+    public function append(string $folder, #[SensitiveParameter] LiteralStream|string $message, ?array $flags = null, ?DateTimeInterface $date = null): AppendResult;
 
     /**
      * Copy messages from the selected mailbox to the destination mailbox.

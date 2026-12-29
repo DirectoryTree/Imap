@@ -7,6 +7,7 @@ use DirectoryTree\Imap\Connection\Responses\Data\ListData;
 use DirectoryTree\Imap\Connection\Responses\Data\ResponseCodeData;
 use DirectoryTree\Imap\Connection\Responses\UntaggedResponse;
 use DirectoryTree\Imap\Connection\Tokens\EmailAddress;
+use DirectoryTree\Imap\Connection\Tokens\Literal;
 use DirectoryTree\Imap\Connection\Tokens\Nil;
 use DirectoryTree\Imap\Connection\Tokens\Token;
 use DirectoryTree\Imap\Enums\ImapResponseType;
@@ -110,6 +111,27 @@ class FetchedMessageData
     }
 
     /**
+     * Get a string attribute as a rewound stream, or null if missing or NIL.
+     *
+     * @return resource|null
+     */
+    public function stream(FetchItemInterface|string $key): mixed
+    {
+        $value = $this->attributes[FetchItemKey::normalize($key)] ?? null;
+
+        if ($value instanceof Literal) {
+            return $value->stream();
+        }
+
+        // Servers can send short sections as quoted strings.
+        if ($value instanceof Token) {
+            $value = $value->value;
+        }
+
+        return is_string($value) ? (new Literal($value))->stream() : null;
+    }
+
+    /**
      * Keep the requested attributes and the leading sequence number or UID.
      */
     public function only(FetchItemInterface|string ...$keys): static
@@ -125,7 +147,7 @@ class FetchedMessageData
     /**
      * Create a copy containing the given attributes, leaving omitted values intact.
      */
-    public function merge(array|self $attributes): static
+    public function merge(self|array $attributes): static
     {
         $data = is_array($attributes) ? new static($attributes) : $attributes;
 
