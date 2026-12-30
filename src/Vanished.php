@@ -29,7 +29,7 @@ class Vanished
             && strtoupper((string) ($data->values()[0] ?? '')) === 'EARLIER';
         $sequenceSet = $response->tokenAt($earlier ? 3 : 2);
 
-        return new static($sequenceSet->value, $earlier);
+        return new static($sequenceSet->value(), $earlier);
     }
 
     /**

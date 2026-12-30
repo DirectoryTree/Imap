@@ -28,21 +28,19 @@ class ListData extends Data
         $pairs = [];
 
         for ($i = 0; $i < count($this->tokens) - 1; $i += 2) {
-            $key = strtolower($this->tokens[$i]->value);
+            $key = strtolower($this->tokens[$i]->value());
 
-            $pairs[$key] = $this->tokens[$i + 1]->value;
+            $pairs[$key] = $this->tokens[$i + 1]->value();
         }
 
         return $pairs;
     }
 
     /**
-     * Get the list as a string.
+     * Enclose the list in parentheses.
      */
-    public function __toString(): string
+    protected function format(array $tokens): string
     {
-        return sprintf('(%s)', implode(
-            ' ', array_map('strval', $this->tokens)
-        ));
+        return sprintf('(%s)', implode(' ', $tokens));
     }
 }

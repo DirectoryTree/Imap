@@ -45,7 +45,7 @@ class SaslExchange
     /**
      * Use the deferred initial response or yield the decoded challenge to the caller.
      *
-     * @return Generator<int, string, string|SensitiveParameterValue|null, string>
+     * @return Generator<int, string, SensitiveParameterValue|string|null, string>
      */
     public function respond(ContinuationResponse $response): Generator
     {

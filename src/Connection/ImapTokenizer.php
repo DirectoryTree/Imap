@@ -2,6 +2,9 @@
 
 namespace DirectoryTree\Imap\Connection;
 
+use DirectoryTree\Imap\Connection\Buffers\LiteralBufferInterface;
+use DirectoryTree\Imap\Connection\Buffers\StreamBuffer;
+use DirectoryTree\Imap\Connection\Buffers\StringBuffer;
 use DirectoryTree\Imap\Connection\Streams\StreamInterface;
 use DirectoryTree\Imap\Connection\Tokens\Atom;
 use DirectoryTree\Imap\Connection\Tokens\Crlf;
@@ -384,8 +387,8 @@ class ImapTokenizer
             : $this->readString(']');
 
         // The first closing bracket may belong to an IPv6 address in the URL.
-        if ($url instanceof Atom && str_contains($url->value, '[') && $this->consume(']')) {
-            $url->value .= ']'.$this->readText(']');
+        if ($url instanceof Atom && str_contains($url->value(), '[') && $this->consume(']')) {
+            return new Atom($url->value().']'.$this->readText(']'));
         }
 
         return $url;
@@ -407,7 +410,7 @@ class ImapTokenizer
                 throw new ImapParserException('Incomplete response code literal');
             }
 
-            return new Literal($this->take($length));
+            return $this->readLiteral($length);
         }
 
         $value = $this->readText($delimiters);
@@ -557,27 +560,50 @@ class ImapTokenizer
     }
 
     /**
-     * Read a literal from the buffer and stream.
+     * Read a literal, reusing the length when parsing a response code.
      */
-    protected function readLiteral(): Literal
+    protected function readLiteral(?int $length = null): Literal
     {
-        $length = $this->readLiteralLength();
+        $length ??= $this->readLiteralLength();
 
-        $literal = $this->take($length);
+        return new Literal($this->newLiteralBuffer($length));
+    }
 
-        $remaining = $length - strlen($literal);
+    /**
+     * Choose storage before reading the first byte of the literal.
+     */
+    protected function newLiteralBuffer(int $length): LiteralBufferInterface
+    {
+        $chunks = $this->literalChunks($length);
 
-        if ($remaining > 0) {
-            $data = $this->stream->read($remaining);
+        return $length > StreamBuffer::MEMORY_LIMIT
+            ? new StreamBuffer($chunks)
+            : new StringBuffer(implode('', iterator_to_array($chunks, false)));
+    }
 
-            if ($data === false || strlen($data) !== $remaining) {
+    /**
+     * Consume exactly the declared bytes, starting with any already buffered data.
+     *
+     * @return Generator<int, string>
+     */
+    protected function literalChunks(int $remaining): Generator
+    {
+        while ($remaining > 0) {
+            $length = min(8192, $remaining);
+            $chunk = $this->take($length);
+
+            if ($chunk === '') {
+                $chunk = $this->stream->read($length);
+            }
+
+            if ($chunk === false || $chunk === '') {
                 throw new ImapStreamException('Unexpected end of stream while trying to fill the buffer');
             }
 
-            $literal .= $data;
-        }
+            $remaining -= strlen($chunk);
 
-        return new Literal($literal);
+            yield $chunk;
+        }
     }
 
     /**

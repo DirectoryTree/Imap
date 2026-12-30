@@ -595,7 +595,7 @@ test('parses fetch response with body text then header', function () {
     // Verify we can lookup UID
     $uid = $data->lookup('UID');
     expect($uid)->not->toBeNull();
-    expect($uid->value)->toBe('123');
+    expect($uid->value())->toBe('123');
 
     // Verify we can lookup FLAGS
     $flags = $data->lookup('FLAGS');
@@ -604,11 +604,11 @@ test('parses fetch response with body text then header', function () {
     // Verify we can lookup both BODY sections with correct content
     $text = $data->lookup('[TEXT]');
     expect($text)->not->toBeNull();
-    expect($text->value)->toBe("Hello World\r\n");
+    expect($text->value())->toBe("Hello World\r\n");
 
     $header = $data->lookup('[HEADER]');
     expect($header)->not->toBeNull();
-    expect($header->value)->toBe("Subject: Test Message\r\n");
+    expect($header->value())->toBe("Subject: Test Message\r\n");
 });
 
 test('parses fetch response with body header then text', function () {
@@ -638,22 +638,22 @@ test('parses fetch response with body header then text', function () {
     // Verify we can lookup UID
     $uid = $data->lookup('UID');
     expect($uid)->not->toBeNull();
-    expect($uid->value)->toBe('456');
+    expect($uid->value())->toBe('456');
 
     // Verify we can lookup FLAGS
     $flags = $data->lookup('FLAGS');
     expect($flags)->not->toBeNull();
     expect($flags->tokens())->toHaveCount(1);
-    expect($flags->tokenAt(0)->value)->toBe('\\Seen');
+    expect($flags->tokenAt(0)->value())->toBe('\\Seen');
 
     // Verify we can lookup both BODY sections with correct content
     $header = $data->lookup('[HEADER]');
     expect($header)->not->toBeNull();
-    expect($header->value)->toBe("From: sender@example.com\r\n");
+    expect($header->value())->toBe("From: sender@example.com\r\n");
 
     $text = $data->lookup('[TEXT]');
     expect($text)->not->toBeNull();
-    expect($text->value)->toBe("Message body here.\r\n");
+    expect($text->value())->toBe("Message body here.\r\n");
 });
 
 test('parses fetch response with all metadata and body parts', function () {
@@ -683,12 +683,12 @@ test('parses fetch response with all metadata and body parts', function () {
     $flags = $data->lookup('FLAGS')->tokens();
 
     expect($flags)->toHaveCount(2);
-    expect($flags[0]->value)->toBe('\\Seen');
-    expect($flags[1]->value)->toBe('\\Flagged');
-    expect($data->lookup('UID')?->value)->toBe('789');
-    expect($data->lookup('RFC822.SIZE')?->value)->toBe('1024');
-    expect($data->lookup('[TEXT]')->value)->toBe("This is the email body.\r\n");
-    expect($data->lookup('[HEADER]')->value)->toBe("To: recipient@example.com\r\nSubject: Re: Test\r\n");
+    expect($flags[0]->value())->toBe('\\Seen');
+    expect($flags[1]->value())->toBe('\\Flagged');
+    expect($data->lookup('UID')?->value())->toBe('789');
+    expect($data->lookup('RFC822.SIZE')?->value())->toBe('1024');
+    expect($data->lookup('[TEXT]')->value())->toBe("This is the email body.\r\n");
+    expect($data->lookup('[HEADER]')->value())->toBe("To: recipient@example.com\r\nSubject: Re: Test\r\n");
 });
 
 test('parsed responses retain independent tokens as parsing advances', function (string $prefix) {
@@ -707,11 +707,11 @@ test('parsed responses retain independent tokens as parsing advances', function 
     expect($first->code()->values())->toBe(['PERMANENTFLAGS', ['SAME', 'SAME']]);
     expect($second->code()->values())->toBe(['PERMANENTFLAGS', ['SAME', 'OTHER']]);
 
-    $first->tokens()[0]->value = 'changed';
-    $first->code()->first()->value = 'changed';
-    $first->code()->tokenAt(1)->first()->value = 'changed';
+    expect(fn () => $first->tokens()[0]->value = 'changed')->toThrow(Error::class);
+    expect(fn () => $first->code()->first()->value = 'changed')->toThrow(Error::class);
+    expect(fn () => $first->code()->tokenAt(1)->first()->value = 'changed')->toThrow(Error::class);
 
-    expect($first->code()->values())->toBe(['changed', ['changed', 'SAME']]);
+    expect((string) $first)->toBe($prefix.' [PERMANENTFLAGS (SAME SAME)] First reply');
     expect((string) $second)->toBe($prefix.' [PERMANENTFLAGS (SAME OTHER)] Second reply');
     expect($parser->next())->toBeNull();
 })->with(['* OK', '+', 'A001 OK']);
@@ -728,14 +728,15 @@ test('standalone parsed tokens remain independent as parsing advances', function
     $third = $parser->next();
 
     expect($first)->not->toBe($second);
-    expect($first->value)->toBe('same');
-    expect($second->value)->toBe('same');
-    expect($third->value)->toBe('last');
+    expect($first->value())->toBe('same');
+    expect($second->value())->toBe('same');
+    expect($third->value())->toBe('last');
 
-    $first->value = 'changed';
+    expect(fn () => $first->value = 'changed')->toThrow(Error::class);
 
-    expect($second->value)->toBe('same');
-    expect($third->value)->toBe('last');
+    expect($first->value())->toBe('same');
+    expect($second->value())->toBe('same');
+    expect($third->value())->toBe('last');
     expect($parser->next())->toBeNull();
 });
 
@@ -831,7 +832,7 @@ test('keeps quoted and literal mailbox names intact', function (string $name, st
     $response = (new ImapParser(new ImapTokenizer($stream)))->next();
 
     expect($response->tokenAt(4))->toBeInstanceOf($type)
-        ->and($response->tokenAt(4)->value)->toBe('[My Folder]');
+        ->and($response->tokenAt(4)->value())->toBe('[My Folder]');
 })->with([
     ['"[My Folder]"', QuotedString::class],
     ["{11}\r\n[My Folder]", Literal::class],
@@ -865,7 +866,7 @@ test('parses extended LIST data for mailboxes named like flag fields', function 
 
     $response = (new ImapParser(new ImapTokenizer($stream)))->next();
 
-    expect($response->tokenAt(4)->value)->toBe($name);
+    expect($response->tokenAt(4)->value())->toBe($name);
     expect($response->tokenAt(5)->tokenAt(1))->toBeInstanceOf(ListData::class);
 })->with(['FLAGS', 'PERMANENTFLAGS']);
 

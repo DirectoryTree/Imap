@@ -30,7 +30,7 @@ test('filtering untagged responses by name preserves keys and server order', fun
     $status = $matches->first();
     expect($status->name())->toBe('OK');
     expect($status->number())->toBeNull();
-    expect($status->type()->value)->toBe('Ok');
+    expect($status->type()->value())->toBe('Ok');
     expect((string) $responses->first())->toBe('* 0 Exists');
     $connection->disconnect();
 });
@@ -54,7 +54,7 @@ test('response types and extension names can be matched together without changin
     expect($matches[0]->number())->toBe(3);
     expect($matches[2]->is('x-notice'))->toBeTrue();
     expect($matches[2]->name())->toBe('X-NOTICE');
-    expect($matches[2]->type()->value)->toBe('X-Notice');
+    expect($matches[2]->type()->value())->toBe('X-Notice');
 });
 
 test('fetch and store exclude updates outside the requested message set', function (array|int|string $set, string $command, ImapIdentifier $identifier) {

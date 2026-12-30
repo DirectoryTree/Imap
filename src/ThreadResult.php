@@ -59,7 +59,7 @@ class ThreadResult
             if ($token instanceof ListData) {
                 $children[] = $this->parseThread($token);
             } else {
-                $identifiers[] = (int) $token->value;
+                $identifiers[] = (int) $token->value();
             }
         }
 

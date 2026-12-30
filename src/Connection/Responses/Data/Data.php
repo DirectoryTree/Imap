@@ -67,7 +67,7 @@ abstract class Data implements Stringable
         return array_map(function (Token|Data $token) {
             return $token instanceof Data
                 ? $token->values()
-                : $token->value;
+                : $token->value();
         }, $this->tokens);
     }
 }

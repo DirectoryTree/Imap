@@ -31,7 +31,7 @@ test('status comparisons ignore case while tags remain case sensitive', function
     expect($response->hasStatus('bad'))->toBeTrue()
         ->and($response->hasStatus('NO'))->toBeFalse()
         ->and($response->failed())->toBeTrue()
-        ->and($response->status()->value)->toBe('bAd')
+        ->and($response->status()->value())->toBe('bAd')
         ->and($response->tag()->is('tag1'))->toBeFalse();
 });
 

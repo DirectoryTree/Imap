@@ -309,15 +309,15 @@ test('it compares message content using only the headers and text body', functio
     expect($data->hasSameContentAs($data->merge(['BODY[TEXT]' => ''])))->toBeFalse();
 });
 
-test('fetch extracts fields without stringifying literals or nested lists', function () {
-    $literal = new class('message body') extends Literal
+readonly class UnstringableLiteral extends Literal
+{
+    public function __toString(): string
     {
-        public function __toString(): string
-        {
-            throw new RuntimeException('Literal contents should not be stringified during field extraction.');
-        }
-    };
+        throw new RuntimeException('Literal contents should not be stringified during field extraction.');
+    }
+}
 
+test('fetch extracts fields without stringifying literals or nested lists', function () {
     $nested = new class([new Atom('UID'), new Number('99')]) extends ListData
     {
         public function __toString(): string
@@ -330,7 +330,7 @@ test('fetch extracts fields without stringifying literals or nested lists', func
         new Atom('*'), new Number('1'), new Atom('FETCH'),
         new ListData([
             new Atom('X-EXTENSION'), $nested,
-            new Atom('BODY'), new ResponseCodeData([new Atom('TEXT')]), $literal,
+            new Atom('BODY'), new ResponseCodeData([new Atom('TEXT')]), new UnstringableLiteral('message body'),
             new Atom('UID'), new Number('42'),
         ]),
     ]));

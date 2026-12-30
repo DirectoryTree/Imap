@@ -23,7 +23,7 @@ class UntaggedResponse extends Response
     {
         $type = $this->type();
 
-        return strtoupper($type instanceof Number ? $this->tokenAt(2)->value : $type->value);
+        return strtoupper($type instanceof Number ? $this->tokenAt(2)->value() : $type->value());
     }
 
     /**
@@ -41,7 +41,7 @@ class UntaggedResponse extends Response
     {
         $type = $this->type();
 
-        return $type instanceof Number ? (int) $type->value : null;
+        return $type instanceof Number ? (int) $type->value() : null;
     }
 
     /**

@@ -264,7 +264,7 @@ class ImapSession
 
         $tokens = $response->code()?->tokensAfter(1) ?? $response->data();
 
-        $names = array_map(fn (Token $token) => $token->value, $tokens);
+        $names = array_map(fn (Token $token) => $token->value(), $tokens);
 
         $this->capabilities = $response->is(ImapResponseType::Enabled)
             ? $this->capabilities->withEnabled(...$names)

@@ -30,8 +30,8 @@ class AppendResult
         }
 
         return new static(
-            uidValidity: (int) $code->tokenAt(1)->value,
-            uid: (int) $code->tokenAt(2)->value,
+            uidValidity: (int) $code->tokenAt(1)->value(),
+            uid: (int) $code->tokenAt(2)->value(),
         );
     }
 

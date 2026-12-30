@@ -30,7 +30,7 @@ trait HasMessageLimit
     {
         $limit = $this->messageLimitCode()?->tokenAt(1);
 
-        return $limit instanceof Number ? (int) $limit->value : null;
+        return $limit instanceof Number ? (int) $limit->value() : null;
     }
 
     /**
@@ -40,7 +40,7 @@ trait HasMessageLimit
     {
         $uid = $this->messageLimitCode()?->tokenAt(2);
 
-        return $uid instanceof Number ? (int) $uid->value : null;
+        return $uid instanceof Number ? (int) $uid->value() : null;
     }
 
     /**

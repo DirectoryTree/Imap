@@ -7,6 +7,7 @@ use DirectoryTree\Imap\Enums\ImapResponseType;
 use DirectoryTree\Imap\Enums\ImapSortKey;
 use DirectoryTree\Imap\Exceptions\ImapCapabilityException;
 use DirectoryTree\Imap\Fetch\ChangedSince;
+use DirectoryTree\Imap\FetchItemInterface;
 use DirectoryTree\Imap\ImapSort;
 use DirectoryTree\Imap\ImapSortCriterion;
 use DirectoryTree\Imap\Selection\QuickResync;
@@ -154,6 +155,43 @@ test('fetch expands macros into valid data item lists', function (array|string $
     ['FULL', 'FLAGS INTERNALDATE RFC822.SIZE ENVELOPE BODY', ' ENVELOPE NIL BODY NIL'],
     [['macro' => 'FAST', 'identifier' => 'UID'], 'FLAGS INTERNALDATE RFC822.SIZE UID', ' UID 42'],
 ]);
+
+test('fetch requires a connection greeting even when the stream is already open', function () {
+    $connection = ImapConnection::fake();
+
+    expect(fn () => $connection->fetch(42, 'FLAGS'))->toThrow(LogicException::class);
+
+    $connection->stream()->assertNotWritten('FETCH');
+});
+
+test('the same fetch item can request and retrieve a partial body section', function () {
+    $connection = ImapConnection::fake([
+        '* PREAUTH Ready', 'TAG1 OK Selected',
+        '* 1 FETCH (UID 42 BODY[TEXT]<5> "hello")', 'TAG2 OK Done',
+    ]);
+    $connection->connect('localhost');
+    $connection->select();
+
+    $item = new class implements FetchItemInterface
+    {
+        public function key(): string
+        {
+            return 'BODY[TEXT]<5>';
+        }
+
+        public function toImap(): string
+        {
+            return 'BODY.PEEK[TEXT]<5.10>';
+        }
+    };
+
+    $message = $connection->fetch(42, $item)->messages()->find(42);
+
+    $connection->stream()->assertWritten('TAG2 UID FETCH 42 (BODY.PEEK[TEXT]<5.10>)');
+
+    expect($message->get($item))->toBe('hello')
+        ->and(stream_get_contents($message->stream($item)))->toBe('hello');
+});
 
 test('UID fetch combines equivalent header sections across replies', function () {
     $connection = ImapConnection::fake([

@@ -2,6 +2,7 @@
 
 use DirectoryTree\Imap\Connection\CommandInterface;
 use DirectoryTree\Imap\Connection\Events\ResponseReceived;
+use DirectoryTree\Imap\Connection\LiteralStream;
 use DirectoryTree\Imap\Connection\Responses\UntaggedResponse;
 use DirectoryTree\Imap\Enums\ImapRedaction;
 use DirectoryTree\Imap\Enums\ImapSessionState;
@@ -50,7 +51,7 @@ test('status returns the count for the requested mailbox during an Archive updat
 
         if ($response instanceof UntaggedResponse && $response->is('STATUS')) {
             [$mailbox, $items] = $response->data();
-            $counts[$mailbox->value] = $items->toKeyValuePairs()['messages'];
+            $counts[$mailbox->value()] = $items->toKeyValuePairs()['messages'];
         }
     });
 
@@ -68,7 +69,7 @@ test('status returns the count for the requested mailbox during an Archive updat
     [$mailbox, $items] = $status->data();
 
     expect($counts)->toHaveKey($archive, '1')
-        ->and($mailbox->value)->toBe($spare)
+        ->and($mailbox->value())->toBe($spare)
         ->and($items->toKeyValuePairs()['messages'])->toBe('0');
 });
 
@@ -133,4 +134,35 @@ test('extended sort returns the count and UIDs in subject order', function () {
 
     expect($result->count())->toBe(2)
         ->and($result->identifiers()->all())->toBe([$first, $second]);
+});
+
+test('a streamed message survives an append and fetch on the same connection', function () {
+    $connection = connection();
+    $folder = mailbox();
+    $source = fopen('php://temp', 'w+b');
+
+    fwrite($source, "Subject: Streamed message\r\n\r\n");
+    for ($i = 0; $i < 4096; $i++) {
+        fwrite($source, str_repeat('Hello ', 100)."\r\n");
+    }
+
+    $length = ftell($source);
+    rewind($source);
+    $uid = $connection->append($folder, new LiteralStream($source, $length))->uid();
+    $connection->select($folder);
+
+    $message = $connection->fetch($uid, 'BODY.PEEK[]')->messages()->find($uid);
+    $destination = $message->stream('BODY[]');
+
+    expect(fstat($destination)['size'])->toBe($length);
+
+    rewind($source);
+
+    $expected = hash_init('sha256');
+    $actual = hash_init('sha256');
+    hash_update_stream($expected, $source);
+    hash_update_stream($actual, $destination);
+
+    expect(hash_final($actual))->toBe(hash_final($expected))
+        ->and($connection->noop()->successful())->toBeTrue();
 });

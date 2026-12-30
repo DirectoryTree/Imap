@@ -15,7 +15,7 @@ interface CommandInterface
     /**
      * Get the formatted arguments to send with the command.
      *
-     * @return array<string|array{string, string}|ImapCommandArgument>
+     * @return array<ImapCommandArgument|LiteralStream|string|array{string, string}>
      */
     public function tokens(): array;
 

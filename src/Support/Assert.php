@@ -43,6 +43,27 @@ class Assert
     }
 
     /**
+     * Check the stream mode before committing to a literal transfer.
+     */
+    public static function isReadableStream(mixed $stream): void
+    {
+        if (! is_resource($stream) || get_resource_type($stream) !== 'stream') {
+            throw new InvalidArgumentException('Expected a stream resource.');
+        }
+
+        $meta = stream_get_meta_data($stream);
+
+        if (! strpbrk($meta['mode'], 'r+')) {
+            throw new InvalidArgumentException('Expected a readable stream.');
+        }
+
+        // Some streams, including php://temp, omit the blocking flag.
+        if (($meta['blocked'] ?? true) === false) {
+            throw new InvalidArgumentException('Expected a blocking stream.');
+        }
+    }
+
+    /**
      * Ensure an IMAP string contains no NUL bytes.
      */
     public static function hasNoNullBytes(#[SensitiveParameter] string $value): void

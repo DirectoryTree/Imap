@@ -28,7 +28,7 @@ class TaggedResponse extends Response
      */
     public function hasStatus(string $status): bool
     {
-        return strcasecmp($this->status()->value, $status) === 0;
+        return strcasecmp($this->status()->value(), $status) === 0;
     }
 
     /**

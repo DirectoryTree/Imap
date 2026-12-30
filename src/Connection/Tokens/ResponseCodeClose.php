@@ -2,4 +2,4 @@
 
 namespace DirectoryTree\Imap\Connection\Tokens;
 
-class ResponseCodeClose extends Token {}
+readonly class ResponseCodeClose extends Token {}

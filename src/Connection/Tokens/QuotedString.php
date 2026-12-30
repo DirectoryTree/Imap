@@ -2,13 +2,13 @@
 
 namespace DirectoryTree\Imap\Connection\Tokens;
 
-class QuotedString extends Token
+readonly class QuotedString extends Token
 {
     /**
      * Escape quotes and backslashes when rendering the decoded token.
      */
     public function __toString(): string
     {
-        return '"'.addcslashes($this->value, '"\\').'"';
+        return '"'.addcslashes($this->value(), '"\\').'"';
     }
 }

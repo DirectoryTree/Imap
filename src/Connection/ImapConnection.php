@@ -31,6 +31,7 @@ use DirectoryTree\Imap\Exceptions\ImapStreamException;
 use DirectoryTree\Imap\ExpungeResult;
 use DirectoryTree\Imap\Fetch\ModifierInterface as FetchModifierInterface;
 use DirectoryTree\Imap\FetchedResponse;
+use DirectoryTree\Imap\FetchItemInterface;
 use DirectoryTree\Imap\FetchResult;
 use DirectoryTree\Imap\ImapSort;
 use DirectoryTree\Imap\SearchResult;
@@ -524,7 +525,7 @@ class ImapConnection implements ConnectionInterface
                 }
 
                 return strcasecmp($folder, 'INBOX') === 0
-                    ? strcasecmp($mailbox->value, $folder) === 0
+                    ? strcasecmp($mailbox->value(), $folder) === 0
                     : $mailbox->is($folder);
             });
     }
@@ -707,7 +708,7 @@ class ImapConnection implements ConnectionInterface
     /**
      * {@inheritDoc}
      */
-    public function append(string $folder, #[SensitiveParameter] string $message, ?array $flags = null, ?DateTimeInterface $date = null): AppendResult
+    public function append(string $folder, #[SensitiveParameter] LiteralStream|string $message, ?array $flags = null, ?DateTimeInterface $date = null): AppendResult
     {
         $tokens = [];
 
@@ -721,7 +722,7 @@ class ImapConnection implements ConnectionInterface
             $tokens[] = CommandArgumentFormatter::literal($date->format('d-M-Y H:i:s O'));
         }
 
-        $tokens[] = ['{'.strlen($message).'}', $message];
+        $tokens[] = $message instanceof LiteralStream ? $message : ['{'.strlen($message).'}', $message];
 
         $result = $this->execute(new ImapCommand(ImapCommandName::Append, $tokens));
 
@@ -1029,7 +1030,7 @@ class ImapConnection implements ConnectionInterface
                     $this->session->capabilities()->require($line->capability);
                 }
 
-                $this->write($line->value, $tagged->redaction);
+                $this->write($line, $tagged->redaction);
 
                 if ($line->synchronizing) {
                     $this->assertContinuationResponse($tagged);
@@ -1057,9 +1058,26 @@ class ImapConnection implements ConnectionInterface
     /**
      * Write a complete protocol line and log it once the write succeeds.
      */
-    protected function write(#[SensitiveParameter] string $data, ImapRedaction $redaction): void
+    protected function write(#[SensitiveParameter] ImapCommandLine|string $data, ImapRedaction $redaction): void
     {
-        $line = $data."\r\n";
+        $line = is_string($data) ? new ImapCommandLine($data) : $data;
+
+        if ($line->literal) {
+            foreach ($line->literal->chunks() as $chunk) {
+                $this->writeBytes($chunk, $redaction);
+            }
+        }
+
+        $this->writeBytes($line->value."\r\n", $redaction);
+
+        $this->logger?->sent($redaction->toLog((string) $line));
+    }
+
+    /**
+     * Write all bytes, including any remainder after a short write.
+     */
+    protected function writeBytes(#[SensitiveParameter] string $line, ImapRedaction $redaction): void
+    {
         $offset = 0;
 
         while ($offset < strlen($line)) {
@@ -1083,24 +1101,25 @@ class ImapConnection implements ConnectionInterface
 
             $offset += $written;
         }
-
-        $this->logger?->sent($redaction->toLog($data));
     }
 
     /**
      * {@inheritDoc}
      */
-    public function fetch(array|int|string $set, array|string $items, ImapIdentifier $identifier = ImapIdentifier::Uid, FetchModifierInterface ...$modifiers): FetchResult
+    public function fetch(array|int|string $set, FetchItemInterface|array|string $items, ImapIdentifier $identifier = ImapIdentifier::Uid, FetchModifierInterface ...$modifiers): FetchResult
     {
         if ($items === []) {
             throw new InvalidArgumentException('At least one fetch item is required.');
         }
 
-        $items = $this->expandFetchItems((array) $items);
+        $items = $this->expandFetchItems(is_array($items) ? $items : [$items]);
 
         $tokens = [
             SequenceSet::format($set),
-            CommandArgumentFormatter::list($items),
+            CommandArgumentFormatter::list(array_map(
+                fn (FetchItemInterface|string $item) => is_string($item) ? $item : $item->toImap(),
+                $items,
+            )),
         ];
 
         if ($modifiers) {
@@ -1120,14 +1139,14 @@ class ImapConnection implements ConnectionInterface
     /**
      * Expand FETCH macros into individual message attributes.
      *
-     * @return list<string>
+     * @return list<FetchItemInterface|string>
      */
     protected function expandFetchItems(array $items): array
     {
         $expanded = [];
 
         foreach ($items as $item) {
-            $attributes = match (strtoupper($item)) {
+            $attributes = match (is_string($item) ? strtoupper($item) : null) {
                 'ALL' => ['FLAGS', 'INTERNALDATE', 'RFC822.SIZE', 'ENVELOPE'],
                 'FAST' => ['FLAGS', 'INTERNALDATE', 'RFC822.SIZE'],
                 'FULL' => ['FLAGS', 'INTERNALDATE', 'RFC822.SIZE', 'ENVELOPE', 'BODY'],
@@ -1258,7 +1277,7 @@ class ImapConnection implements ConnectionInterface
 
         while ($reply = $this->parser->next()) {
             try {
-                $this->logger?->received($reply);
+                $this->logger?->received($reply->toLog());
 
                 if (! $reply instanceof Response) {
                     continue;

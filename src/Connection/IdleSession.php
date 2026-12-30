@@ -14,6 +14,7 @@ use DirectoryTree\Imap\Exceptions\ImapConnectionClosedException;
 use DirectoryTree\Imap\Exceptions\ImapConnectionTimedOutException;
 use Generator;
 use LogicException;
+use Throwable;
 
 class IdleSession
 {
@@ -194,8 +195,11 @@ class IdleSession
             }
 
             throw $e;
-        } catch (ImapConnectionClosedException $e) {
-            $this->connection->disconnect();
+        } catch (Throwable $e) {
+            // An interrupted response may leave unread literal bytes on the connection.
+            if ($this->active) {
+                $this->connection->disconnect();
+            }
 
             throw $e;
         }

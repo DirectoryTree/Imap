@@ -2,23 +2,32 @@
 
 namespace DirectoryTree\Imap\Connection\Tokens;
 
+use JsonSerializable;
 use Stringable;
 
-abstract class Token implements Stringable
+abstract readonly class Token implements JsonSerializable, Stringable
 {
     /**
      * Create a token from its string value.
      */
     public function __construct(
-        public string $value,
+        protected string $value,
     ) {}
+
+    /**
+     * Get the decoded value without the IMAP syntax.
+     */
+    public function value(): string
+    {
+        return $this->value;
+    }
 
     /**
      * Determine if the token is the given value.
      */
     public function is(string $value): bool
     {
-        return $this->value === $value;
+        return $this->value() === $value;
     }
 
     /**
@@ -30,10 +39,26 @@ abstract class Token implements Stringable
     }
 
     /**
-     * Get the token's value.
+     * Get the token as it should appear in the protocol log.
+     */
+    public function toLog(): string
+    {
+        return (string) $this;
+    }
+
+    /**
+     * Preserve the public value in the token's JSON representation.
+     */
+    public function jsonSerialize(): array
+    {
+        return ['value' => $this->value()];
+    }
+
+    /**
+     * Render the token as it appears in an IMAP response.
      */
     public function __toString(): string
     {
-        return $this->value;
+        return $this->value();
     }
 }

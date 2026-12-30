@@ -46,7 +46,7 @@ You'll need a 64-bit installation of PHP 8.2 or later with the `ctype` and `mbst
 extensions. You can install the package via Composer.
 
 ```bash
-composer require "directorytree/imap:^2.0"
+composer require "directorytree/imap:^2.4"
 ```
 
 If you're working from a checkout, run `composer install` in the repository root.
@@ -338,17 +338,21 @@ $mailboxes = $connection->list()->untagged('LIST');
 foreach ($mailboxes as $mailbox) {
     [$attributes, $delimiter, $name] = $mailbox->data();
 
-    echo $name->value, PHP_EOL;
+    echo $name->value(), PHP_EOL;
 }
 ```
 
 For example, given the following reply, `$attributes->values()` returns
-`['\HasNoChildren']`, `$delimiter->value` is `/`, and `$name->value` is
+`['\HasNoChildren']`, `$delimiter->value()` is `/`, and `$name->value()` is
 `Receipts/Travel`.
 
 ```text
 * LIST (\HasNoChildren) "/" "Receipts/Travel"
 ```
+
+Response tokens are immutable. Use `$name->value()` to read the mailbox
+name without quotes. Casting the token to a string includes the IMAP
+syntax, such as the quotes around `"Receipts/Travel"`.
 
 A mailbox with the `\Noselect` attribute can appear in the hierarchy even
 though you can't open it. The separator varies between servers, so use the
@@ -390,9 +394,9 @@ to `select()`. Only decode it for display.
 $response = $connection->list(pattern: $mailbox)->untagged('LIST')->firstOrFail();
 [$attributes, $delimiter, $name] = $response->data();
 
-$connection->select($name->value);
+$connection->select($name->value());
 
-echo $utf8 ? $name->value : Str::fromImapUtf7($name->value);
+echo $utf8 ? $name->value() : Str::fromImapUtf7($name->value());
 ```
 
 ### Counting Unread Messages
@@ -831,6 +835,31 @@ if ($message) {
 }
 ```
 
+For large messages, use `stream()` to read the message or a section without
+loading the whole value into a PHP string. You can decide which sections to
+save after `fetch()` returns.
+
+```php
+$messages = $connection->fetch([42, 45], ['FLAGS', 'BODY.PEEK[]'])->messages();
+
+foreach ($messages as $message) {
+    if ($stream = $message->stream('BODY[]')) {
+        file_put_contents("message-{$message->uid()}.eml", $stream);
+    }
+}
+```
+
+The client keeps literals up to 64 KiB in a string and writes larger ones
+to `php://temp` in chunks. Both support `get()` and `stream()`. Each call
+to `stream()` copies the section into a new temporary stream and rewinds it.
+You can write to that stream or close it without changing the original
+message. Fetch large messages in batches to limit the number of open
+temporary files.
+
+A missing or NIL section returns `null`. An empty section returns a stream
+with zero bytes. Calling `get()`, `body()`, `head()` or `toArray()` reads
+the requested contents into memory.
+
 ### UIDs and Sequence Numbers
 
 A UID identifies a message within a mailbox until its
@@ -980,6 +1009,39 @@ $uidValidity = $result->uidValidity();
 Both values are `null` if the server didn't return an `APPENDUID` response.
 You can pass a `DateTimeInterface` as the fourth argument to preserve the
 original internal date during an import.
+
+To upload a file without loading it into memory, pass an open stream and the
+number of bytes to send in a `LiteralStream`.
+
+```php
+use DirectoryTree\Imap\Connection\LiteralStream;
+
+$file = fopen('message-42.eml', 'rb');
+
+try {
+    $message = new LiteralStream($file, fstat($file)['size']);
+    $result = $connection->append('Archive', $message, ['\Seen']);
+} finally {
+    fclose($file);
+}
+```
+
+You can also append a fetched message directly from its stream. Use the
+actual stream size as the byte count.
+
+```php
+$message = $connection->fetch(42, 'BODY.PEEK[]')->messages()->find(42);
+
+if ($stream = $message?->stream('BODY[]')) {
+    $connection->append('Archive', new LiteralStream($stream, fstat($stream)['size']));
+}
+```
+
+The client rejects nonblocking streams before sending `APPEND`. The upload
+starts at the stream's current position and leaves it open.
+
+If the source runs out of bytes or a transfer fails mid-command, the client
+disconnects to avoid reusing an incomplete IMAP exchange.
 
 ### Deleting Messages
 
@@ -1351,7 +1413,7 @@ $responses = $connection->custom(new GetAcl('INBOX'));
 $acl = $responses->untagged('ACL')->firstOrFail();
 
 foreach (array_chunk($acl->tokensAfter(3), 2) as [$user, $rights]) {
-    printf("%s has %s\n", $user->value, $rights->value);
+    printf("%s has %s\n", $user->value(), $rights->value());
 }
 ```
 
@@ -1544,10 +1606,13 @@ $connection = new ImapConnection(new ImapStream, new EchoLogger);
 To write to a file, use `DirectoryTree\Imap\Connection\Loggers\FileLogger`
 with a path your application can write to.
 
+The logger records the byte count for incoming literals and outgoing
+`LiteralStream` uploads, so logging a large message keeps memory usage low.
+
 > [!WARNING]
-> Protocol logs can contain complete messages and attachments from `APPEND`
-> and `FETCH`. Outgoing `LOGIN` and `AUTHENTICATE` lines are redacted. Server
-> replies are logged as received. Review logs before sharing them.
+> Outgoing `LOGIN` and `AUTHENTICATE` lines are redacted. Logs can still
+> contain complete messages passed to `append()` as strings and sensitive
+> data in quoted server replies. Review logs before sharing them.
 
 For custom commands, you can [redact sensitive arguments](#redacting-arguments).
 

@@ -101,8 +101,8 @@ class SearchResult
 
         return new Identifiers(function (): Generator {
             foreach ($this->response->data() as $token) {
-                if ($token instanceof Token && ctype_digit($token->value)) {
-                    yield (int) $token->value;
+                if ($token instanceof Token && ctype_digit($token->value())) {
+                    yield (int) $token->value();
                 }
             }
         });
@@ -136,8 +136,8 @@ class SearchResult
         $offset = static::getIdentifierType($this->response) === ImapIdentifier::Uid ? 4 : 3;
 
         foreach (array_chunk($this->response->tokensAfter($offset), 2) as [$key, $value]) {
-            if (strtoupper($key->value) === $name) {
-                return $name === 'ALL' ? $value->value : (int) $value->value;
+            if (strtoupper($key->value()) === $name) {
+                return $name === 'ALL' ? $value->value() : (int) $value->value();
             }
         }
 
