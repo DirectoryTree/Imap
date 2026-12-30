@@ -53,9 +53,9 @@ class SelectionResult
 
             match ($code->name()) {
                 ImapResponseCode::NoModSeq->value => $highestModSequence = null,
-                ImapResponseCode::UidNext->value => $uidNext = (int) $value->value,
-                ImapResponseCode::UidValidity->value => $uidValidity = (int) $value->value,
-                ImapResponseCode::HighestModSeq->value => $highestModSequence = (int) $value->value,
+                ImapResponseCode::UidNext->value => $uidNext = (int) $value->value(),
+                ImapResponseCode::UidValidity->value => $uidValidity = (int) $value->value(),
+                ImapResponseCode::HighestModSeq->value => $highestModSequence = (int) $value->value(),
                 ImapResponseCode::PermanentFlags->value => $permanentFlags = $value instanceof ListData
                     ? $value->values()
                     : [],

@@ -387,8 +387,8 @@ class ImapTokenizer
             : $this->readString(']');
 
         // The first closing bracket may belong to an IPv6 address in the URL.
-        if ($url instanceof Atom && str_contains($url->value, '[') && $this->consume(']')) {
-            $url->value .= ']'.$this->readText(']');
+        if ($url instanceof Atom && str_contains($url->value(), '[') && $this->consume(']')) {
+            return new Atom($url->value().']'.$this->readText(']'));
         }
 
         return $url;
@@ -565,13 +565,8 @@ class ImapTokenizer
     protected function readLiteral(?int $length = null): Literal
     {
         $length ??= $this->readLiteralLength();
-        $buffer = $this->newLiteralBuffer($length);
 
-        foreach ($this->literalChunks($length) as $chunk) {
-            $buffer->write($chunk);
-        }
-
-        return new Literal($buffer);
+        return new Literal($this->newLiteralBuffer($length));
     }
 
     /**
@@ -579,7 +574,11 @@ class ImapTokenizer
      */
     protected function newLiteralBuffer(int $length): LiteralBufferInterface
     {
-        return $length > StreamBuffer::MEMORY_LIMIT ? new StreamBuffer : new StringBuffer;
+        $chunks = $this->literalChunks($length);
+
+        return $length > StreamBuffer::MEMORY_LIMIT
+            ? new StreamBuffer($chunks)
+            : new StringBuffer(implode('', iterator_to_array($chunks, false)));
     }
 
     /**

@@ -2,4 +2,4 @@
 
 namespace DirectoryTree\Imap\Connection\Tokens;
 
-class ListOpen extends Token {}
+readonly class ListOpen extends Token {}

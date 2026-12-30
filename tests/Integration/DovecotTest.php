@@ -51,7 +51,7 @@ test('status returns the count for the requested mailbox during an Archive updat
 
         if ($response instanceof UntaggedResponse && $response->is('STATUS')) {
             [$mailbox, $items] = $response->data();
-            $counts[$mailbox->value] = $items->toKeyValuePairs()['messages'];
+            $counts[$mailbox->value()] = $items->toKeyValuePairs()['messages'];
         }
     });
 
@@ -69,7 +69,7 @@ test('status returns the count for the requested mailbox during an Archive updat
     [$mailbox, $items] = $status->data();
 
     expect($counts)->toHaveKey($archive, '1')
-        ->and($mailbox->value)->toBe($spare)
+        ->and($mailbox->value())->toBe($spare)
         ->and($items->toKeyValuePairs()['messages'])->toBe('0');
 });
 

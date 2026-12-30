@@ -50,7 +50,7 @@ test('tokenizer returns an atom token', function () {
     $token = $tokenizer->nextToken();
 
     expect($token)->toBeInstanceOf(Atom::class);
-    expect($token->value)->toBe('ATOM1');
+    expect($token->value())->toBe('ATOM1');
 });
 
 test('tokenizer returns a nil token for NIL', function () {
@@ -65,7 +65,7 @@ test('tokenizer returns a nil token for NIL', function () {
 
     expect($token)->toBeInstanceOf(Nil::class);
     expect($token)->toBeInstanceOf(Atom::class);
-    expect($token->value)->toBe('NIL');
+    expect($token->value())->toBe('NIL');
 });
 
 test('tokenizer returns a nil token for lowercase nil', function () {
@@ -79,7 +79,7 @@ test('tokenizer returns a nil token for lowercase nil', function () {
     $token = $tokenizer->nextToken();
 
     expect($token)->toBeInstanceOf(Nil::class);
-    expect($token->value)->toBe('nil');
+    expect($token->value())->toBe('nil');
 });
 
 test('tokenizer returns a quoted string token', function () {
@@ -93,7 +93,7 @@ test('tokenizer returns a quoted string token', function () {
     $token = $tokenizer->nextToken();
 
     expect($token)->toBeInstanceOf(QuotedString::class);
-    expect($token->value)->toBe('Hello, world!');
+    expect($token->value())->toBe('Hello, world!');
 });
 
 test('tokenizer returns an email address token', function () {
@@ -107,7 +107,7 @@ test('tokenizer returns an email address token', function () {
     $token = $tokenizer->nextToken();
 
     expect($token)->toBeInstanceOf(EmailAddress::class);
-    expect($token->value)->toBe('johndoe@email.com');
+    expect($token->value())->toBe('johndoe@email.com');
 });
 
 test('tokenizer returns a literal token', function () {
@@ -121,8 +121,8 @@ test('tokenizer returns a literal token', function () {
     $token = $tokenizer->nextToken();
 
     expect($token)->toBeInstanceOf(Literal::class);
-    expect($token->value)->toHaveLength(5);
-    expect($token->value)->toBe('Hello');
+    expect($token->value())->toHaveLength(5);
+    expect($token->value())->toBe('Hello');
 });
 
 test('tokenizer returns list open and list close tokens', function () {
@@ -137,15 +137,15 @@ test('tokenizer returns list open and list close tokens', function () {
 
     $tokenOpen = $tokenizer->nextToken();
     expect($tokenOpen)->toBeInstanceOf(ListOpen::class);
-    expect($tokenOpen->value)->toBe('(');
+    expect($tokenOpen->value())->toBe('(');
 
     $crlf = $tokenizer->nextToken();
     expect($crlf)->toBeInstanceOf(Crlf::class);
-    expect($crlf->value)->toBe("\r\n");
+    expect($crlf->value())->toBe("\r\n");
 
     $tokenClose = $tokenizer->nextToken();
     expect($tokenClose)->toBeInstanceOf(ListClose::class);
-    expect($tokenClose->value)->toBe(')');
+    expect($tokenClose->value())->toBe(')');
 });
 
 test('tokenizer handles escaped characters in quoted strings', function () {
@@ -159,7 +159,7 @@ test('tokenizer handles escaped characters in quoted strings', function () {
     $token = $tokenizer->nextToken();
 
     expect($token)->toBeInstanceOf(QuotedString::class);
-    expect($token->value)->toBe('Hello "World"!');
+    expect($token->value())->toBe('Hello "World"!');
 });
 
 test('tokenizer skips leading whitespace', function () {
@@ -174,7 +174,7 @@ test('tokenizer skips leading whitespace', function () {
     $token = $tokenizer->nextToken();
 
     expect($token)->toBeInstanceOf(Atom::class);
-    expect($token->value)->toBe('ATOM2');
+    expect($token->value())->toBe('ATOM2');
 });
 
 test('tokenizer returns a CRLF token', function () {
@@ -188,7 +188,7 @@ test('tokenizer returns a CRLF token', function () {
 
     $token = $tokenizer->nextToken();
     expect($token)->toBeInstanceOf(Crlf::class);
-    expect($token->value)->toBe("\r\n");
+    expect($token->value())->toBe("\r\n");
 });
 
 test('tokenizer returns a response code open token', function () {
@@ -200,7 +200,7 @@ test('tokenizer returns a response code open token', function () {
 
     $token = $tokenizer->nextToken();
     expect($token)->toBeInstanceOf(ResponseCodeOpen::class);
-    expect($token->value)->toBe('[');
+    expect($token->value())->toBe('[');
 });
 
 test('tokenizer returns a response code close token', function () {
@@ -212,7 +212,7 @@ test('tokenizer returns a response code close token', function () {
 
     $token = $tokenizer->nextToken();
     expect($token)->toBeInstanceOf(ResponseCodeClose::class);
-    expect($token->value)->toBe(']');
+    expect($token->value())->toBe(']');
 });
 
 test('tokenizer throws exception for CR not followed by LF', function () {
@@ -223,7 +223,7 @@ test('tokenizer throws exception for CR not followed by LF', function () {
     $stream->feedRaw("ATOM\r");
     $tokenizer = new ImapTokenizer($stream);
 
-    expect($tokenizer->nextToken()->value)->toBe('ATOM');
+    expect($tokenizer->nextToken()->value())->toBe('ATOM');
 
     $tokenizer->nextToken();
 })->throws(ImapParserException::class);
@@ -236,9 +236,9 @@ test('tokenizer throws exception for an unexpected control byte instead of retur
 
     $tokenizer = new ImapTokenizer($stream);
 
-    expect($tokenizer->nextToken()->value)->toBe('TAG1');
-    expect($tokenizer->nextToken()->value)->toBe('OK');
-    expect($tokenizer->nextToken()->value)->toBe('L');
+    expect($tokenizer->nextToken()->value())->toBe('TAG1');
+    expect($tokenizer->nextToken()->value())->toBe('OK');
+    expect($tokenizer->nextToken()->value())->toBe('L');
 
     expect(fn () => $tokenizer->nextToken())->toThrow(
         ImapParserException::class,
@@ -262,7 +262,7 @@ test('tokenizer accepts 8-bit bytes in atoms', function (string $byte) {
     $token = $tokenizer->nextToken();
 
     expect($token)->toBeInstanceOf(Atom::class);
-    expect($token->value)->toBe("A{$byte}B");
+    expect($token->value())->toBe("A{$byte}B");
 })->with([
     'first 8-bit byte' => ["\x80"],
     'last 8-bit byte' => ["\xFF"],
@@ -315,7 +315,7 @@ test('tokenizer does not treat zero stream data as empty', function () {
 
     $token = $tokenizer->nextToken();
 
-    expect($token->value)->toBe('0');
+    expect($token->value())->toBe('0');
 });
 
 test('tokenizer throws exception for unterminated quoted string', function () {
@@ -357,12 +357,12 @@ test('tokenizer lets additional data be consumed as atoms', function () {
 
     $token = $tokenizer->nextToken();
     expect($token)->toBeInstanceOf(Literal::class);
-    expect($token->value)->toHaveLength(5);
-    expect($token->value)->toBe('abcde');
+    expect($token->value())->toHaveLength(5);
+    expect($token->value())->toBe('abcde');
 
     $token = $tokenizer->nextToken();
     expect($token)->toBeInstanceOf(Atom::class);
-    expect($token->value)->toBe('f');
+    expect($token->value())->toBe('f');
 });
 
 test('tokenizer returns null with no feed', function () {
@@ -384,35 +384,35 @@ test('tokenizer parses tagged response with response codes', function () {
 
     $token = $tokenizer->nextToken();
     expect($token)->toBeInstanceOf(Atom::class);
-    expect($token->value)->toBe('TAG1');
+    expect($token->value())->toBe('TAG1');
 
     $token = $tokenizer->nextToken();
     expect($token)->toBeInstanceOf(Atom::class);
-    expect($token->value)->toBe('OK');
+    expect($token->value())->toBe('OK');
 
     $token = $tokenizer->nextToken();
     expect($token)->toBeInstanceOf(ResponseCodeOpen::class);
-    expect($token->value)->toBe('[');
+    expect($token->value())->toBe('[');
 
     $token = $tokenizer->nextToken();
     expect($token)->toBeInstanceOf(Atom::class);
-    expect($token->value)->toBe('UIDNEXT');
+    expect($token->value())->toBe('UIDNEXT');
 
     $token = $tokenizer->nextToken();
     expect($token)->toBeInstanceOf(Number::class);
-    expect($token->value)->toBe('1000');
+    expect($token->value())->toBe('1000');
 
     $token = $tokenizer->nextToken();
     expect($token)->toBeInstanceOf(ResponseCodeClose::class);
-    expect($token->value)->toBe(']');
+    expect($token->value())->toBe(']');
 
     $token = $tokenizer->nextToken();
     expect($token)->toBeInstanceOf(Atom::class);
-    expect($token->value)->toBe('Completed');
+    expect($token->value())->toBe('Completed');
 
     $token = $tokenizer->nextToken();
     expect($token)->toBeInstanceOf(Crlf::class);
-    expect($token->value)->toBe("\r\n");
+    expect($token->value())->toBe("\r\n");
 
     expect($tokenizer->nextToken())->toBeNull();
 });
@@ -427,7 +427,7 @@ test('tokenizer parsers properly', function (array|string $feed, array $tokens) 
     for ($i = 0; $i < count($tokens); $i++) {
         $token = $tokenizer->nextToken();
 
-        expect($token->value)->toBe($tokens[$i]);
+        expect($token->value())->toBe($tokens[$i]);
     }
 })->with([
     [
@@ -488,7 +488,7 @@ test('tokenizer handles edge cases', function (string $feed, Token ...$expectedT
         $actualToken = $tokenizer->nextToken();
 
         expect($actualToken)->toBeInstanceOf(get_class($expectedToken));
-        expect($actualToken->value)->toBe($expectedToken->value);
+        expect($actualToken->value())->toBe($expectedToken->value());
     }
 })->with([
     ['UID 48273)', new Atom('UID'), new Number('48273'), new ListClose(')')],
@@ -538,7 +538,7 @@ test('tokenizer reads runs across buffer boundaries', function (int $chunkSize) 
         $token = $tokenizer->nextToken();
 
         expect($token)->toBeInstanceOf($expected::class);
-        expect($token->value)->toBe($expected->value);
+        expect($token->value())->toBe($expected->value());
     }
 
     expect($tokenizer->nextToken())->toBeNull();
@@ -551,7 +551,7 @@ test('tokenizer stops atoms at every control byte', function (int $byte) {
 
     $tokenizer = new ImapTokenizer($stream);
 
-    expect($tokenizer->nextToken()->value)->toBe('example');
+    expect($tokenizer->nextToken()->value())->toBe('example');
 })->with([...range(0, 31), 127]);
 
 test('tokenizer preserves errors across buffer boundaries', function (string $input, string $message, int $chunkSize) {

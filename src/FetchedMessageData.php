@@ -60,7 +60,7 @@ class FetchedMessageData
         $tokens = $data->tokens();
 
         for ($index = 0; $index < count($tokens);) {
-            $key = strtoupper($tokens[$index++]->value);
+            $key = strtoupper($tokens[$index++]->value());
 
             $section = null;
 
@@ -125,7 +125,7 @@ class FetchedMessageData
 
         // Servers can send short sections as quoted strings.
         if ($value instanceof Token) {
-            $value = $value->value;
+            $value = $value->value();
         }
 
         return is_string($value) ? (new Literal($value))->stream() : null;
@@ -263,7 +263,7 @@ class FetchedMessageData
         return match (true) {
             $value instanceof Nil => null,
             $value instanceof Data => array_map($this->value(...), $value->tokens()),
-            $value instanceof Token => $value->value,
+            $value instanceof Token => $value->value(),
             is_array($value) => array_map($this->value(...), $value),
             default => $value,
         };

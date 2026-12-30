@@ -55,7 +55,7 @@ test('custom returns the ordered responses through the matching tagged completio
     $connection->noop();
 
     $connection->stream()->assertWritten('TAG1 GETACL "INBOX"');
-    expect($responses->untagged('ACL')->firstOrFail()->data()[0]->value)->toBe('INBOX');
+    expect($responses->untagged('ACL')->firstOrFail()->data()[0]->value())->toBe('INBOX');
     expect($responses->toArray())->toBe([
         ['*', 'ACL', 'INBOX', 'alice', 'lr'],
         ['*', '4', 'EXISTS'],
@@ -94,7 +94,7 @@ test('custom rejects built-in commands before writing to the stream', function (
         ->toThrow(InvalidArgumentException::class);
 
     $connection->stream()->assertNotWritten('STARTTLS');
-    expect($connection->noop()->tag()->value)->toBe('TAG1');
+    expect($connection->noop()->tag()->value())->toBe('TAG1');
 });
 
 test('a custom command checks the session and gets a new tag on each execution', function () {

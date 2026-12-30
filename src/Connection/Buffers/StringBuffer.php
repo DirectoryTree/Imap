@@ -2,22 +2,16 @@
 
 namespace DirectoryTree\Imap\Connection\Buffers;
 
+use DirectoryTree\Imap\Exceptions\ImapStreamException;
+
 class StringBuffer implements LiteralBufferInterface
 {
     /**
      * Create an in-memory buffer for a short literal.
      *
-     * @param  string  $contents  The initial bytes of the literal.
+     * @param  string  $contents  The bytes of the literal.
      */
-    public function __construct(protected string $contents = '') {}
-
-    /**
-     * {@inheritDoc}
-     */
-    public function write(string $chunk): void
-    {
-        $this->contents .= $chunk;
-    }
+    public function __construct(protected readonly string $contents) {}
 
     /**
      * {@inheritDoc}
@@ -40,9 +34,14 @@ class StringBuffer implements LiteralBufferInterface
      */
     public function stream(): mixed
     {
-        $buffer = new StreamBuffer;
-        $buffer->write($this->contents);
+        $stream = fopen('php://temp/maxmemory:'.StreamBuffer::MEMORY_LIMIT, 'w+b');
 
-        return $buffer->stream();
+        if (! $stream || fwrite($stream, $this->contents) !== $this->length()) {
+            throw new ImapStreamException('Failed to write IMAP literal to temporary stream.');
+        }
+
+        rewind($stream);
+
+        return $stream;
     }
 }

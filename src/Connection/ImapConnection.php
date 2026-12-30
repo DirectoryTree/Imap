@@ -525,7 +525,7 @@ class ImapConnection implements ConnectionInterface
                 }
 
                 return strcasecmp($folder, 'INBOX') === 0
-                    ? strcasecmp($mailbox->value, $folder) === 0
+                    ? strcasecmp($mailbox->value(), $folder) === 0
                     : $mailbox->is($folder);
             });
     }

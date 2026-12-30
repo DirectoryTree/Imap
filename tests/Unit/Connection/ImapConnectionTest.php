@@ -1091,7 +1091,7 @@ test('status matches INBOX regardless of case when another mailbox follows it', 
 
     $response = $connection->status('iNbOx', ['MESSAGES']);
 
-    expect($response->tokenAt(2)->value)->toBe('Inbox');
+    expect($response->tokenAt(2)->value())->toBe('Inbox');
 });
 
 test('status requires a reply for the requested mailbox even when the command succeeds', function (string $reply) {

@@ -12,27 +12,43 @@ class StreamBuffer implements LiteralBufferInterface
     public const MEMORY_LIMIT = 65536;
 
     /**
-     * Temporary storage shared by the response and its fetched message.
+     * The original bytes of the literal.
      *
      * @var resource
      */
-    protected mixed $stream;
+    protected readonly mixed $stream;
+
+    /**
+     * Store the chunks without assembling the literal in memory.
+     *
+     * @param  iterable<string>  $chunks
+     */
+    public function __construct(iterable $chunks)
+    {
+        $this->stream = static::open();
+
+        foreach ($chunks as $chunk) {
+            $this->write($chunk);
+        }
+    }
 
     /**
      * Open a seekable stream that spills to disk for large literals.
+     *
+     * @return resource
      */
-    public function __construct()
+    protected static function open(): mixed
     {
-        $this->stream = fopen('php://temp/maxmemory:'.static::MEMORY_LIMIT, 'w+b')
+        return fopen('php://temp/maxmemory:'.static::MEMORY_LIMIT, 'w+b')
             ?: throw new ImapStreamException('Could not open temporary stream for IMAP literal.');
     }
 
     /**
-     * {@inheritDoc}
+     * Append a chunk while building the buffer.
      */
-    public function write(string $chunk): void
+    protected function write(string $chunk): void
     {
-        if (fseek($this->stream, 0, SEEK_END) !== 0 || fwrite($this->stream, $chunk) !== strlen($chunk)) {
+        if (fwrite($this->stream, $chunk) !== strlen($chunk)) {
             throw new ImapStreamException('Failed to write IMAP literal to temporary stream.');
         }
     }
@@ -50,28 +66,30 @@ class StreamBuffer implements LiteralBufferInterface
      */
     public function contents(): string
     {
-        $position = ftell($this->stream);
+        $contents = stream_get_contents($this->stream, offset: 0);
 
-        try {
-            $contents = stream_get_contents($this->stream, offset: 0);
-
-            if ($contents === false || strlen($contents) !== $this->length()) {
-                throw new ImapStreamException('Failed to read IMAP literal from temporary stream.');
-            }
-
-            return $contents;
-        } finally {
-            fseek($this->stream, $position);
+        if ($contents === false || strlen($contents) !== $this->length()) {
+            throw new ImapStreamException('Failed to read IMAP literal from temporary stream.');
         }
+
+        return $contents;
     }
 
     /**
-     * {@inheritDoc}
+     * Give callers an independent stream so writes and closes cannot affect the token.
+     *
+     * @return resource
      */
     public function stream(): mixed
     {
-        rewind($this->stream);
+        $reader = static::open();
 
-        return $this->stream;
+        if (! rewind($this->stream) || stream_copy_to_stream($this->stream, $reader) !== $this->length()) {
+            throw new ImapStreamException('Failed to copy IMAP literal to temporary stream.');
+        }
+
+        rewind($reader);
+
+        return $reader;
     }
 }

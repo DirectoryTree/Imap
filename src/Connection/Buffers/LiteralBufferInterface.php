@@ -5,11 +5,6 @@ namespace DirectoryTree\Imap\Connection\Buffers;
 interface LiteralBufferInterface
 {
     /**
-     * Append a chunk of literal data.
-     */
-    public function write(string $chunk): void;
-
-    /**
      * Get the byte count without reading the contents.
      */
     public function length(): int;
@@ -20,7 +15,7 @@ interface LiteralBufferInterface
     public function contents(): string;
 
     /**
-     * Get a readable stream positioned at the beginning of the literal.
+     * Get an independent stream positioned at the beginning of the literal.
      *
      * @return resource
      */

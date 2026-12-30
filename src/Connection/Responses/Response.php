@@ -61,7 +61,7 @@ class Response implements Stringable
     {
         $text = $this->tokenAt(count($this->tokens) - 1);
 
-        return $text instanceof Text ? $text->value : null;
+        return $text instanceof Text ? $text->value() : null;
     }
 
     /**
@@ -72,7 +72,7 @@ class Response implements Stringable
         return array_map(function (Token|Data $token) {
             return $token instanceof Data
                 ? $token->values()
-                : $token->value;
+                : $token->value();
         }, $this->tokens);
     }
 

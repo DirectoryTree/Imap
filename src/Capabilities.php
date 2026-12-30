@@ -71,7 +71,7 @@ readonly class Capabilities
             return static::unknown();
         }
 
-        return static::from(...array_map(fn (Token $token) => $token->value, $tokens));
+        return static::from(...array_map(fn (Token $token) => $token->value(), $tokens));
     }
 
     /**

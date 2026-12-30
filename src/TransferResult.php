@@ -30,7 +30,7 @@ class TransferResult
      */
     public function uid(): ?int
     {
-        $uid = $this->copyUidCode()?->tokenAt(3)?->value;
+        $uid = $this->copyUidCode()?->tokenAt(3)?->value();
 
         return $uid && ctype_digit($uid) ? (int) $uid : null;
     }
@@ -42,7 +42,7 @@ class TransferResult
     {
         $validity = $this->copyUidCode()?->tokenAt(1);
 
-        return $validity ? (int) $validity->value : null;
+        return $validity ? (int) $validity->value() : null;
     }
 
     /**
@@ -58,8 +58,8 @@ class TransferResult
             return;
         }
 
-        $sources = SequenceSet::parse($code->tokenAt(2)->value);
-        $destinations = SequenceSet::parse($code->tokenAt(3)->value)->getIterator();
+        $sources = SequenceSet::parse($code->tokenAt(2)->value());
+        $destinations = SequenceSet::parse($code->tokenAt(3)->value())->getIterator();
 
         foreach ($sources as $source) {
             if (! $destinations->valid()) {

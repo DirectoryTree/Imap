@@ -4,15 +4,13 @@ namespace DirectoryTree\Imap\Connection\Tokens;
 
 use DirectoryTree\Imap\Connection\Buffers\LiteralBufferInterface;
 use DirectoryTree\Imap\Connection\Buffers\StringBuffer;
-use JsonSerializable;
-use LogicException;
 
-class Literal extends Token implements JsonSerializable
+readonly class Literal extends Token
 {
     /**
-     * The literal bytes until the public value is read or assigned.
+     * The bytes of the literal.
      */
-    protected ?LiteralBufferInterface $buffer;
+    protected LiteralBufferInterface $buffer;
 
     /**
      * Create a literal from a buffer or an existing string.
@@ -20,17 +18,14 @@ class Literal extends Token implements JsonSerializable
     public function __construct(LiteralBufferInterface|string $value)
     {
         $this->buffer = is_string($value) ? new StringBuffer($value) : $value;
-
-        // Defer reads of the inherited public value until the caller needs a string.
-        unset($this->value);
     }
 
     /**
-     * Use the current public value once callers can edit it directly.
+     * Read the complete literal into a string.
      */
-    protected function buffer(): LiteralBufferInterface
+    public function value(): string
     {
-        return $this->buffer ?? new StringBuffer($this->value);
+        return $this->buffer->contents();
     }
 
     /**
@@ -40,50 +35,7 @@ class Literal extends Token implements JsonSerializable
      */
     public function stream(): mixed
     {
-        return $this->buffer()->stream();
-    }
-
-    /**
-     * Restore the public property on first access so string offsets remain writable.
-     */
-    public function &__get(string $name): string
-    {
-        if ($name !== 'value') {
-            throw new LogicException("Undefined property: $name");
-        }
-
-        $this->value = $this->buffer->contents();
-
-        return $this->value;
-    }
-
-    /**
-     * Release the buffer as soon as the public property holds the literal.
-     */
-    public function __set(string $name, mixed $value): void
-    {
-        if ($name !== 'value') {
-            throw new LogicException("Undefined property: $name");
-        }
-
-        $this->value = $value;
-        $this->buffer = null;
-    }
-
-    /**
-     * Report the value as present without reading it.
-     */
-    public function __isset(string $name): bool
-    {
-        return $name === 'value';
-    }
-
-    /**
-     * Preserve the public value when explicitly encoding the token as JSON.
-     */
-    public function jsonSerialize(): array
-    {
-        return ['value' => $this->value];
+        return $this->buffer->stream();
     }
 
     /**
@@ -95,11 +47,11 @@ class Literal extends Token implements JsonSerializable
     }
 
     /**
-     * Restore the literal from its original string representation.
+     * Restore a literal from its serialized bytes.
      */
     public function __unserialize(array $data): void
     {
-        $this->__construct($data['value']);
+        $this->buffer = new StringBuffer($data['value']);
     }
 
     /**
@@ -107,7 +59,7 @@ class Literal extends Token implements JsonSerializable
      */
     public function toLog(): string
     {
-        return sprintf('[streamed %d bytes]', $this->buffer()->length());
+        return sprintf('[streamed %d bytes]', $this->buffer->length());
     }
 
     /**
@@ -115,8 +67,6 @@ class Literal extends Token implements JsonSerializable
      */
     public function __toString(): string
     {
-        $buffer = $this->buffer();
-
-        return sprintf("{%d}\r\n%s", $buffer->length(), $buffer->contents());
+        return sprintf("{%d}\r\n%s", $this->buffer->length(), $this->value());
     }
 }

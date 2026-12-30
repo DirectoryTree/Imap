@@ -44,7 +44,7 @@ class ImapParser
             return $tag ? $this->parseElement($tokens) : null;
         }
 
-        return match ($tag->value) {
+        return match ($tag->value()) {
             '+' => new ContinuationResponse($this->parseResponseTokens($tag, ImapParseContext::ContinuationResponse)),
             '*' => new UntaggedResponse($this->parseResponseTokens($tag, ImapParseContext::UntaggedResponse)),
             default => new TaggedResponse($this->parseResponseTokens($tag, ImapParseContext::TaggedResponse)),
@@ -80,7 +80,7 @@ class ImapParser
     protected function isStatus(?Token $token): bool
     {
         return $token instanceof Atom
-            && ImapResponseType::tryFrom(strtoupper($token->value))?->hasStatusText();
+            && ImapResponseType::tryFrom(strtoupper($token->value()))?->hasStatusText();
     }
 
     /**
@@ -159,7 +159,7 @@ class ImapParser
             && count($elements) === 3
             && $elements[1] instanceof Number
             && $elements[2] instanceof Atom
-            && in_array(strtoupper($elements[2]->value), ImapResponseType::FETCHES, true);
+            && in_array(strtoupper($elements[2]->value()), ImapResponseType::FETCHES, true);
     }
 
     /**
@@ -175,7 +175,7 @@ class ImapParser
 
         $previous = $elements[array_key_last($elements)];
 
-        if (! $previous instanceof Atom || strcasecmp($previous->value, ImapResponseType::Flags->value) !== 0) {
+        if (! $previous instanceof Atom || strcasecmp($previous->value(), ImapResponseType::Flags->value) !== 0) {
             return false;
         }
 

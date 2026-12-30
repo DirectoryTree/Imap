@@ -30,9 +30,9 @@ test('the declared byte count selects the literal buffer at 64 KiB', function (i
 
     expect($tokenizer->selected)->toBeInstanceOf($expected)
         ->and($literal)->toBeInstanceOf(Literal::class)
-        ->and($literal->value)->toBe($bytes)
+        ->and($literal->value())->toBe($bytes)
         ->and(stream_get_contents($literal->stream()))->toBe($bytes)
-        ->and($tokenizer->nextToken()->value)->toBe('NEXT');
+        ->and($tokenizer->nextToken()->value())->toBe('NEXT');
 })->with([
     [0, StringBuffer::class],
     [65535, StringBuffer::class],
@@ -40,83 +40,57 @@ test('the declared byte count selects the literal buffer at 64 KiB', function (i
     [65537, StreamBuffer::class],
 ]);
 
-test('literal buffers preserve bytes and the reader position across string reads', function (string $class) {
-    $buffer = new $class;
-
-    expect($buffer->length())->toBe(0)
-        ->and($buffer->contents())->toBe('')
-        ->and(stream_get_contents($buffer->stream()))->toBe('');
-
-    $buffer->write("a\0");
-    $buffer->write("\r\nb");
-
-    $reader = $buffer->stream();
-
-    expect(fread($reader, 2))->toBe("a\0")
-        ->and($buffer->contents())->toBe("a\0\r\nb")
-        ->and(ftell($reader))->toBe(2)
-        ->and(stream_get_contents($reader))->toBe("\r\nb")
-        ->and(ftell($buffer->stream()))->toBe(0);
-
-    $buffer->write('c');
-
-    expect($buffer->length())->toBe(6)
-        ->and(stream_get_contents($buffer->stream()))->toBe("a\0\r\nbc");
-})->with([StringBuffer::class, StreamBuffer::class]);
-
-test('literal tokens preserve public value reads, writes and JSON encoding', function (string $class) {
-    $buffer = new $class;
-    $buffer->write('original');
+test('streams can be read, edited and closed independently of the literal', function (bool $large) {
+    $bytes = $large ? str_repeat("a\0\r\nb", 15000) : "a\0\r\nb";
+    $buffer = $large ? new StreamBuffer(str_split($bytes, 8192)) : new StringBuffer($bytes);
     $literal = new Literal($buffer);
 
-    expect(isset($literal->value))->toBeTrue()
-        ->and($literal->is('original'))->toBeTrue()
-        ->and(json_encode($literal))->toBe('{"value":"original"}');
+    $first = $literal->stream();
+    $second = $literal->stream();
+
+    expect(fread($first, 2))->toBe("a\0")
+        ->and($literal->value())->toBe($bytes)
+        ->and(ftell($first))->toBe(2)
+        ->and(ftell($second))->toBe(0);
+
+    fwrite($first, 'changed');
+    fclose($first);
+
+    expect(stream_get_contents($second))->toBe($bytes)
+        ->and($literal->value())->toBe($bytes)
+        ->and($literal->toLog())->toBe('[streamed '.strlen($bytes).' bytes]')
+        ->and(stream_get_contents($literal->stream()))->toBe($bytes);
+})->with(['short literal' => false, 'large literal' => true]);
+
+test('literal values remain immutable through JSON and PHP serialization', function (bool $streamed) {
+    $literal = new Literal($streamed ? new StreamBuffer(['hel', 'lo']) : 'hello');
+
+    expect(fn () => $literal->value = 'changed')->toThrow(Error::class);
+    expect(fn () => $literal->value[0] = 'H')->toThrow(Error::class);
+
+    expect($literal->value())->toBe('hello')
+        ->and($literal->is('hello'))->toBeTrue()
+        ->and($literal->isNot('hello'))->toBeFalse()
+        ->and((string) $literal)->toBe("{5}\r\nhello")
+        ->and(json_encode($literal))->toBe('{"value":"hello"}');
 
     $restored = unserialize(serialize($literal));
 
-    expect($restored->value)->toBe('original')
-        ->and(stream_get_contents($restored->stream()))->toBe('original');
+    expect($restored->value())->toBe('hello')
+        ->and(stream_get_contents($restored->stream()))->toBe('hello');
+})->with([false, true]);
 
-    $literal->value = 'updated';
-
-    expect($literal->value)->toBe('updated')
-        ->and((string) $literal)->toBe("{7}\r\nupdated")
-        ->and(stream_get_contents($literal->stream()))->toBe('updated');
-})->with([StringBuffer::class, StreamBuffer::class]);
-
-test('indirect edits to a literal update its string, stream and byte count', function (string $class) {
-    $buffer = new $class;
-    $buffer->write('hello');
-    $literal = new Literal($buffer);
-    $reader = $literal->stream();
-
-    $literal->value[0] = 'H';
-    $value = &$literal->value;
-    $value .= '!';
-
-    expect($literal->value)->toBe('Hello!')
-        ->and((string) $literal)->toBe("{6}\r\nHello!")
-        ->and($literal->toLog())->toBe('[streamed 6 bytes]')
-        ->and(stream_get_contents($literal->stream()))->toBe('Hello!')
-        ->and(stream_get_contents($reader))->toBe('hello');
-})->with([StringBuffer::class, StreamBuffer::class]);
-
-test('logging and replacing a literal leave the original contents unread', function () {
-    $buffer = new class extends StringBuffer
+test('logging and streaming a literal leave the full string unread', function () {
+    $buffer = new class('hello') extends StringBuffer
     {
         public function contents(): string
         {
-            throw new RuntimeException('Unexpected read of the original literal.');
+            throw new RuntimeException('Unexpected read of the literal contents.');
         }
     };
-    $buffer->write('hello');
 
     $literal = new Literal($buffer);
-    expect($literal->toLog())->toBe('[streamed 5 bytes]');
 
-    $literal->value = 'updated';
-
-    expect($literal->toLog())->toBe('[streamed 7 bytes]')
-        ->and(stream_get_contents($literal->stream()))->toBe('updated');
+    expect($literal->toLog())->toBe('[streamed 5 bytes]')
+        ->and(stream_get_contents($literal->stream()))->toBe('hello');
 });

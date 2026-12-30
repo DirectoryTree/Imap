@@ -175,9 +175,9 @@ test('a failed literal write during IDLE closes the connection without sending D
             {
                 protected function newLiteralBuffer(int $length): LiteralBufferInterface
                 {
-                    return new class extends StreamBuffer
+                    return new class($this->literalChunks($length)) extends StreamBuffer
                     {
-                        public function write(string $chunk): void
+                        protected function write(string $chunk): void
                         {
                             throw new ImapStreamException('Temporary storage full');
                         }

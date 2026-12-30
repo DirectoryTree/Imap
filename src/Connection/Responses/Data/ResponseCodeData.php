@@ -14,7 +14,7 @@ class ResponseCodeData extends Data
     {
         $name = $this->first();
 
-        return $name instanceof Token ? strtoupper($name->value) : null;
+        return $name instanceof Token ? strtoupper($name->value()) : null;
     }
 
     /**

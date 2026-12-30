@@ -30,7 +30,7 @@ class StoreResult
     {
         $code = $response->code();
 
-        $modified = $code?->is(ImapResponseCode::Modified) ? $code->tokenAt(1)->value : '';
+        $modified = $code?->is(ImapResponseCode::Modified) ? $code->tokenAt(1)->value() : '';
 
         return new static($response, $fetches->messages(), $modified, $responses);
     }
