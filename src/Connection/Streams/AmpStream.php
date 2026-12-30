@@ -203,8 +203,10 @@ class AmpStream implements StreamInterface, ReadDeadlineInterface
                 $deadline->throwIfRequested();
                 $chunk = $this->socket->read($deadline);
             } while ($chunk === '');
-        } catch (StreamException) {
-            $chunk = null;
+        } catch (StreamException $e) {
+            $this->close();
+
+            throw new ImapConnectionClosedException('Failed to read from the IMAP connection.', previous: $e);
         }
 
         if ($chunk === null) {
