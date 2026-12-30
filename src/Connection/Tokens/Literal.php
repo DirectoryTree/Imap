@@ -10,9 +10,9 @@ use LogicException;
 class Literal extends Token implements JsonSerializable
 {
     /**
-     * The literal bytes shared by string and stream accessors.
+     * The literal bytes until the public value is read or assigned.
      */
-    protected LiteralBufferInterface $buffer;
+    protected ?LiteralBufferInterface $buffer;
 
     /**
      * Create a literal from a buffer or an existing string.
@@ -26,29 +26,39 @@ class Literal extends Token implements JsonSerializable
     }
 
     /**
+     * Use the current public value once callers can edit it directly.
+     */
+    protected function buffer(): LiteralBufferInterface
+    {
+        return $this->buffer ?? new StringBuffer($this->value);
+    }
+
+    /**
      * Get the literal as a rewound stream.
      *
      * @return resource
      */
     public function stream(): mixed
     {
-        return $this->buffer->stream();
+        return $this->buffer()->stream();
     }
 
     /**
-     * Read the literal through the existing token value property.
+     * Restore the public property on first access so string offsets remain writable.
      */
-    public function __get(string $name): string
+    public function &__get(string $name): string
     {
         if ($name !== 'value') {
             throw new LogicException("Undefined property: $name");
         }
 
-        return $this->buffer->contents();
+        $this->value = $this->buffer->contents();
+
+        return $this->value;
     }
 
     /**
-     * Keep explicit assignments to the public token value in sync with stream reads.
+     * Release the buffer as soon as the public property holds the literal.
      */
     public function __set(string $name, mixed $value): void
     {
@@ -56,7 +66,8 @@ class Literal extends Token implements JsonSerializable
             throw new LogicException("Undefined property: $name");
         }
 
-        $this->buffer = new StringBuffer($value);
+        $this->value = $value;
+        $this->buffer = null;
     }
 
     /**
@@ -96,7 +107,7 @@ class Literal extends Token implements JsonSerializable
      */
     public function toLog(): string
     {
-        return sprintf('[streamed %d bytes]', $this->buffer->length());
+        return sprintf('[streamed %d bytes]', $this->buffer()->length());
     }
 
     /**
@@ -104,6 +115,8 @@ class Literal extends Token implements JsonSerializable
      */
     public function __toString(): string
     {
-        return sprintf("{%d}\r\n%s", $this->buffer->length(), $this->buffer->contents());
+        $buffer = $this->buffer();
+
+        return sprintf("{%d}\r\n%s", $buffer->length(), $buffer->contents());
     }
 }

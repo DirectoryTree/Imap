@@ -85,15 +85,38 @@ test('literal tokens preserve public value reads, writes and JSON encoding', fun
         ->and(stream_get_contents($literal->stream()))->toBe('updated');
 })->with([StringBuffer::class, StreamBuffer::class]);
 
-test('logging a literal reads only its byte count', function () {
+test('indirect edits to a literal update its string, stream and byte count', function (string $class) {
+    $buffer = new $class;
+    $buffer->write('hello');
+    $literal = new Literal($buffer);
+    $reader = $literal->stream();
+
+    $literal->value[0] = 'H';
+    $value = &$literal->value;
+    $value .= '!';
+
+    expect($literal->value)->toBe('Hello!')
+        ->and((string) $literal)->toBe("{6}\r\nHello!")
+        ->and($literal->toLog())->toBe('[streamed 6 bytes]')
+        ->and(stream_get_contents($literal->stream()))->toBe('Hello!')
+        ->and(stream_get_contents($reader))->toBe('hello');
+})->with([StringBuffer::class, StreamBuffer::class]);
+
+test('logging and replacing a literal leave the original contents unread', function () {
     $buffer = new class extends StringBuffer
     {
         public function contents(): string
         {
-            throw new RuntimeException('Logging should not read the literal.');
+            throw new RuntimeException('Unexpected read of the original literal.');
         }
     };
     $buffer->write('hello');
 
-    expect((new Literal($buffer))->toLog())->toBe('[streamed 5 bytes]');
+    $literal = new Literal($buffer);
+    expect($literal->toLog())->toBe('[streamed 5 bytes]');
+
+    $literal->value = 'updated';
+
+    expect($literal->toLog())->toBe('[streamed 7 bytes]')
+        ->and(stream_get_contents($literal->stream()))->toBe('updated');
 });

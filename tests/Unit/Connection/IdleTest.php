@@ -1,11 +1,15 @@
 <?php
 
+use DirectoryTree\Imap\Connection\Buffers\LiteralBufferInterface;
+use DirectoryTree\Imap\Connection\Buffers\StreamBuffer;
 use DirectoryTree\Imap\Connection\Events\ResponseReceived;
 use DirectoryTree\Imap\Connection\IdleSession;
 use DirectoryTree\Imap\Connection\ImapConnection;
+use DirectoryTree\Imap\Connection\ImapTokenizer;
 use DirectoryTree\Imap\Connection\Loggers\FakeLogger;
 use DirectoryTree\Imap\Connection\Responses\UntaggedResponse;
 use DirectoryTree\Imap\Connection\Streams\FakeStream;
+use DirectoryTree\Imap\Connection\Streams\StreamInterface;
 use DirectoryTree\Imap\Connection\TaggedCommand;
 use DirectoryTree\Imap\Exceptions\ImapCommandException;
 use DirectoryTree\Imap\Exceptions\ImapConnectionClosedException;
@@ -156,6 +160,42 @@ test('a disconnected session cannot consume responses from a new session', funct
     $responses->next();
     expect($responses->valid())->toBeFalse();
     expect(array_map('strval', $nextSession->finish()->all()))->toBe(['* 5 EXISTS']);
+});
+
+test('a failed literal write during IDLE closes the connection without sending DONE', function () {
+    $stream = new FakeStream;
+    $stream->feed(['* PREAUTH Ready', '+ idling', '* 3 FETCH (UID 42 BODY[] {70000}']);
+    $stream->feedRaw(str_repeat('x', 70000).")\r\n");
+
+    $connection = new class($stream) extends ImapConnection
+    {
+        protected function newTokenizer(StreamInterface $stream): ImapTokenizer
+        {
+            return new class($stream) extends ImapTokenizer
+            {
+                protected function newLiteralBuffer(int $length): LiteralBufferInterface
+                {
+                    return new class extends StreamBuffer
+                    {
+                        public function write(string $chunk): void
+                        {
+                            throw new ImapStreamException('Temporary storage full');
+                        }
+                    };
+                }
+            };
+        }
+    };
+
+    $connection->connect('localhost');
+    $session = $connection->idle();
+
+    expect(fn () => $session->responses()->current())->toThrow(ImapStreamException::class, 'Temporary storage full');
+    expect($session->active())->toBeFalse()
+        ->and($connection->connected())->toBeFalse()
+        ->and($session->finish())->toBeEmpty();
+
+    $stream->assertNotWritten('DONE');
 });
 
 test('a failed DONE write invalidates the session and closes the connection', function () {

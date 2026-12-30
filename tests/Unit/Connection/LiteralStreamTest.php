@@ -214,6 +214,35 @@ test('invalid stream arguments are rejected before sending a command', function 
     $connection->stream()->assertWritten('TAG2 NOOP');
 });
 
+test('append rejects a nonblocking source before sending the literal marker', function () {
+    $connection = ImapConnection::fake(['* PREAUTH Ready', 'TAG1 OK Done']);
+    $connection->connect('localhost');
+
+    [$source, $writer] = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, 0);
+    stream_set_blocking($source, false);
+
+    expect(fn () => $connection->append('INBOX', new LiteralStream($source, 3)))
+        ->toThrow(InvalidArgumentException::class, 'Expected a blocking stream.');
+
+    $connection->stream()->assertNotWritten('APPEND');
+    expect($connection->noop()->successful())->toBeTrue();
+});
+
+test('append rechecks the stream mode when the source changes after construction', function () {
+    $connection = ImapConnection::fake(['* PREAUTH Ready', 'TAG2 OK Done']);
+    $connection->connect('localhost');
+
+    [$source, $writer] = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, 0);
+    $literal = new LiteralStream($source, 3);
+    stream_set_blocking($source, false);
+
+    expect(fn () => $connection->append('INBOX', $literal))
+        ->toThrow(InvalidArgumentException::class, 'Expected a blocking stream.');
+
+    $connection->stream()->assertNotWritten('APPEND');
+    expect($connection->noop()->successful())->toBeTrue();
+});
+
 test('a streamed literal follows the UID from an earlier FETCH unless an expunge invalidates it', function (bool $expunge) {
     $connection = ImapConnection::fake([
         '* PREAUTH Ready', 'TAG1 OK Selected',

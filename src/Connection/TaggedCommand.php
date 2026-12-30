@@ -113,7 +113,7 @@ class TaggedCommand implements Stringable
 
         foreach ($this->parts() as $token) {
             if ($token instanceof LiteralStream) {
-                $lines[] = new ImapCommandLine($line.'{'.$token->length.'}', synchronizing: true, literal: $stream);
+                $lines[] = new ImapCommandLine($line.$token->marker(), synchronizing: true, literal: $stream);
                 $stream = $token;
                 $line = '';
 

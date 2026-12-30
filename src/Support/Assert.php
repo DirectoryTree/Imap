@@ -51,10 +51,15 @@ class Assert
             throw new InvalidArgumentException('Expected a stream resource.');
         }
 
-        $mode = stream_get_meta_data($stream)['mode'];
+        $meta = stream_get_meta_data($stream);
 
-        if (! strpbrk($mode, 'r+')) {
+        if (! strpbrk($meta['mode'], 'r+')) {
             throw new InvalidArgumentException('Expected a readable stream.');
+        }
+
+        // Some streams, including php://temp, omit the blocking flag.
+        if (($meta['blocked'] ?? true) === false) {
+            throw new InvalidArgumentException('Expected a blocking stream.');
         }
     }
 

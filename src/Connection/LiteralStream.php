@@ -28,6 +28,16 @@ class LiteralStream
     }
 
     /**
+     * Check the caller-owned stream again before announcing its length to the server.
+     */
+    public function marker(): string
+    {
+        Assert::isReadableStream($this->stream);
+
+        return '{'.$this->length.'}';
+    }
+
+    /**
      * Read only the declared bytes, leaving the caller's stream open.
      *
      * @return Generator<int, string>

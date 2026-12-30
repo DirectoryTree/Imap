@@ -1033,7 +1033,9 @@ if ($stream = $message?->stream('BODY[]')) {
 }
 ```
 
-The upload starts at the stream's current position and leaves it open.
+The client rejects nonblocking streams before sending `APPEND`. The upload
+starts at the stream's current position and leaves it open.
+
 If the source runs out of bytes or a transfer fails mid-command, the client
 disconnects to avoid reusing an incomplete IMAP exchange.
 
